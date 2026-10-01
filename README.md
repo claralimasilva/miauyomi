@@ -1,10 +1,10 @@
 <div align="center">
 
-<a href="https://komikku-app.github.io">
+<a href="https://github.com/claralimasilva/Swipeyomi">
   <img width=200px height=200px src="./.github/readme-images/app-icon.png"/>
 </a><br/>
 <a href="https://trendshift.io/repositories/13696" target="_blank"><img src="https://trendshift.io/api/badge/repositories/13696" alt="komikku-app%2Fkomikku | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
- <h1 align="center"> Komikku </h1>
+ <h1 align="center"> Swipeyomi </h1>
 
 | Releases | Preview |
 |----------|---------|
@@ -19,15 +19,17 @@
 
 ## Download
 
-[![Stable](https://img.shields.io/github/release/komikku-app/komikku.svg?maxAge=3600&label=Stable&labelColor=06599d&color=043b69)](https://github.com/komikku-app/komikku/releases/latest)
-[![Preview](https://img.shields.io/github/v/release/komikku-app/komikku-preview.svg?maxAge=3600&label=Preview&labelColor=2c2c47&color=1c1c39)](https://github.com/komikku-app/komikku-preview/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/claralimasilva/Swipeyomi?label=Latest%20release&labelColor=27303D&color=0D7A5F)](https://github.com/claralimasilva/Swipeyomi/releases/latest)
+[![Release downloads](https://img.shields.io/github/downloads/claralimasilva/Swipeyomi/total?label=Downloads&labelColor=27303D&color=0D7A5F)](https://github.com/claralimasilva/Swipeyomi/releases)
 
-*Requires Android 8.0 or higher.*
+Baixe a versão mais recente na página de [Releases](https://github.com/claralimasilva/Swipeyomi/releases/latest). Para celulares Android comuns, escolha o APK `arm64-v8a`.
+
+*Requer Android 8.0 ou superior.*
 
 [![Sponsor me on GitHub](https://custom-icon-badges.demolab.com/badge/-Sponsor-ea4aaa?style=for-the-badge&logo=heart&logoColor=white)](https://github.com/sponsors/cuong-tran "Sponsor me on GitHub")
 
 <div align="left">
-A free and open source manga reader which is based off TachiyomiSY & Mihon/Tachiyomi. This fork is meant to provide new & useful features while regularly take features/updates from Mihon or other forks like SY, J2K and Neko...
+A personal manga reader for Android based on Mihon, TachiyomiSY and Komikku. Swipeyomi adds horizontal navigation between library entries while keeping its own name and private development workflow.
 
 ![screenshots of app](./.github/readme-images/screens.png)
 
@@ -35,7 +37,9 @@ A free and open source manga reader which is based off TachiyomiSY & Mihon/Tachi
 
 ## Features
 
-### Komikku's unique features:
+### Swipeyomi's unique features:
+- Swipe horizontal entre as obras da mesma categoria, mantendo a ordem da biblioteca.
+- Modelo separado por obra para evitar repetir o conteúdo ao navegar.
 - `Suggestions` automatically showing source-website's recommendations / suggestions / related to current entry for all sources.
 - `Hidden categories` to hide yours things from *nosy* people.
 - `Auto theme color` based on each entry's cover for entry View & Reader.
