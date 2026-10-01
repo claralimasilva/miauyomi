@@ -26,7 +26,8 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.komikku"
+        // Manga Swipe fork: use an independent install identity.
+        applicationId = "app.clarals.mangaswipe"
 
         versionCode = 81
         versionName = "1.14.1"
@@ -35,7 +36,8 @@ android {
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
         buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = false)}\"")
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
-        buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
+        // Personal fork: never query Komikku's release feed.
+        buildConfigField("boolean", "UPDATER_ENABLED", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -102,6 +104,7 @@ android {
     sourceSets {
         getByName("preview").res.srcDirs("src/beta/res")
         getByName("benchmark").res.srcDirs("src/debug/res")
+        getByName("main").res.srcDir("../i18n/build/generated/mihon/android/res")
     }
 
     splits {
@@ -161,6 +164,10 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+}
+
+tasks.named("preBuild") {
+    dependsOn(":i18n:generateLocalesConfig")
 }
 
 kotlin {

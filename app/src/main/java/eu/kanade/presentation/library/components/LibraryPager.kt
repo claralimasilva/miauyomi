@@ -39,7 +39,7 @@ fun LibraryPager(
     getDisplayMode: (Int) -> PreferenceMutableState<LibraryDisplayMode>,
     getColumnsForOrientation: (Boolean) -> PreferenceMutableState<Int>,
     getItemsForCategory: (Category) -> List<LibraryItem>,
-    onClickManga: (Category, LibraryManga) -> Unit,
+    onClickManga: (Category, LibraryManga, List<Long>) -> Unit,
     onLongClickManga: (Category, LibraryManga) -> Unit,
     onClickContinueReading: ((LibraryManga) -> Unit)?,
 ) {
@@ -66,6 +66,10 @@ fun LibraryPager(
         }
 
         val displayMode by getDisplayMode(page)
+        // Manga Swipe fork: preserve the same filtered and sorted order used by the library.
+        val mangaIds = remember(items) {
+            items.map { it.libraryManga.manga.id }
+        }
         val columns by if (displayMode != LibraryDisplayMode.List) {
             val configuration = LocalConfiguration.current
             val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -75,7 +79,7 @@ fun LibraryPager(
             remember { mutableIntStateOf(0) }
         }
 
-        val onClickManga: (LibraryManga) -> Unit = { onClickManga(category, it) }
+        val onClickManga: (LibraryManga) -> Unit = { onClickManga(category, it, mangaIds) }
         val onLongClickManga: (LibraryManga) -> Unit = { onLongClickManga(category, it) }
 
         when (displayMode) {

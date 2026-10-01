@@ -38,7 +38,7 @@ fun LibraryContent(
     hasActiveFilters: Boolean,
     showPageTabs: Boolean,
     onChangeCurrentPage: (Int) -> Unit,
-    onClickManga: (Long) -> Unit,
+    onClickManga: (Long, List<Long>) -> Unit,
     onContinueReadingClicked: ((LibraryManga) -> Unit)?,
     onToggleSelection: (Category, LibraryManga) -> Unit,
     onToggleRangeSelection: (Category, LibraryManga) -> Unit,
@@ -112,11 +112,12 @@ fun LibraryContent(
                 getDisplayMode = getDisplayMode,
                 getColumnsForOrientation = getColumnsForOrientation,
                 getItemsForCategory = getItemsForCategory,
-                onClickManga = { category, manga ->
+                // Manga Swipe fork: pass the visible category order to the detail screen.
+                onClickManga = { category, manga, mangaIds ->
                     if (selection.isNotEmpty()) {
                         onToggleSelection(category, manga)
                     } else {
-                        onClickManga(manga.manga.id)
+                        onClickManga(manga.manga.id, mangaIds)
                     }
                 },
                 onLongClickManga = onToggleRangeSelection,

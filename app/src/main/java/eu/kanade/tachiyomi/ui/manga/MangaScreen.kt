@@ -8,18 +8,23 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -129,6 +134,7 @@ class MangaScreen(
      */
     val fromSource: Boolean = false,
     private val smartSearchConfig: SourcesScreen.SmartSearchConfig? = null,
+    private val mangaIds: List<Long> = listOf(mangaId),
 ) : Screen(), AssistContentScreen {
 
     private var assistUrl: String? = null
@@ -142,15 +148,39 @@ class MangaScreen(
             return
         }
 
+        // Manga Swipe fork: keep the selected library order available for horizontal navigation.
+        val mangaPages = remember(mangaId, mangaIds) {
+            if (mangaId in mangaIds) mangaIds else listOf(mangaId) + mangaIds
+        }
+
+        if (mangaPages.size > 1) {
+            val initialPage = mangaPages.indexOf(mangaId).coerceAtLeast(0)
+            val pagerState = rememberPagerState(initialPage = initialPage) { mangaPages.size }
+            HorizontalPager(
+                modifier = Modifier.fillMaxSize(),
+                state = pagerState,
+                verticalAlignment = Alignment.Top,
+            ) { page ->
+                key(mangaPages[page]) {
+                    MangaPageContent(mangaPages[page])
+                }
+            }
+        } else {
+            MangaPageContent(mangaId)
+        }
+    }
+
+    @Composable
+    private fun MangaPageContent(pageMangaId: Long) {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val lifecycleOwner = LocalLifecycleOwner.current
-        val screenModel = rememberScreenModel {
+        val screenModel = rememberScreenModel(tag = "manga-$pageMangaId") {
             MangaScreenModel(
                 context = context,
                 lifecycle = lifecycleOwner.lifecycle,
-                mangaId = mangaId,
+                mangaId = pageMangaId,
                 isFromSource = fromSource,
                 smartSearched = smartSearchConfig != null,
             )
@@ -197,6 +227,7 @@ class MangaScreen(
                         screenModel = screenModel,
                         successState = successState,
                         bulkFavoriteScreenModel = bulkFavoriteScreenModel,
+                        mangaId = pageMangaId,
                         showRelatedMangasScreen = { showingRelatedMangasScreen.value = true },
                         navigator = navigator,
                         scope = scope,
@@ -224,6 +255,7 @@ class MangaScreen(
         screenModel: MangaScreenModel,
         successState: MangaScreenModel.State.Success,
         bulkFavoriteScreenModel: BulkFavoriteScreenModel,
+        mangaId: Long,
         showRelatedMangasScreen: () -> Unit,
         navigator: Navigator,
         scope: CoroutineScope,
@@ -275,7 +307,7 @@ class MangaScreen(
             chapterSwipeStartAction = screenModel.chapterSwipeStartAction,
             chapterSwipeEndAction = screenModel.chapterSwipeEndAction,
             navigateUp = navigator::pop,
-            onChapterClicked = { openChapter(context, it) },
+            onChapterClicked = { openChapter(context, mangaId, it) },
             onDownloadChapter = screenModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
             onAddToLibraryClicked = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -333,7 +365,9 @@ class MangaScreen(
             onTagSearch = { scope.launch { performGenreSearch(navigator, it, screenModel.source!!) } },
             onFilterButtonClicked = screenModel::showSettingsDialog,
             onRefresh = screenModel::fetchAllFromSource,
-            onContinueReading = { continueReading(context, screenModel.getNextUnreadChapter()) },
+            onContinueReading = {
+                continueReading(context, mangaId, screenModel.getNextUnreadChapter())
+            },
             onSearch = { query, global -> scope.launch { performSearch(navigator, query, global) } },
             // KMK -->
             librarySearch = { query ->
@@ -654,11 +688,11 @@ class MangaScreen(
         }
     }
 
-    private fun continueReading(context: Context, unreadChapter: Chapter?) {
-        if (unreadChapter != null) openChapter(context, unreadChapter)
+    private fun continueReading(context: Context, mangaId: Long, unreadChapter: Chapter?) {
+        if (unreadChapter != null) openChapter(context, mangaId, unreadChapter)
     }
 
-    private fun openChapter(context: Context, chapter: Chapter) {
+    private fun openChapter(context: Context, mangaId: Long, chapter: Chapter) {
         context.startActivity(ReaderActivity.newIntent(context, mangaId, chapter.id))
     }
 

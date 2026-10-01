@@ -313,7 +313,15 @@ data object LibraryTab : Tab {
                         hasActiveFilters = state.hasActiveFilters,
                         showPageTabs = state.showCategoryTabs || !state.searchQuery.isNullOrEmpty(),
                         onChangeCurrentPage = screenModel::updateActiveCategoryIndex,
-                        onClickManga = { navigator.push(MangaScreen(it)) },
+                        // Manga Swipe fork: open the selected item with its category neighbors.
+                        onClickManga = { mangaId, mangaIds ->
+                            navigator.push(
+                                MangaScreen(
+                                    mangaId = mangaId,
+                                    mangaIds = mangaIds,
+                                ),
+                            )
+                        },
                         onContinueReadingClicked = { it: LibraryManga ->
                             scope.launchIO {
                                 val chapter = screenModel.getNextUnreadChapter(it.manga)
