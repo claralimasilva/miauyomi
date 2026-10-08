@@ -270,6 +270,7 @@ class MangaRestorer(
                     chapter.dateUpload,
                     chapter.version,
                     chapter.memo,
+                    chapter.manualOrder,
                 )
             }
         }
@@ -296,6 +297,7 @@ class MangaRestorer(
                     version = chapter.version,
                     isSyncing = 1,
                     memo = chapter.memo.let(MemoColumnAdapter::encode),
+                    manualOrder = chapter.manualOrder,
                 )
             }
         }

@@ -35,6 +35,7 @@ import kotlinx.collections.immutable.persistentListOf
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.LabeledCheckbox
 import tachiyomi.presentation.core.components.RadioItem
 import tachiyomi.presentation.core.components.SortItem
@@ -201,10 +202,13 @@ private fun ColumnScope.SortPage(
         MR.strings.sort_by_number to Manga.CHAPTER_SORTING_NUMBER,
         MR.strings.sort_by_upload_date to Manga.CHAPTER_SORTING_UPLOAD_DATE,
         MR.strings.action_sort_alpha to Manga.CHAPTER_SORTING_ALPHABET,
+        KMR.strings.sort_by_manual to Manga.CHAPTER_SORTING_MANUAL,
     ).map { (titleRes, mode) ->
         SortItem(
             label = stringResource(titleRes),
-            sortDescending = sortDescending.takeIf { sortingMode == mode },
+            sortDescending = sortDescending.takeIf {
+                sortingMode == mode && mode != Manga.CHAPTER_SORTING_MANUAL
+            },
             onClick = { onItemSelected(mode) },
         )
     }

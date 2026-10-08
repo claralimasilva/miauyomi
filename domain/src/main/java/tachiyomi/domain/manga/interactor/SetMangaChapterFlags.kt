@@ -46,7 +46,7 @@ class SetMangaChapterFlags(
 
     suspend fun awaitSetSortingModeOrFlipOrder(manga: Manga, flag: Long): Boolean {
         val newFlags = manga.chapterFlags.let {
-            if (manga.sorting == flag) {
+            if (manga.sorting == flag && flag != Manga.CHAPTER_SORTING_MANUAL) {
                 // Just flip the order
                 val orderFlag = if (manga.sortDescending()) {
                     Manga.CHAPTER_SORT_ASC

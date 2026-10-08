@@ -12,6 +12,10 @@ interface ChapterRepository {
 
     suspend fun updateAll(chapterUpdates: List<ChapterUpdate>)
 
+    suspend fun updateManualOrder(chapter: Chapter, manualOrder: Long)
+
+    suspend fun updateManualOrder(chapters: List<Pair<Chapter, Long>>)
+
     suspend fun removeChaptersWithIds(chapterIds: List<Long>)
 
     suspend fun getChapterByMangaId(mangaId: Long, applyFilter: Boolean = false): List<Chapter>

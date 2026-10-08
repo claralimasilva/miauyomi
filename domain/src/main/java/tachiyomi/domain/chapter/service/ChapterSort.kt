@@ -28,6 +28,12 @@ fun getChapterSort(
             true -> { c1, c2 -> c2.name.compareToWithCollator(c1.name) }
             false -> { c1, c2 -> c1.name.compareToWithCollator(c2.name) }
         }
+        Manga.CHAPTER_SORTING_MANUAL -> { c1, c2 ->
+            compareValues(
+                c1.manualOrder ?: Long.MAX_VALUE,
+                c2.manualOrder ?: Long.MAX_VALUE,
+            ).takeUnless { it == 0 } ?: c1.id.compareTo(c2.id)
+        }
         else -> throw NotImplementedError("Invalid chapter sorting method: ${manga.sorting}")
     }
 }

@@ -19,6 +19,10 @@ class ChapterRepositoryImpl(
         return try {
             handler.await(inTransaction = true) {
                 chapters.map { chapter ->
+                    val manualOrder = chapter.manualOrder ?: chaptersQueries.getManualOrder(
+                        chapter.mangaId,
+                        chapter.url,
+                    ).executeAsOneOrNull()
                     chaptersQueries.insert(
                         chapter.mangaId,
                         chapter.url,
@@ -33,7 +37,15 @@ class ChapterRepositoryImpl(
                         chapter.dateUpload,
                         chapter.version,
                         chapter.memo,
+                        manualOrder,
                     )
+                    if (manualOrder != null) {
+                        chaptersQueries.upsertManualOrder(
+                            mangaId = chapter.mangaId,
+                            chapterUrl = chapter.url,
+                            manualOrder = manualOrder,
+                        )
+                    }
                     val lastInsertId = chaptersQueries.selectLastInsertedRowId().executeAsOne()
                     chapter.copy(id = lastInsertId)
                 }
@@ -71,6 +83,27 @@ class ChapterRepositoryImpl(
                     version = chapterUpdate.version,
                     isSyncing = 0,
                     memo = chapterUpdate.memo?.let(MemoColumnAdapter::encode),
+                    manualOrder = chapterUpdate.manualOrder,
+                )
+            }
+        }
+    }
+
+    override suspend fun updateManualOrder(chapter: Chapter, manualOrder: Long) {
+        updateManualOrder(listOf(chapter to manualOrder))
+    }
+
+    override suspend fun updateManualOrder(chapters: List<Pair<Chapter, Long>>) {
+        handler.await(inTransaction = true) {
+            chapters.forEach { (chapter, manualOrder) ->
+                chaptersQueries.updateManualOrder(
+                    manualOrder = manualOrder,
+                    chapterId = chapter.id,
+                )
+                chaptersQueries.upsertManualOrder(
+                    mangaId = chapter.mangaId,
+                    chapterUrl = chapter.url,
+                    manualOrder = manualOrder,
                 )
             }
         }

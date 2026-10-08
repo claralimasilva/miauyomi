@@ -1,0 +1,10 @@
+ALTER TABLE chapters ADD COLUMN manual_order INTEGER;
+
+CREATE TABLE chapter_manual_order(
+    manga_id INTEGER NOT NULL,
+    chapter_url TEXT NOT NULL,
+    manual_order INTEGER NOT NULL,
+    PRIMARY KEY(manga_id, chapter_url),
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
