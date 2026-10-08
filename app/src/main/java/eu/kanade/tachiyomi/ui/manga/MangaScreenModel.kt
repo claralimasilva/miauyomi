@@ -126,6 +126,7 @@ import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.model.NoChaptersException
+import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.chapter.service.calculateChapterGap
 import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -217,6 +218,7 @@ class MangaScreenModel(
     private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags = Injekt.get(),
     private val setReadStatus: SetReadStatus = Injekt.get(),
     private val updateChapter: UpdateChapter = Injekt.get(),
+    private val chapterRepository: ChapterRepository = Injekt.get(),
     private val updateManga: UpdateManga = Injekt.get(),
     private val getCategories: GetCategories = Injekt.get(),
     private val getTracks: GetTracks = Injekt.get(),
@@ -1676,10 +1678,45 @@ class MangaScreenModel(
      * @param sort the sorting mode.
      */
     fun setSorting(sort: Long) {
-        val manga = successState?.manga ?: return
+        val state = successState ?: return
+        val manga = state.manga
 
         screenModelScope.launchNonCancellable {
+            if (sort == Manga.CHAPTER_SORTING_MANUAL &&
+                manga.sorting != Manga.CHAPTER_SORTING_MANUAL &&
+                state.chapters.all { it.chapter.manualOrder == null }
+            ) {
+                val chapters = state.processedChapters +
+                    state.chapters.filterNot { item ->
+                        state.processedChapters.any { it.id == item.id }
+                    }
+                chapterRepository.updateManualOrder(
+                    chapters.mapIndexed { index, item -> item.chapter to index.toLong() },
+                )
+            }
             setMangaChapterFlags.awaitSetSortingModeOrFlipOrder(manga, sort)
+        }
+    }
+
+    fun moveChapter(fromId: Long, toId: Long) {
+        val state = successState ?: return
+        if (state.manga.sorting != Manga.CHAPTER_SORTING_MANUAL) return
+
+        val chapters = state.chapters
+            .sortedWith { first, second ->
+                getChapterSort(state.manga).invoke(first.chapter, second.chapter)
+            }
+            .toMutableList()
+        val fromIndex = chapters.indexOfFirst { it.id == fromId }
+        val toIndex = chapters.indexOfFirst { it.id == toId }
+        if (fromIndex !in chapters.indices || toIndex !in chapters.indices || fromIndex == toIndex) return
+
+        val movedChapter = chapters.removeAt(fromIndex)
+        chapters.add(toIndex, movedChapter)
+        screenModelScope.launchNonCancellable {
+            chapterRepository.updateManualOrder(
+                chapters.mapIndexed { index, item -> item.chapter to index.toLong() },
+            )
         }
     }
 
@@ -2042,7 +2079,7 @@ class MangaScreenModel(
             }
 
             val chapterListItems by lazy {
-                if (hideMissingChapters) {
+                if (hideMissingChapters || manga.sorting == Manga.CHAPTER_SORTING_MANUAL) {
                     return@lazy processedChapters
                 }
 
