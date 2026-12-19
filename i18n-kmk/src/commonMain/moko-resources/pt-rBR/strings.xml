@@ -210,4 +210,8 @@
     <string name="discord_app_description">Komikku – um aplicativo para leitura de mangás</string>
     <string name="pref_discord_show_progress_summary">Exibir o capítulo que estou lendo no momento</string>
     <string name="pref_discord_show_timestamp_summary">Exibir tempo de atividade</string>
+    <string name="download_custom_range">Intervalo de capítulos</string>
+    <string name="select_starting_chapter">Selecione o capítulo inicial</string>
+    <string name="select_ending_chapter">Selecione o capítulo final</string>
+    <string name="pref_download_new_started_only">Somente mangás já iniciados</string>
 </resources>

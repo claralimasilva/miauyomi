@@ -1342,6 +1342,12 @@ class MangaScreenModel(
             DownloadAction.NEXT_5_CHAPTERS -> getUnreadChaptersSorted().take(5)
             DownloadAction.NEXT_10_CHAPTERS -> getUnreadChaptersSorted().take(10)
             DownloadAction.NEXT_25_CHAPTERS -> getUnreadChaptersSorted().take(25)
+            // KMK -->
+            DownloadAction.CUSTOM_RANGE -> {
+                startDownloadRangeMode()
+                emptyList()
+            }
+            // KMK <--
             DownloadAction.UNREAD_CHAPTERS -> getUnreadChapters()
             DownloadAction.BOOKMARKED_CHAPTERS -> getBookmarkedChapters()
         }
@@ -1349,6 +1355,41 @@ class MangaScreenModel(
             startDownload(chaptersToDownload, false)
         }
     }
+
+    // KMK -->
+    /**
+     * Enters the custom download range mode: the next chapter tap picks the
+     * range start, the tap after picks the end and downloads the range.
+     * Mirrors the "Custom range" download action in Yokai/TachiyomiJ2K.
+     */
+    fun startDownloadRangeMode() {
+        toggleAllSelection(false)
+        updateSuccessState {
+            it.copy(
+                isSelectingDownloadRange = true,
+                downloadRangeStartId = null,
+            )
+        }
+    }
+
+    fun onDownloadRangeChapterClicked(item: ChapterList.Item) {
+        val state = successState ?: return
+        if (!state.isSelectingDownloadRange) return
+        val startId = state.downloadRangeStartId
+        if (startId == null) {
+            updateSuccessState { it.copy(downloadRangeStartId = item.id) }
+            toggleSelection(item, true, fromLongPress = false)
+            return
+        }
+        // Use the visible ordering, not stale selection indexes or hidden chapters.
+        val chapters = inclusiveChapterRange(state.processedChapters, startId, item.id) { it.id }
+            .map { it.chapter }
+        toggleAllSelection(false)
+        if (chapters.isNotEmpty()) {
+            startDownload(chapters, false)
+        }
+    }
+    // KMK <--
 
     private fun cancelDownload(chapterId: Long) {
         val activeDownload = downloadManager.getQueuedDownloadOrNull(chapterId) ?: return
@@ -1816,7 +1857,13 @@ class MangaScreenModel(
             }
             selectedPositions[0] = -1
             selectedPositions[1] = -1
-            successState.copy(chapters = newChapters)
+            successState.copy(
+                chapters = newChapters,
+                // KMK -->
+                isSelectingDownloadRange = if (selected) successState.isSelectingDownloadRange else false,
+                downloadRangeStartId = if (selected) successState.downloadRangeStartId else null,
+                // KMK <--
+            )
         }
     }
 
@@ -2056,6 +2103,8 @@ class MangaScreenModel(
              * a list of <keyword, related mangas>
              */
             val relatedMangaCollection: List<RelatedManga>? = null,
+            val isSelectingDownloadRange: Boolean = false,
+            val downloadRangeStartId: Long? = null,
             val seedColor: Color? = manga.asMangaCover().vibrantCoverColor?.let { Color(it) },
             // KMK <--
         ) : State {
