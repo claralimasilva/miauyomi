@@ -2,14 +2,20 @@ package eu.kanade.presentation.theme
 
 import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.materialkolor.DynamicMaterialExpressiveTheme
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.AppTheme
@@ -35,6 +41,7 @@ import eu.kanade.presentation.theme.colorscheme.TealTurqoiseColorScheme
 import eu.kanade.presentation.theme.colorscheme.TidalWaveColorScheme
 import eu.kanade.presentation.theme.colorscheme.YinYangColorScheme
 import eu.kanade.presentation.theme.colorscheme.YotsubaColorScheme
+import eu.kanade.tachiyomi.R
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -103,9 +110,41 @@ private fun BaseTachiyomiTheme(
                 isAmoled = isAmoled,
             )
         },
+        typography = if (appTheme == AppTheme.DEFAULT) miauyomiTypography else MaterialTheme.typography,
+        shapes = if (appTheme == AppTheme.DEFAULT) miauyomiShapes else MaterialTheme.shapes,
         content = content,
     )
 }
+
+private val miauyomiTypography = Typography().let { base ->
+    val nunito = FontFamily(Font(R.font.miau_nunito))
+    val quicksand = FontFamily(Font(R.font.miau_quicksand))
+    base.copy(
+        displayLarge = base.displayLarge.copy(fontFamily = quicksand),
+        displayMedium = base.displayMedium.copy(fontFamily = quicksand),
+        displaySmall = base.displaySmall.copy(fontFamily = quicksand),
+        headlineLarge = base.headlineLarge.copy(fontFamily = quicksand, fontWeight = FontWeight.Bold),
+        headlineMedium = base.headlineMedium.copy(fontFamily = quicksand, fontWeight = FontWeight.Bold),
+        headlineSmall = base.headlineSmall.copy(fontFamily = quicksand, fontWeight = FontWeight.Bold),
+        titleLarge = base.titleLarge.copy(fontFamily = quicksand, fontWeight = FontWeight.Bold),
+        titleMedium = base.titleMedium.copy(fontFamily = nunito, fontWeight = FontWeight.Bold),
+        titleSmall = base.titleSmall.copy(fontFamily = nunito),
+        bodyLarge = base.bodyLarge.copy(fontFamily = nunito),
+        bodyMedium = base.bodyMedium.copy(fontFamily = nunito),
+        bodySmall = base.bodySmall.copy(fontFamily = nunito),
+        labelLarge = base.labelLarge.copy(fontFamily = nunito),
+        labelMedium = base.labelMedium.copy(fontFamily = nunito),
+        labelSmall = base.labelSmall.copy(fontFamily = nunito),
+    )
+}
+
+private val miauyomiShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
 
 private fun getThemeColorScheme(
     context: Context,

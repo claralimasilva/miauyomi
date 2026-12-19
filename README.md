@@ -1,10 +1,10 @@
 <div align="center">
 
 <a href="https://github.com/claralimasilva/Swipeyomi">
-  <img width=200px height=200px src="./.github/readme-images/app-icon.png"/>
+  <img width=200px height=200px src="./docs/miauyomi-icon.svg"/>
 </a><br/>
 <a href="https://trendshift.io/repositories/13696" target="_blank"><img src="https://trendshift.io/api/badge/repositories/13696" alt="komikku-app%2Fkomikku | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
- <h1 align="center"> Swipeyomi </h1>
+ <h1 align="center"> Miauyomi </h1>
 
 | Releases | Preview |
 |----------|---------|
@@ -29,7 +29,7 @@ Baixe a versão mais recente na página de [Releases](https://github.com/clarali
 [![Sponsor me on GitHub](https://custom-icon-badges.demolab.com/badge/-Sponsor-ea4aaa?style=for-the-badge&logo=heart&logoColor=white)](https://github.com/sponsors/cuong-tran "Sponsor me on GitHub")
 
 <div align="left">
-A personal manga reader for Android based on Mihon, TachiyomiSY and Komikku. Swipeyomi adds horizontal navigation between library entries while keeping its own name and private development workflow.
+A personal manga reader for Android based on Mihon, TachiyomiSY and Komikku. Miauyomi (anteriormente Swipeyomi) adds horizontal navigation between library entries while keeping its own name and private development workflow.
 
 ![screenshots of app](./.github/readme-images/screens.png)
 
@@ -37,7 +37,7 @@ A personal manga reader for Android based on Mihon, TachiyomiSY and Komikku. Swi
 
 ## Features
 
-### Swipeyomi's unique features:
+### Miauyomi's unique features:
 - Swipe horizontal entre as obras da mesma categoria, mantendo a ordem da biblioteca.
 - Modelo separado por obra para evitar repetir o conteúdo ao navegar.
 - `Suggestions` automatically showing source-website's recommendations / suggestions / related to current entry for all sources.

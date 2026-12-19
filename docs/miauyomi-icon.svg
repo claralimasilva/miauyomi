@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-labelledby="title">
+  <title id="title">Miauyomi: gatinho lendo mangá</title>
+  <rect width="108" height="108" rx="24" fill="#F8BDDA"/>
+  <path fill="#FFD7E6" d="M29 49 C29 44 31 39 34 35 L33 25 Q33 22 36 24 L47 31 Q54 29 61 31 L72 24 Q75 22 75 25 L74 35 C78 40 79 44 79 50 C79 64 68 70 54 70 C40 70 29 63 29 49 Z" stroke="#5B2545" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path fill="#F4A0BF" d="M36 27 L44 33 L37 36 Z M72 27 L71 36 L64 33 Z"/>
+  <path fill="#5B2545" d="M42 47 A2 2 0 1 0 42 51 A2 2 0 1 0 42 47 Z M66 47 A2 2 0 1 0 66 51 A2 2 0 1 0 66 47 Z M51.5 52 Q54 50 56.5 52 Q54 56 51.5 52 Z"/>
+  <path fill="#ED8FB5" d="M35 53 A3 1.5 0 1 0 41 53 A3 1.5 0 1 0 35 53 Z M67 53 A3 1.5 0 1 0 73 53 A3 1.5 0 1 0 67 53 Z"/>
+  <path fill="#FFFFFF" d="M54 62 C47 56 38 56 29 58 L29 75 C38 73 47 75 54 80 C61 75 70 73 79 75 L79 58 C70 56 61 56 54 62 Z" stroke="#5B2545" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path fill="none" d="M54 63 L54 78 M34 63 Q42 62 48 66 M34 68 Q41 67 47 70 M74 63 Q66 62 60 66 M74 68 Q67 67 61 70" stroke="#A94A78" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round"/>
+  <path fill="#FFD7E6" d="M30 66 C26 65 24.5 68 26 71 C27 73 31 74 33 71 Q35 67 30 66 Z M78 66 C82 65 83.5 68 82 71 C81 73 77 74 75 71 Q73 67 78 66 Z" stroke="#5B2545" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

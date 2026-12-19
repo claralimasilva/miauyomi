@@ -1,95 +1,65 @@
-name: Release Builder
-# Build a stable release on a tag v* newly pushed
+name: Miauyomi · release Android
+# On the default branch, publish a new version tag only after the APK is signed.
 
 on:
   push:
+    branches:
+      - minha-feature-proxima-obra
     tags:
-      - v*
+      - 'v*'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: miauyomi-android-release
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare-build:
-    runs-on: 'ubuntu-24.04'
+    runs-on: ubuntu-24.04
+    if: github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch
     outputs:
-      VERSION_TAG: ${{ steps.get_tag.outputs.VERSION_TAG }}
-      CURRENT_SHA: ${{ steps.current_commit.outputs.CURRENT_SHA }}
-      PREV_RELEASE_SHA: ${{ steps.previous_commit.outputs.PREV_RELEASE_SHA }}
-      COMMIT_LOGS: ${{ steps.commit_logs.outputs.COMMIT_LOGS }}
-      PREV_TAG_NAME: ${{ steps.previous_commit.outputs.PREV_TAG_NAME }}
+      VERSION_TAG: ${{ steps.version.outputs.tag }}
+      should_build: ${{ steps.version.outputs.should_build }}
     steps:
-      - name: Get tag name (${{ github.ref }})
-        id: get_tag
-        run: |
-          version_tag=$(echo ${GITHUB_REF/refs\/tags\//} | sed -r 's/^refs\/(heads|tags)\///' | sed -r 's/[-\/]+/_/g')
-          echo "VERSION_TAG=$version_tag"
-          echo "VERSION_TAG=$version_tag" >> $GITHUB_OUTPUT
-
-      - name: Clone Repository (${{ steps.get_tag.outputs.VERSION_TAG }})
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
-
-      - name: Get previous release
-        id: last_release
-        uses: InsonusK/get-latest-release@7a9ff16c8c6b7ead5d71c0f1cc61f2703170eade # v1.1.0
-        with:
-          myToken: ${{ github.token }}
-          exclude_types: "draft|prerelease"
-          view_top: 1
-
-      - name: Curren commit
-        id: current_commit
+      - name: Verificar versão e tag
+        id: version
+        env:
+          REF_KIND: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          commit_count=$(git rev-list --count HEAD)
-          current_sha=$(git rev-parse --short HEAD)
-          echo "COMMIT_COUNT=$commit_count"
-          echo "COMMIT_COUNT=$commit_count" >> $GITHUB_OUTPUT
-          echo "CURRENT_SHA=$current_sha"
-          echo "CURRENT_SHA=$current_sha" >> $GITHUB_OUTPUT
-
-      - name: Previous commit
-        id: previous_commit
-        run: |
-          commit_count_diff=$(git rev-list --count "${{ steps.last_release.outputs.tag_name }}"..HEAD)
-
-          # Fake at least 1 commits (to avoid no changes)
-          if [ "${commit_count_diff}" -eq 0 ]; then
-            commit_count_diff=1
+          set -euo pipefail
+          version=$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' app/build.gradle.kts)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$REF_KIND" == tag ]]; then
+            if [[ "$REF_NAME" != "$tag" ]]; then
+              echo "::error::A tag não corresponde ao versionName do Miauyomi."
+              exit 1
+            fi
+          elif git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "A tag $tag já existe. Nenhuma versão nova será criada."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-
-          echo "commit_count_diff=$commit_count_diff"
-          prev_release_sha=$(git rev-parse --short HEAD~$commit_count_diff)
-          echo "PREV_RELEASE_SHA=$prev_release_sha"
-          echo "PREV_RELEASE_SHA=$prev_release_sha" >> $GITHUB_OUTPUT
-          echo "PREV_TAG_NAME=${{ steps.last_release.outputs.tag_name }}"
-          echo "PREV_TAG_NAME=${{ steps.last_release.outputs.tag_name }}" >> $GITHUB_OUTPUT
-
-      - name: Commit logs
-        id: commit_logs
-        run: |
-          echo "COMMIT_LOGS<<{delimiter}
-          $(curl -H "Accept: application/vnd.github.v3+json" \
-            "https://api.github.com/repos/komikku-app/komikku/compare/${{ steps.previous_commit.outputs.PREV_RELEASE_SHA }}...${{ steps.current_commit.outputs.CURRENT_SHA }}" \
-            | jq '[.commits[]|{message:(.commit.message | split("\n")), username:.author.login}]' \
-            | jq -r '.[]|"- \(.message | first) (@\(.username))"')
-          {delimiter}" >> $GITHUB_OUTPUT
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
 
   build-app:
     name: Build release app
     runs-on: 'ubuntu-24.04'
     needs: prepare-build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: needs.prepare-build.outputs.should_build == 'true'
     steps:
       - name: Clone Repository (${{ needs.prepare-build.outputs.VERSION_TAG }})
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
+          ref: ${{ github.sha }}
 
       - name: Set up JDK
         uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
@@ -137,6 +107,8 @@ jobs:
 
   release-app:
     runs-on: 'ubuntu-24.04'
+    permissions:
+      contents: write
     needs:
       - prepare-build
       - build-app
@@ -162,42 +134,42 @@ jobs:
         run: |
           set -e
 
-          mv app/build/outputs/apk/release/app-universal-release-unsigned-signed.apk Komikku-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
-          mv app/build/outputs/apk/release/app-arm64-v8a-release-unsigned-signed.apk Komikku-arm64-v8a-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
-          mv app/build/outputs/apk/release/app-armeabi-v7a-release-unsigned-signed.apk Komikku-armeabi-v7a-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
-          mv app/build/outputs/apk/release/app-x86-release-unsigned-signed.apk Komikku-x86-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
-          mv app/build/outputs/apk/release/app-x86_64-release-unsigned-signed.apk Komikku-x86_64-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+          mv app/build/outputs/apk/release/app-universal-release-unsigned-signed.apk Miauyomi-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+          mv app/build/outputs/apk/release/app-arm64-v8a-release-unsigned-signed.apk Miauyomi-arm64-v8a-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+          mv app/build/outputs/apk/release/app-armeabi-v7a-release-unsigned-signed.apk Miauyomi-armeabi-v7a-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+          mv app/build/outputs/apk/release/app-x86-release-unsigned-signed.apk Miauyomi-x86-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+          mv app/build/outputs/apk/release/app-x86_64-release-unsigned-signed.apk Miauyomi-x86_64-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
 
-      - name: Create release
+      - name: Publicar tag após assinatura
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+        run: |
+          set -euo pipefail
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null); then
+            if [[ "$existing" != "$GITHUB_SHA" ]]; then
+              echo "::error::A tag $TAG já aponta para outro commit."
+              exit 1
+            fi
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" >/dev/null
+          fi
+
+      - name: Criar release em rascunho
         uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
         with:
           tag_name: ${{ needs.prepare-build.outputs.VERSION_TAG }}
-          name: Komikku ${{ needs.prepare-build.outputs.VERSION_TAG }}
-          body: |
-            [![GitHub downloads](https://img.shields.io/github/downloads/komikku-app/komikku/${{ needs.prepare-build.outputs.VERSION_TAG }}/total?label=Downloaded&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://github.com/komikku-app/komikku/releases/${{ needs.prepare-build.outputs.VERSION_TAG }})
-            #### What's Changed
-            ##### New
-
-            ##### Improve
-
-            ##### Fix
-
-            ${{ needs.prepare-build.outputs.COMMIT_LOGS }}
-
-            ##### Based on
-
-            **Full Changelog**: [komikku-app/komikku@${{ needs.prepare-build.outputs.PREV_TAG_NAME }}...${{ needs.prepare-build.outputs.VERSION_TAG }}](https://github.com/komikku-app/komikku/compare/${{ needs.prepare-build.outputs.PREV_TAG_NAME }}...${{ needs.prepare-build.outputs.VERSION_TAG }})
-
-            <!-->
-            > [!TIP]
-            >
-            > ### If you are unsure which version to download then go with `Komikku-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk`
+          name: Miauyomi ${{ needs.prepare-build.outputs.VERSION_TAG }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            Komikku-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
-            Komikku-arm64-v8a-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
-            Komikku-armeabi-v7a-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
-            Komikku-x86-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
-            Komikku-x86_64-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+            Miauyomi-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+            Miauyomi-arm64-v8a-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+            Miauyomi-armeabi-v7a-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+            Miauyomi-x86-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
+            Miauyomi-x86_64-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
           draft: true
           prerelease: false
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ github.token }}
