@@ -31,7 +31,7 @@ Abra **Mais → Atualizar Miauyomi**. Nas versões compatíveis, abaixo do botã
 
 O Miauyomi usa numeração própria a partir da **1.0.0**. A sequência interna do Android continua crescente para atualizar por cima da versão derivada do Komikku, sem reinstalar.
 
-O código principal fica em `main`. Releases estáveis são publicadas só depois da compilação, dos testes e da verificação da assinatura. O catálogo de versões publica apenas o número da última release estável com APK disponível; os APKs continuam no repositório privado.
+O código principal fica em `main`. As tags próprias usam o prefixo `miauyomi-` (por exemplo, `miauyomi-v1.0.0`) para preservar o histórico do Komikku. No app e no nome do APK aparece só a versão. Releases estáveis são publicadas só depois da compilação, dos testes e da verificação da assinatura. O catálogo de versões publica apenas o número da última release estável com APK disponível; os APKs continuam no repositório privado.
 
 ## Créditos e licença
 
