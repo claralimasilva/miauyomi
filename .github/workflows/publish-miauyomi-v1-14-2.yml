@@ -1,0 +1,149 @@
+name: Miauyomi · publicar v1.14.2 oficial
+on:
+  push:
+    branches: [release/miauyomi-v1.14.2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: miauyomi-android-release
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: cb555b012f917d96c44f34d16822f82cdcea0cc9
+  VERSION_TAG: v1.14.2
+
+jobs:
+  verify-app:
+    name: Formatação e testes da versão oficial
+    if: github.repository == 'claralimasilva/Swipeyomi' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
+      - run: ./gradlew spotlessCheck testReleaseUnitTest
+
+  build-app:
+    name: Compilar APK oficial
+    if: github.repository == 'claralimasilva/Swipeyomi' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
+      - name: Conferir código-fonte e versão
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          version=$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' app/build.gradle.kts)
+          [[ "v$version" == "$VERSION_TAG" ]]
+      - run: ./gradlew assembleRelease
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: miauyomi-release-unsigned
+          path: app/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  release-app:
+    name: Assinar, verificar e publicar
+    if: github.repository == 'claralimasilva/Swipeyomi' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    needs: [verify-app, build-app]
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: miauyomi-release-unsigned
+          path: app/build/outputs/apk/release
+
+      - name: Verify stable signing is configured
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_ALIAS: ${{ secrets.ALIAS }}
+          STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          SIGNING_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SIGNING_KEY" || -z "$SIGNING_ALIAS" || -z "$STORE_PASSWORD" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::error::Configure a assinatura permanente do Miauyomi antes de publicar uma release."
+            exit 1
+          fi
+
+      - name: Sign APK
+        uses: r0adkll/sign-android-release@f30bdd30588842ac76044ecdbd4b6d0e3e813478
+        with:
+          releaseDirectory: app/build/outputs/apk/release
+          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
+          alias: ${{ secrets.ALIAS }}
+          keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+        env:
+          BUILD_TOOLS_VERSION: '35.0.1'
+
+      - name: Verificar APKs e certificado antes da publicação
+        env:
+          EXPECTED_CERT: ${{ vars.MIAUYOMI_SIGNING_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CERT" =~ ^[a-fA-F0-9]{64}$ ]]
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*-signed.apk)
+          [[ ${#apks[@]} -eq 5 ]]
+          for apk in "${apks[@]}"; do
+            signed=$("$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "$apk")
+            digest=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest: /{print tolower($2)}' <<< "$signed")
+            [[ "$digest" == "${EXPECTED_CERT,,}" ]] || exit 1
+          done
+          for arch in universal arm64-v8a armeabi-v7a x86 x86_64; do
+            if [[ "$arch" == universal ]]; then name="Miauyomi-$VERSION_TAG.apk"
+            else name="Miauyomi-$arch-$VERSION_TAG.apk"
+            fi
+            mv "app/build/outputs/apk/release/app-$arch-release-unsigned-signed.apk" "$name"
+          done
+          sha256sum Miauyomi-*.apk > SHA256SUMS.txt
+
+      - name: Criar tag no código conferido
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION_TAG" --jq '.object.sha' 2>/dev/null); then
+            [[ "$existing" == "$SOURCE_SHA" ]]
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$VERSION_TAG" -f "sha=$SOURCE_SHA" >/dev/null
+          fi
+
+      - name: Publicar release privada oficial
+        uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b
+        with:
+          tag_name: ${{ env.VERSION_TAG }}
+          name: Miauyomi ${{ env.VERSION_TAG }}
+          body: |
+            Versão oficial do Miauyomi, com a base Komikku 1.14.2, tema Miau Original, os três novos ícones e atalho para as Releases.
+            Quem usa o Komikku Preview ou a prévia do Miauyomi deve exportar e restaurar um backup; são instalações separadas.
+          fail_on_unmatched_files: true
+          files: |
+            Miauyomi-*.apk
+            SHA256SUMS.txt
+          draft: false
+          prerelease: false
+          token: ${{ github.token }}
