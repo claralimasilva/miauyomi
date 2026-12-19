@@ -1,0 +1,58 @@
+name: Conferir assinatura privada do Miauyomi
+on:
+  push:
+    branches:
+      - ci/validar-assinatura-miauyomi
+
+permissions: {}
+
+jobs:
+  check-signing:
+    if: github.repository == 'claralimasilva/Swipeyomi' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validar certificado e acesso à chave sem compilar nem publicar
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_ALIAS: ${{ secrets.ALIAS }}
+          STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          SIGNING_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.MIAUYOMI_SIGNING_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          if [[ -z "${SIGNING_KEY:-}" || -z "${SIGNING_ALIAS:-}" || -z "${STORE_PASSWORD:-}" || -z "${SIGNING_PASSWORD:-}" ]]; then
+            echo "::error::Falta pelo menos um dos quatro Secrets de assinatura."
+            exit 1
+          fi
+          if [[ ! "${EXPECTED_CERT_SHA256:-}" =~ ^[A-Fa-f0-9]{64}$ ]]; then
+            echo "::error::A variável do certificado SHA-256 está ausente ou tem formato incorreto."
+            exit 1
+          fi
+          if [[ "$STORE_PASSWORD" != "$SIGNING_PASSWORD" ]]; then
+            echo "::error::O PKCS#12 do Miauyomi usa a mesma senha em KEY_STORE_PASSWORD e KEY_PASSWORD."
+            exit 1
+          fi
+          d=$(mktemp -d)
+          trap 'rm -rf -- "$d"' EXIT
+          if ! printf '%s' "$SIGNING_KEY" | base64 --decode > "$d/key.p12" 2>/dev/null; then
+            echo "::error::SIGNING_KEY não contém o Base64 completo da chave."
+            exit 1
+          fi
+          if ! keytool -exportcert -keystore "$d/key.p12" -storetype PKCS12 -storepass:env STORE_PASSWORD -alias "$SIGNING_ALIAS" -file "$d/cert.der" >/dev/null 2>&1; then
+            echo "::error::Não consegui abrir o PKCS#12 com o alias e a senha cadastrados."
+            exit 1
+          fi
+          found=$(sha256sum "$d/cert.der" | awk '{print $1}')
+          if [[ "$found" != "${EXPECTED_CERT_SHA256,,}" ]]; then
+            echo "::error::A impressão SHA-256 cadastrada não pertence à chave enviada."
+            exit 1
+          fi
+          if ! keytool -certreq -keystore "$d/key.p12" -storetype PKCS12 -storepass:env STORE_PASSWORD -keypass:env SIGNING_PASSWORD -alias "$SIGNING_ALIAS" -file "$d/test.csr" >/dev/null 2>&1; then
+            echo "::error::O certificado existe, mas não consegui usar a chave privada."
+            exit 1
+          fi
+          echo 'Chave permanente, senhas, alias e certificado validados. Nenhum APK foi gerado.'
