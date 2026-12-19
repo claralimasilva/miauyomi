@@ -55,7 +55,8 @@ jobs:
         run: ./gradlew spotlessCheck
 
       - name: Build app without telemetry
-        run: ./gradlew assemblePreview
+        # Validate the app without optional APK size optimization in the PR job.
+        run: ./gradlew assemblePreview -Pdisable-code-shrink
 
       - name: Run unit tests
         id: unit_tests
@@ -86,9 +87,3 @@ jobs:
         with:
           name: Miauyomi-${{ steps.current_commit.outputs.VERSION_TAG }}-r${{ steps.current_commit.outputs.COMMIT_COUNT }}.apk
           path: ./*.apk
-
-      - name: Upload mapping
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: mapping-${{ github.sha }}
-          path: app/build/outputs/mapping/preview

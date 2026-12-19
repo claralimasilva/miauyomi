@@ -4,7 +4,7 @@ name: Miauyomi · release Android
 on:
   push:
     branches:
-      - minha-feature-proxima-obra
+      - main
     tags:
       - 'v*'
 
