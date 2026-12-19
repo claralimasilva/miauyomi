@@ -26,6 +26,10 @@ Baixe a versão mais recente na página de [Releases](https://github.com/clarali
 
 *Requer Android 8.0 ou superior.*
 
+### Releases do Miauyomi
+
+Ao mesclar na branch padrão com um `versionName` novo, o workflow testa o app, assina os APKs, cria a tag e publica a release no repositório privado. Não reutilize tags e mantenha a chave de assinatura entre versões. O Dependency Review opcional pode ser ligado com `ENABLE_DEPENDENCY_REVIEW=true` se disponível no repositório; isso não altera os testes nem a compilação obrigatórios.
+
 [![Sponsor me on GitHub](https://custom-icon-badges.demolab.com/badge/-Sponsor-ea4aaa?style=for-the-badge&logo=heart&logoColor=white)](https://github.com/sponsors/cuong-tran "Sponsor me on GitHub")
 
 <div align="left">
