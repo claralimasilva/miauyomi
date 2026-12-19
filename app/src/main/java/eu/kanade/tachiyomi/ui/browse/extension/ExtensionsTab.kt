@@ -21,6 +21,7 @@ import eu.kanade.presentation.browse.ExtensionScreen
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
@@ -29,6 +30,7 @@ import kotlinx.collections.immutable.persistentListOf
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
+import androidx.compose.ui.res.stringResource as androidStringResource
 
 @Composable
 fun extensionsTab(
@@ -57,6 +59,10 @@ fun extensionsTab(
                 onClick = extensionsScreenModel::findAvailableExtensions,
             ),
             // KMK <--
+            AppBar.OverflowAction(
+                title = androidStringResource(R.string.miauyomi_extension_recheck),
+                onClick = extensionsScreenModel::revalidateInstalledExtensions,
+            ),
             AppBar.OverflowAction(
                 title = stringResource(MR.strings.action_filter),
                 onClick = { navigator.push(ExtensionFilterScreen()) },

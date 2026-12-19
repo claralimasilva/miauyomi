@@ -4,6 +4,7 @@ import mihon.core.migration.Migration
 
 val migrations: List<Migration>
     get() = listOf(
+        SeedMiauyomiExtensionStoreMigration(),
         SetupBackupCreateMigration(),
         SetupLibraryUpdateMigration(),
         SetupEHentaiUpdateMigration(),

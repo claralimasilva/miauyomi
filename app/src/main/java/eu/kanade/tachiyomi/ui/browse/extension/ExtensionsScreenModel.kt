@@ -9,11 +9,13 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.interactor.GetExtensionsByType
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.components.SEARCH_DEBOUNCE_MILLIS
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import uy.kohesive.injekt.Injekt
@@ -247,6 +250,27 @@ class ExtensionsScreenModel(
             delay(1.seconds)
 
             mutableState.update { it.copy(isRefreshing = false) }
+        }
+    }
+
+    fun revalidateInstalledExtensions() {
+        if (mutableState.value.isRefreshing) return
+        mutableState.update { it.copy(isRefreshing = true) }
+        screenModelScope.launchIO {
+            try {
+                val count = extensionManager.revalidateInstalledExtensions()
+                val context = Injekt.get<Application>()
+                withUIContext {
+                    val message = if (count == 0) {
+                        context.getString(R.string.miauyomi_extension_recheck_none)
+                    } else {
+                        context.resources.getQuantityString(R.plurals.miauyomi_extension_recheck_count, count, count)
+                    }
+                    context.toast(message)
+                }
+            } finally {
+                mutableState.update { it.copy(isRefreshing = false) }
+            }
         }
     }
 
