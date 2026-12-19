@@ -6,7 +6,7 @@ on:
     branches:
       - main
     tags:
-      - 'v*'
+      - 'miauyomi-v*'
 
 concurrency:
   group: miauyomi-android-release
@@ -21,6 +21,7 @@ jobs:
     if: github.event.repository.private && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
     outputs:
       VERSION_TAG: ${{ steps.version.outputs.tag }}
+      RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
       VERSION_CODE: ${{ steps.version.outputs.code }}
       should_build: ${{ steps.version.outputs.should_build }}
     steps:
@@ -41,13 +42,15 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           tag="v$version"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          release_tag="miauyomi-$tag"
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
           if [[ "$REF_KIND" == tag ]]; then
-            if [[ "$REF_NAME" != "$tag" ]]; then
+            if [[ "$REF_NAME" != "$release_tag" ]]; then
               echo "::error::A tag não corresponde ao versionName do Miauyomi."
               exit 1
             fi
-          elif git show-ref --verify --quiet "refs/tags/$tag"; then
-            echo "A tag $tag já existe. Nenhuma versão nova será criada."
+          elif git show-ref --verify --quiet "refs/tags/$release_tag"; then
+            echo "A tag do Miauyomi $release_tag já existe. Nenhuma versão nova será criada."
             echo "should_build=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -192,7 +195,7 @@ jobs:
         if: github.ref_type == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+          TAG: ${{ needs.prepare-build.outputs.RELEASE_TAG }}
         run: |
           set -euo pipefail
           if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null); then
@@ -208,7 +211,7 @@ jobs:
       - name: Publicar release do Miauyomi
         uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
         with:
-          tag_name: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+          tag_name: ${{ needs.prepare-build.outputs.RELEASE_TAG }}
           name: Miauyomi ${{ needs.prepare-build.outputs.VERSION_TAG }}
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -227,12 +230,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+          RELEASE_TAG: ${{ needs.prepare-build.outputs.RELEASE_TAG }}
           VERSION_CODE: ${{ needs.prepare-build.outputs.VERSION_CODE }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
           release=$(gh api --method GET "repos/$GITHUB_REPOSITORY/releases/latest")
-          if [[ $(jq -r '.tag_name' <<< "$release") != "$TAG" ]]; then
+          if [[ $(jq -r '.tag_name' <<< "$release") != "$RELEASE_TAG" ]]; then
             echo "A release publicada não é a estável mais recente. O JSON não foi alterado."
             exit 0
           fi
