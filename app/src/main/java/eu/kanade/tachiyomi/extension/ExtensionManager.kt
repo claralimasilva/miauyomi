@@ -37,7 +37,9 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import logcat.LogPriority
+import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.model.ChangedExtensionStore
+import mihon.domain.extension.model.NO_SIGNING_KEY
 import mihon.domain.extension.model.label
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withUIContext
@@ -395,6 +397,38 @@ class ExtensionManager(
         ExtensionLoader.loadExtensionFromPkgName(context, extension.pkgName)
             .let { it as? LoadResult.Success }
             ?.let { registerNewExtension(it.extension) }
+    }
+
+    /**
+     * Rechecks already approved stores without granting trust to new keys.
+     * The normal loader verifies each installed APK again.
+     */
+    suspend fun revalidateInstalledExtensions(): Int {
+        val disabled = preferences.disabledRepos().get()
+        val knownKeys = Injekt.get<GetExtensionStores>().get()
+            .filter { it.indexUrl !in disabled && it.signingKey != NO_SIGNING_KEY }
+            .mapTo(hashSetOf()) { it.signingKey }
+        if (knownKeys.isEmpty()) return 0
+
+        var accepted = 0
+        for ((packageName, pending) in untrustedExtensionMapFlow.value) {
+            if (pending.signatureHash !in knownKeys) continue
+            val result = ExtensionLoader.loadExtensionFromPkgName(context, packageName) as? LoadResult.Success
+                ?: continue
+            val current = result.extension
+            if (current.pkgName != packageName ||
+                current.versionCode != pending.versionCode ||
+                current.signatureHash != pending.signatureHash ||
+                current.isBlacklisted() ||
+                untrustedExtensionMapFlow.value[packageName] != pending
+            ) {
+                continue
+            }
+            registerNewExtension(current)
+            untrustedExtensionMapFlow.value -= packageName
+            accepted++
+        }
+        return accepted
     }
 
     /**

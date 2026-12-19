@@ -33,7 +33,7 @@ class DefaultMigrationStrategy(
 class InitialMigrationStrategy(private val strategy: DefaultMigrationStrategy) : MigrationStrategy {
 
     override operator fun invoke(migrations: List<Migration>): Deferred<Boolean> {
-        return strategy(migrations.filter { it.isAlways })
+        return strategy(migrations.filter { it.isAlways || it.isInitialOnly })
     }
 }
 
@@ -50,6 +50,6 @@ class VersionRangeMigrationStrategy(
 ) : MigrationStrategy {
 
     override operator fun invoke(migrations: List<Migration>): Deferred<Boolean> {
-        return strategy(migrations.filter { it.isAlways || it.version.toInt() in versions })
+        return strategy(migrations.filter { !it.isInitialOnly && (it.isAlways || it.version.toInt() in versions) })
     }
 }

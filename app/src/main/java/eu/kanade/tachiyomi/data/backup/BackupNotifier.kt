@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.data.backup
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.hippo.unifile.UniFile
@@ -12,6 +11,7 @@ import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.cancelNotification
+import eu.kanade.tachiyomi.util.system.miauyomiNotificationArtwork
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
 import tachiyomi.core.common.i18n.pluralStringResource
@@ -37,7 +37,7 @@ class BackupNotifier(private val context: Context) {
     ) {
         setSmallIcon(R.drawable.ic_miauyomi_notification)
         setColor(ContextCompat.getColor(context, R.color.ic_launcher))
-        setLargeIcon(BitmapFactory.decodeResource(context.resources, R.drawable.komikku))
+        setLargeIcon(context.miauyomiNotificationArtwork())
         setAutoCancel(false)
         setOngoing(true)
         setOnlyAlertOnce(true)
@@ -48,7 +48,7 @@ class BackupNotifier(private val context: Context) {
     ) {
         setSmallIcon(R.drawable.ic_miauyomi_notification)
         setColor(ContextCompat.getColor(context, R.color.ic_launcher))
-        setLargeIcon(BitmapFactory.decodeResource(context.resources, R.drawable.komikku))
+        setLargeIcon(context.miauyomiNotificationArtwork())
         setAutoCancel(false)
     }
 

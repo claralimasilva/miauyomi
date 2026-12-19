@@ -75,7 +75,7 @@
     <!-- Custom Color Picker -->
     <string name="pref_custom_color">Palette Personalizer</string>
     <string name="custom_color_description">Pick a seed color for the custom Theme</string>
-    <string name="theme_miau">Miau</string>
+    <string name="theme_miau">Miau Default</string>
     <string name="theme_custom">Custom Theme</string>
     <string name="custom_theme_palette_casual">Casual</string>
     <string name="custom_theme_palette_sunset">Sunset</string>
@@ -244,7 +244,6 @@
     <string name="pref_discord_show_download_button_summary">Displays a button to download the app</string>
     <string name="pref_discord_show_discord_button">Show Discord Button</string>
     <string name="pref_discord_show_discord_button_summary">Displays a button to join the Discord server</string>
-    <!-- Download custom range -->
     <string name="download_custom_range">Custom range</string>
     <string name="select_starting_chapter">Select starting chapter</string>
     <string name="select_ending_chapter">Select ending chapter</string>

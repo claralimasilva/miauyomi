@@ -20,6 +20,13 @@ if (Config.includeTelemetry) {
     }
 }
 
+val miauyomiUpdatesClientId = providers.environmentVariable("MIAUYOMI_UPDATES_CLIENT_ID")
+    .orElse("")
+    .get()
+require(miauyomiUpdatesClientId.isEmpty() || miauyomiUpdatesClientId.matches(Regex("[A-Za-z0-9_]{10,80}"))) {
+    "Invalid GitHub App client ID for Miauyomi updates"
+}
+
 shortcutHelper.setFilePath("./shortcuts.xml")
 
 android {
@@ -29,8 +36,8 @@ android {
         // Manga Swipe fork: use an independent install identity.
         applicationId = "app.clarals.mangaswipe"
 
-        versionCode = 82
-        versionName = "1.14.2"
+        versionCode = 83
+        versionName = "1.0.0"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
@@ -38,6 +45,7 @@ android {
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         // Personal fork: never query Komikku's release feed.
         buildConfigField("boolean", "UPDATER_ENABLED", "false")
+        buildConfigField("String", "MIAUYOMI_UPDATES_CLIENT_ID", "\"$miauyomiUpdatesClientId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

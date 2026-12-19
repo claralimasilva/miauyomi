@@ -6,6 +6,9 @@ interface Migration {
 
     suspend operator fun invoke(migrationContext: MigrationContext): Boolean
 
+    val isInitialOnly: Boolean
+        get() = false
+
     val isAlways: Boolean
         get() = version == ALWAYS
 
