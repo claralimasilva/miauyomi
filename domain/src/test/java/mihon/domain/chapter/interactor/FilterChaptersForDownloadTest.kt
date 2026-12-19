@@ -45,7 +45,7 @@ class FilterChaptersForDownloadTest {
         downloadNew: Boolean = true,
         startedOnly: Boolean = false,
         unreadOnly: Boolean = false,
-    ): DownloadPreferences = mockk(relaxed = true).apply {
+    ): DownloadPreferences = mockk<DownloadPreferences>(relaxed = true).apply {
         every { downloadNewChapters().get() } returns downloadNew
         every { downloadNewStartedChaptersOnly().get() } returns startedOnly
         every { downloadNewUnreadChaptersOnly().get() } returns unreadOnly
