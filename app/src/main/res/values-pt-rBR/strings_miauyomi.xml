@@ -14,4 +14,10 @@
     <string name="miauyomi_update_downloading">Baixando e verificando…</string>
     <string name="miauyomi_update_ready">APK verificado. Na primeira vez, o Android pode pedir permissão para instalar pelo Miauyomi. Depois de permitir, volte aqui e toque em Instalar novamente.</string>
     <string name="miauyomi_update_install">Instalar</string>
+    <string name="miauyomi_extension_recheck">Revalidar extensões instaladas</string>
+    <string name="miauyomi_extension_recheck_none">Nenhuma outra extensão corresponde a um repositório cadastrado.</string>
+    <plurals name="miauyomi_extension_recheck_count">
+        <item quantity="one">%d extensão verificada.</item>
+        <item quantity="other">%d extensões verificadas.</item>
+    </plurals>
 </resources>

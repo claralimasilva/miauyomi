@@ -14,4 +14,10 @@
     <string name="miauyomi_update_downloading">Downloading and verifying…</string>
     <string name="miauyomi_update_ready">The APK was verified. The first time, Android may ask for permission to install from Miauyomi. Return here and tap Install again after granting it.</string>
     <string name="miauyomi_update_install">Install</string>
+    <string name="miauyomi_extension_recheck">Recheck installed extensions</string>
+    <string name="miauyomi_extension_recheck_none">No additional extensions match a registered store.</string>
+    <plurals name="miauyomi_extension_recheck_count">
+        <item quantity="one">%d extension verified.</item>
+        <item quantity="other">%d extensions verified.</item>
+    </plurals>
 </resources>
