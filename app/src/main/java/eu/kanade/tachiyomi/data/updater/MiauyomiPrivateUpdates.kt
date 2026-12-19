@@ -32,7 +32,13 @@ internal class MiauyomiPrivateUpdates(
     val hasAuthorization: Boolean get() = token != null
 
     data class DeviceCode(val value: String, val userCode: String, val interval: Long, val expiresAt: Long)
-    data class Asset(val id: Long, val tag: String, val digest: String, val length: Long)
+    data class Asset(
+        val id: Long,
+        val tag: String,
+        val digest: String,
+        val length: Long,
+        val versionCode: Int,
+    )
     class AccessRequired : Exception()
 
     suspend fun startAuthorization(): DeviceCode = withContext(Dispatchers.IO) {
@@ -72,8 +78,9 @@ internal class MiauyomiPrivateUpdates(
         throw AccessRequired()
     }
 
-    suspend fun assetFor(tag: String): Asset = withContext(Dispatchers.IO) {
-        require(isNewer(tag, BuildConfig.VERSION_NAME))
+    suspend fun assetFor(candidate: MiauyomiVersionFeed.Release): Asset = withContext(Dispatchers.IO) {
+        require(candidate.isNewerThan(BuildConfig.VERSION_CODE))
+        val tag = candidate.tag
         http.newCall(apiRequest("releases/tags/$tag")).execute().use { response ->
             checkAccess(response.code)
             check(response.isSuccessful)
@@ -86,7 +93,13 @@ internal class MiauyomiPrivateUpdates(
             val size = asset.getLong("size")
             val digest = asset.getString("digest")
             require(size in 1..MAX_APK_BYTES && digest.matches(Regex("sha256:[0-9a-f]{64}")))
-            Asset(asset.getLong("id").also { require(it > 0) }, tag, digest.removePrefix("sha256:"), size)
+            Asset(
+                id = asset.getLong("id").also { require(it > 0) },
+                tag = tag,
+                digest = digest.removePrefix("sha256:"),
+                length = size,
+                versionCode = candidate.versionCode,
+            )
         }
     }
 
@@ -114,7 +127,7 @@ internal class MiauyomiPrivateUpdates(
                     saveVerifiedBytes(checkNotNull(response.body), file, asset)
                 }
             }
-            checkPackage(file)
+            checkPackage(file, asset.versionCode)
             file
         } catch (e: Exception) {
             file.delete()
@@ -171,7 +184,7 @@ internal class MiauyomiPrivateUpdates(
     }
 
     @Suppress("DEPRECATION")
-    private fun checkPackage(file: File) {
+    private fun checkPackage(file: File, expectedVersionCode: Int) {
         val manager = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28) {
             PackageManager.GET_SIGNING_CERTIFICATES
@@ -181,7 +194,7 @@ internal class MiauyomiPrivateUpdates(
         val current = manager.getPackageInfo(context.packageName, flags)
         val update = checkNotNull(manager.getPackageArchiveInfo(file.path, flags))
         require(update.packageName == current.packageName)
-        require(versionCode(update) > versionCode(current))
+        require(versionCode(update) == expectedVersionCode.toLong() && versionCode(update) > versionCode(current))
         val signer = signingCertificate(current)
         require(signer != null && signer == signingCertificate(update))
     }
@@ -201,16 +214,5 @@ internal class MiauyomiPrivateUpdates(
     companion object {
         val enabled: Boolean
             get() = BuildConfig.BUILD_TYPE == "release" && BuildConfig.MIAUYOMI_UPDATES_CLIENT_ID.isNotBlank()
-
-        internal fun isNewer(tag: String, installed: String): Boolean {
-            val format = Regex("(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})")
-            if (!tag.startsWith("v")) return false
-            val remote = format.matchEntire(tag.removePrefix("v")) ?: return false
-            val local = format.matchEntire(installed) ?: return false
-            return (1..3).firstNotNullOfOrNull { index ->
-                val value = remote.groupValues[index].toInt().compareTo(local.groupValues[index].toInt())
-                value.takeIf { it != 0 }
-            } == 1
-        }
     }
 }

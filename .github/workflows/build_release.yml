@@ -21,6 +21,7 @@ jobs:
     if: github.event.repository.private && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
     outputs:
       VERSION_TAG: ${{ steps.version.outputs.tag }}
+      VERSION_CODE: ${{ steps.version.outputs.code }}
       should_build: ${{ steps.version.outputs.should_build }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -35,6 +36,9 @@ jobs:
           set -euo pipefail
           version=$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' app/build.gradle.kts)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          code=$(sed -nE 's/^[[:space:]]*versionCode = ([1-9][0-9]{0,9})[[:space:]]*$/\1/p' app/build.gradle.kts)
+          [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]] && (( code <= 2100000000 ))
+          echo "code=$code" >> "$GITHUB_OUTPUT"
           tag="v$version"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if [[ "$REF_KIND" == tag ]]; then
@@ -163,6 +167,27 @@ jobs:
           mv app/build/outputs/apk/release/app-x86-release-unsigned-signed.apk Miauyomi-x86-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
           mv app/build/outputs/apk/release/app-x86_64-release-unsigned-signed.apk Miauyomi-x86_64-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
 
+      - name: Conferir número da atualização para Android
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+          VERSION_CODE: ${{ needs.prepare-build.outputs.VERSION_CODE }}
+        run: |
+          set -euo pipefail
+          current=$(gh api --method GET "repos/$GITHUB_REPOSITORY/contents/version.json" \
+            -f ref=version-feed --jq .content | base64 -d)
+          current_tag=$(jq -er '.tag' <<< "$current")
+          current_code=$(jq -er '.versionCode | select(type == "number" and . > 0)' <<< "$current")
+          [[ "$current_code" =~ ^[1-9][0-9]{0,9}$ ]]
+          if [[ "$TAG" == "$current_tag" ]]; then
+            [[ "$VERSION_CODE" == "$current_code" ]]
+          else
+            (( VERSION_CODE > current_code )) || {
+              echo "::error::Aumente o versionCode antes de publicar uma nova versão."
+              exit 1
+            }
+          fi
+
       - name: Publicar tag após assinatura
         if: github.ref_type == 'branch'
         env:
@@ -195,12 +220,14 @@ jobs:
             Miauyomi-x86_64-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
           draft: false
           prerelease: false
+          make_latest: 'true'
           token: ${{ github.token }}
 
       - name: Atualizar o JSON da versão estável
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+          VERSION_CODE: ${{ needs.prepare-build.outputs.VERSION_CODE }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
@@ -216,7 +243,8 @@ jobs:
           path="repos/$GITHUB_REPOSITORY/contents/version.json"
           existing=$(gh api --method GET "$path" -f ref=version-feed)
           file_sha=$(jq -er '.sha' <<< "$existing")
-          manifest=$(jq -cn --arg tag "$TAG" '{schema:1, app:"miauyomi", tag:$tag}')
+          manifest=$(jq -cn --arg tag "$TAG" --argjson code "$VERSION_CODE" \
+            '{schema:1, app:"miauyomi", tag:$tag, versionCode:$code}')
           if [[ $(jq -r '.content' <<< "$existing" | base64 -d | jq -c .) == "$manifest" ]]; then
             exit 0
           fi

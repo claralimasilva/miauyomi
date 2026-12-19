@@ -5,13 +5,11 @@ import org.junit.jupiter.api.Test
 
 class MiauyomiPrivateUpdatesTest {
     @Test
-    fun `only accepts a newer stable numeric release`() {
-        MiauyomiPrivateUpdates.isNewer("v1.14.3", "1.14.2") shouldBe true
-        MiauyomiPrivateUpdates.isNewer("v1.15.0", "1.14.20") shouldBe true
-        MiauyomiPrivateUpdates.isNewer("v1.14.2", "1.14.2") shouldBe false
-        MiauyomiPrivateUpdates.isNewer("v1.14.1", "1.14.2") shouldBe false
-        MiauyomiPrivateUpdates.isNewer("v1.14.3-beta.1", "1.14.2") shouldBe false
-        MiauyomiPrivateUpdates.isNewer("v1.14.3", "1.14.2-preview") shouldBe false
-        MiauyomiPrivateUpdates.isNewer("r3000", "1.14.2") shouldBe false
+    fun `independent version 1_0_0 upgrades the published fork without downgrading Android`() {
+        val release = MiauyomiVersionFeed.Release(tag = "v1.0.0", versionCode = 83)
+        release.isNewerThan(82) shouldBe true
+        release.isNewerThan(83) shouldBe false
+        release.isNewerThan(84) shouldBe false
+        MiauyomiVersionFeed.Release("v1.14.2", 82).isNewerThan(83) shouldBe false
     }
 }

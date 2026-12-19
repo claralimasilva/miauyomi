@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -26,10 +27,14 @@ internal object MiauyomiVersionFeed {
         .followSslRedirects(false)
         .build()
 
-    private var cached: String? = null
+    data class Release(val tag: String, val versionCode: Int) {
+        fun isNewerThan(installedCode: Int): Boolean = versionCode > installedCode
+    }
+
+    private var cached: Release? = null
     private var expiresAt = 0L
 
-    suspend fun latestTag(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+    suspend fun latest(forceRefresh: Boolean = false): Release? = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!forceRefresh && SystemClock.elapsedRealtime() < expiresAt) {
                 return@withLock cached
@@ -40,7 +45,7 @@ internal object MiauyomiVersionFeed {
                     if (!response.isSuccessful) return@use null
                     val source = response.body?.source() ?: return@use null
                     if (source.request(MAX_BYTES.toLong() + 1)) return@use null
-                    parseTag(source.readUtf8())
+                    parse(source.readUtf8())
                 }
             } catch (_: IOException) {
                 null
@@ -50,7 +55,7 @@ internal object MiauyomiVersionFeed {
         }
     }
 
-    internal fun parseTag(body: String): String? {
+    internal fun parse(body: String): Release? {
         val data = try {
             Json.parseToJsonElement(body) as? JsonObject ?: return null
         } catch (_: IllegalArgumentException) {
@@ -58,6 +63,10 @@ internal object MiauyomiVersionFeed {
         }
         if (data["schema"] != JsonPrimitive(1) || data["app"] != JsonPrimitive("miauyomi")) return null
         val tag = data["tag"] as? JsonPrimitive ?: return null
-        return tag.content.takeIf { tag.isString && stableTag.matches(it) }
+        if (!tag.isString || !stableTag.matches(tag.content)) return null
+        val version = data["versionCode"] as? JsonPrimitive ?: return null
+        if (version.isString) return null
+        val code = version.intOrNull?.takeIf { it in 1..2_100_000_000 } ?: return null
+        return Release(tag.content, code)
     }
 }

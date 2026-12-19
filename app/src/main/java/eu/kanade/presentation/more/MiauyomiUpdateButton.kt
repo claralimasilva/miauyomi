@@ -37,16 +37,15 @@ import java.io.File
 @Composable
 internal fun MiauyomiUpdateButton() {
     val context = LocalContext.current
-    val comparisonVersion = BuildConfig.VERSION_NAME.substringBefore('-')
     val client = remember(context.applicationContext) { MiauyomiPrivateUpdates(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<UpdateDialog?>(null) }
     var request by remember { mutableStateOf<Job?>(null) }
-    var latestTag by remember { mutableStateOf<String?>(null) }
+    var latestRelease by remember { mutableStateOf<MiauyomiVersionFeed.Release?>(null) }
     var loading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        latestTag = MiauyomiVersionFeed.latestTag()
+        latestRelease = MiauyomiVersionFeed.latest()
         loading = false
     }
 
@@ -64,9 +63,9 @@ internal fun MiauyomiUpdateButton() {
         }
     }
 
-    suspend fun loadDownload(tag: String) {
+    suspend fun loadDownload(release: MiauyomiVersionFeed.Release) {
         dialog = UpdateDialog.Message(R.string.miauyomi_update_checking)
-        dialog = UpdateDialog.Available(client.assetFor(tag))
+        dialog = UpdateDialog.Available(client.assetFor(release))
     }
 
     fun close() {
@@ -83,19 +82,19 @@ internal fun MiauyomiUpdateButton() {
             onClick = {
                 loading = true
                 runUpdate {
-                    val tag = try {
-                        MiauyomiVersionFeed.latestTag(forceRefresh = true).also { latestTag = it }
+                    val release = try {
+                        MiauyomiVersionFeed.latest(forceRefresh = true).also { latestRelease = it }
                     } finally {
                         loading = false
                     }
                     when {
-                        tag == null -> context.openInBrowser(MIAUYOMI_RELEASES_URL)
-                        !MiauyomiPrivateUpdates.isNewer(tag, comparisonVersion) -> {
+                        release == null -> context.openInBrowser(MIAUYOMI_RELEASES_URL)
+                        !release.isNewerThan(BuildConfig.VERSION_CODE) -> {
                             dialog = UpdateDialog.Message(R.string.miauyomi_update_current)
                         }
                         !MiauyomiPrivateUpdates.enabled -> context.openInBrowser(MIAUYOMI_RELEASES_URL)
-                        client.hasAuthorization -> loadDownload(tag)
-                        else -> dialog = UpdateDialog.Connect(tag)
+                        client.hasAuthorization -> loadDownload(release)
+                        else -> dialog = UpdateDialog.Connect(release)
                     }
                 }
             },
@@ -106,9 +105,9 @@ internal fun MiauyomiUpdateButton() {
             stringResource(R.string.miauyomi_version_installed, BuildConfig.VERSION_NAME),
             style = MaterialTheme.typography.bodySmall,
         )
-        val tag = latestTag
+        val release = latestRelease
         val latest = when {
-            tag != null -> tag.removePrefix("v")
+            release != null -> release.tag.removePrefix("v")
             loading -> stringResource(R.string.miauyomi_update_checking)
             else -> stringResource(R.string.miauyomi_version_unavailable)
         }
@@ -116,9 +115,9 @@ internal fun MiauyomiUpdateButton() {
             stringResource(R.string.miauyomi_version_latest, latest),
             style = MaterialTheme.typography.bodySmall,
         )
-        if (tag != null && MiauyomiPrivateUpdates.isNewer(tag, comparisonVersion)) {
+        if (release?.isNewerThan(BuildConfig.VERSION_CODE) == true) {
             Text(
-                stringResource(R.string.miauyomi_update_available, tag.removePrefix("v")),
+                stringResource(R.string.miauyomi_update_available, release.tag.removePrefix("v")),
                 color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelMedium,
             )
@@ -148,7 +147,7 @@ internal fun MiauyomiUpdateButton() {
                             val code = client.startAuthorization()
                             dialog = UpdateDialog.Authorize(code.userCode)
                             client.waitForAuthorization(code)
-                            loadDownload(state.tag)
+                            loadDownload(state.release)
                         }
                     },
                 ) { Text(stringResource(R.string.miauyomi_update_connect)) }
@@ -192,7 +191,7 @@ internal fun MiauyomiUpdateButton() {
 }
 
 private sealed interface UpdateDialog {
-    data class Connect(val tag: String) : UpdateDialog
+    data class Connect(val release: MiauyomiVersionFeed.Release) : UpdateDialog
     data class Authorize(val code: String) : UpdateDialog
     data class Available(val asset: MiauyomiPrivateUpdates.Asset) : UpdateDialog
     data class Ready(val file: File) : UpdateDialog
