@@ -2,6 +2,7 @@
 <resources>
     <string name="miauyomi_version_installed">Installed version: %1$s</string>
     <string name="miauyomi_version_latest">Latest version: %1$s</string>
+    <string name="miauyomi_version_pending">Awaiting server confirmation</string>
     <string name="miauyomi_version_unavailable">Could not check</string>
     <string name="miauyomi_update">Update Miauyomi</string>
     <string name="miauyomi_update_connect_detail">The private release needs GitHub approval. You may need to sign in again after closing the app.</string>

@@ -2,6 +2,7 @@
 <resources>
     <string name="miauyomi_version_installed">Versão atual: %1$s</string>
     <string name="miauyomi_version_latest">Versão mais recente: %1$s</string>
+    <string name="miauyomi_version_pending">Aguardando confirmação do servidor</string>
     <string name="miauyomi_version_unavailable">Não foi possível consultar</string>
     <string name="miauyomi_update">Atualizar Miauyomi</string>
     <string name="miauyomi_update_connect_detail">As versões privadas precisam de autorização do GitHub. Talvez você precise entrar de novo ao fechar o app.</string>

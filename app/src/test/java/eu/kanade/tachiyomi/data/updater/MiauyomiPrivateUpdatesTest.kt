@@ -10,6 +10,9 @@ class MiauyomiPrivateUpdatesTest {
         release.isNewerThan(82) shouldBe true
         release.isNewerThan(83) shouldBe false
         release.isNewerThan(84) shouldBe false
-        MiauyomiVersionFeed.Release("v1.14.2", 82).isNewerThan(83) shouldBe false
+        val previous = MiauyomiVersionFeed.Release("v1.14.2", 82)
+        previous.isNewerThan(83) shouldBe false
+        previous.isOlderThan(83) shouldBe true
+        release.isOlderThan(83) shouldBe false
     }
 }

@@ -89,6 +89,9 @@ internal fun MiauyomiUpdateButton() {
                     }
                     when {
                         release == null -> context.openInBrowser(MIAUYOMI_RELEASES_URL)
+                        release.isOlderThan(BuildConfig.VERSION_CODE) -> {
+                            dialog = UpdateDialog.Message(R.string.miauyomi_version_pending)
+                        }
                         !release.isNewerThan(BuildConfig.VERSION_CODE) -> {
                             dialog = UpdateDialog.Message(R.string.miauyomi_update_current)
                         }
@@ -107,6 +110,8 @@ internal fun MiauyomiUpdateButton() {
         )
         val release = latestRelease
         val latest = when {
+            release?.isOlderThan(BuildConfig.VERSION_CODE) == true ->
+                stringResource(R.string.miauyomi_version_pending)
             release != null -> release.tag.removePrefix("v")
             loading -> stringResource(R.string.miauyomi_update_checking)
             else -> stringResource(R.string.miauyomi_version_unavailable)

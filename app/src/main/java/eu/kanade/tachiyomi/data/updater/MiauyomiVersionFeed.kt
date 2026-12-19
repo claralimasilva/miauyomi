@@ -29,6 +29,8 @@ internal object MiauyomiVersionFeed {
 
     data class Release(val tag: String, val versionCode: Int) {
         fun isNewerThan(installedCode: Int): Boolean = versionCode > installedCode
+
+        fun isOlderThan(installedCode: Int): Boolean = versionCode < installedCode
     }
 
     private var cached: Release? = null
