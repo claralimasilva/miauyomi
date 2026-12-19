@@ -56,7 +56,17 @@ jobs:
 
       - name: Build app without telemetry
         # Validate the app without optional APK size optimization in the PR job.
-        run: ./gradlew assemblePreview -Pdisable-code-shrink
+        run: |
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          if ./gradlew --console=plain --quiet assemblePreview -Pdisable-code-shrink >"$log" 2>&1; then
+            tail -n 40 "$log"
+          else
+            status=$?
+            grep -E '(^e: |(^| )error:|^FAILURE:|^> Task .* FAILED|^\* What went wrong:)' "$log" | tail -n 50 | cut -c1-600 || true
+            tail -n 70 "$log" | cut -c1-600
+            exit "$status"
+          fi
 
       - name: Run unit tests
         id: unit_tests
