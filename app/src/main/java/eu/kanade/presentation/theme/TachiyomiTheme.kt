@@ -127,8 +127,8 @@ private val miauyomiTypography = Typography().let { base ->
         headlineMedium = base.headlineMedium.copy(fontFamily = quicksand, fontWeight = FontWeight.Bold),
         headlineSmall = base.headlineSmall.copy(fontFamily = quicksand, fontWeight = FontWeight.Bold),
         titleLarge = base.titleLarge.copy(fontFamily = quicksand, fontWeight = FontWeight.Bold),
-        titleMedium = base.titleMedium.copy(fontFamily = nunito, fontWeight = FontWeight.Bold),
-        titleSmall = base.titleSmall.copy(fontFamily = nunito),
+        titleMedium = base.titleMedium.copy(fontFamily = quicksand, fontWeight = FontWeight.Bold),
+        titleSmall = base.titleSmall.copy(fontFamily = quicksand),
         bodyLarge = base.bodyLarge.copy(fontFamily = nunito),
         bodyMedium = base.bodyMedium.copy(fontFamily = nunito),
         bodySmall = base.bodySmall.copy(fontFamily = nunito),
@@ -142,7 +142,7 @@ private val miauyomiShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
 

@@ -4,7 +4,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
-/** Miauyomi palette adapted from Miau SDK's Original preset. */
+/** Miau Original: the same accent and surfaces used by Miauboxd. */
 internal object TachiyomiColorScheme : BaseColorScheme() {
 
     override val darkScheme = darkColorScheme(
@@ -12,7 +12,7 @@ internal object TachiyomiColorScheme : BaseColorScheme() {
         onPrimary = Color(0xFF551536),
         primaryContainer = Color(0xFF763052),
         onPrimaryContainer = Color(0xFFFFD8E8),
-        inversePrimary = Color(0xFFA52C65),
+        inversePrimary = Color(0xFFC0447B),
         secondary = Color(0xFFFFB0D0), // Unread badge
         onSecondary = Color(0xFF551536), // Unread badge text
         secondaryContainer = Color(0xFF763052), // Navigation bar selector pill & pro
@@ -44,12 +44,12 @@ internal object TachiyomiColorScheme : BaseColorScheme() {
     )
 
     override val lightScheme = lightColorScheme(
-        primary = Color(0xFFA52C65),
+        primary = Color(0xFFC0447B),
         onPrimary = Color(0xFFFFFFFF),
         primaryContainer = Color(0xFFFFD8E8),
         onPrimaryContainer = Color(0xFF390D29),
         inversePrimary = Color(0xFFFFB0D0),
-        secondary = Color(0xFFA52C65), // Unread badge
+        secondary = Color(0xFFC0447B), // Unread badge
         onSecondary = Color(0xFFFFFFFF), // Unread badge text
         secondaryContainer = Color(0xFFFFD8E8), // Navigation bar selector pill & progress indicator (remaining)
         onSecondaryContainer = Color(0xFF390D29), // Navigation bar selector icon
@@ -63,7 +63,7 @@ internal object TachiyomiColorScheme : BaseColorScheme() {
         onSurface = Color(0xFF191419),
         surfaceVariant = Color(0xFFFDE8F1), // Navigation bar background (ThemePrefWidget)
         onSurfaceVariant = Color(0xFF594550),
-        surfaceTint = Color(0xFFA52C65),
+        surfaceTint = Color(0xFFC0447B),
         inverseSurface = Color(0xFF382733),
         inverseOnSurface = Color(0xFFFBEDF3),
         error = Color(0xFFBA1A1A),
