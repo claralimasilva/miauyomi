@@ -72,14 +72,14 @@ internal class MiauyomiPrivateUpdates(
         throw AccessRequired()
     }
 
-    suspend fun check(): Asset? = withContext(Dispatchers.IO) {
-        http.newCall(apiRequest("releases/latest")).execute().use { response ->
+    suspend fun assetFor(tag: String): Asset = withContext(Dispatchers.IO) {
+        require(isNewer(tag, BuildConfig.VERSION_NAME))
+        http.newCall(apiRequest("releases/tags/$tag")).execute().use { response ->
             checkAccess(response.code)
             check(response.isSuccessful)
             val release = JSONObject(checkNotNull(response.body).string())
             require(!release.getBoolean("draft") && !release.getBoolean("prerelease"))
-            val tag = release.getString("tag_name")
-            if (!isNewer(tag, BuildConfig.VERSION_NAME)) return@withContext null
+            require(release.getString("tag_name") == tag)
             val assets = release.getJSONArray("assets")
             val asset = (0 until assets.length()).map(assets::getJSONObject)
                 .single { it.getString("name") == "Miauyomi-$tag.apk" && it.getString("state") == "uploaded" }

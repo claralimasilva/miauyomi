@@ -4,7 +4,7 @@ name: Miauyomi · release Android
 on:
   push:
     branches:
-      - minha-feature-proxima-obra
+      - main
     tags:
       - 'v*'
 
@@ -196,3 +196,30 @@ jobs:
           draft: false
           prerelease: false
           token: ${{ github.token }}
+
+      - name: Atualizar o JSON da versão estável
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
+          release=$(gh api --method GET "repos/$GITHUB_REPOSITORY/releases/latest")
+          if [[ $(jq -r '.tag_name' <<< "$release") != "$TAG" ]]; then
+            echo "A release publicada não é a estável mais recente. O JSON não foi alterado."
+            exit 0
+          fi
+          jq -e --arg name "Miauyomi-$TAG.apk" '
+            .draft == false and .prerelease == false and
+            any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)
+          ' <<< "$release" >/dev/null
+          path="repos/$GITHUB_REPOSITORY/contents/version.json"
+          existing=$(gh api --method GET "$path" -f ref=version-feed)
+          file_sha=$(jq -er '.sha' <<< "$existing")
+          manifest=$(jq -cn --arg tag "$TAG" '{schema:1, app:"miauyomi", tag:$tag}')
+          if [[ $(jq -r '.content' <<< "$existing" | base64 -d | jq -c .) == "$manifest" ]]; then
+            exit 0
+          fi
+          payload=$(printf '%s\n' "$manifest" | base64 -w0)
+          gh api --method PUT "$path" -f branch=version-feed -f sha="$file_sha" \
+            -f message="Atualiza versão oficial do Miauyomi para $TAG" -f content="$payload" >/dev/null

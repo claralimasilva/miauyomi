@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="miauyomi_version_installed">Installed version: %1$s</string>
+    <string name="miauyomi_version_latest">Latest version: %1$s</string>
+    <string name="miauyomi_version_unavailable">Could not check</string>
     <string name="miauyomi_update">Update Miauyomi</string>
     <string name="miauyomi_update_connect_detail">The private release needs GitHub approval. You may need to sign in again after closing the app.</string>
     <string name="miauyomi_update_connect">Connect GitHub</string>
@@ -9,7 +12,7 @@
     <string name="miauyomi_update_no_access">GitHub access isn’t available. Check your permission for the private repository and confirm a stable release is available.</string>
     <string name="miauyomi_update_error">Could not verify or install this update. No unverified APK was installed.</string>
     <string name="miauyomi_update_available">Miauyomi %1$s is available.</string>
-    <string name="miauyomi_update_current">You already have the latest version.</string>
+    <string name="miauyomi_update_current">No newer version is available.</string>
     <string name="miauyomi_update_download">Download</string>
     <string name="miauyomi_update_downloading">Downloading and verifying…</string>
     <string name="miauyomi_update_ready">The APK was verified. The first time, Android may ask for permission to install from Miauyomi. Return here and tap Install again after granting it.</string>
