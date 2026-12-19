@@ -37,7 +37,7 @@ android {
         applicationId = "app.clarals.mangaswipe"
 
         versionCode = 83
-        versionName = "1.0.0"
+        versionName = "2.0.0"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
