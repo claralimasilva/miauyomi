@@ -110,8 +110,8 @@ private fun BaseTachiyomiTheme(
                 isAmoled = isAmoled,
             )
         },
-        typography = if (appTheme == AppTheme.DEFAULT) miauyomiTypography else MaterialTheme.typography,
-        shapes = if (appTheme == AppTheme.DEFAULT) miauyomiShapes else MaterialTheme.shapes,
+        typography = miauyomiTypography,
+        shapes = miauyomiShapes,
         content = content,
     )
 }

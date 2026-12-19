@@ -75,6 +75,7 @@
     <!-- Custom Color Picker -->
     <string name="pref_custom_color">Palette Personalizer</string>
     <string name="custom_color_description">Pick a seed color for the custom Theme</string>
+    <string name="theme_miau">Miau</string>
     <string name="theme_custom">Custom Theme</string>
     <string name="custom_theme_palette_casual">Casual</string>
     <string name="custom_theme_palette_sunset">Sunset</string>

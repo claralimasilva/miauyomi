@@ -10,6 +10,8 @@
         <!-- Disallow "Force dark theme" -->
         <item name="android:forceDarkAllowed" tools:targetApi="Q">false</item>
 
+        <item name="android:fontFamily">@font/miau_nunito</item>
+
         <!-- Theme Colors -->
         <item name="colorPrimary">@color/tachiyomi_primary</item>
         <item name="colorOnPrimary">@color/tachiyomi_onPrimary</item>
