@@ -20,7 +20,7 @@ fun LogoHeader() {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_launcher_foreground),
+            painter = painterResource(R.drawable.miauyomi_header_logo),
             contentDescription = null,
             modifier = Modifier
                 .padding(vertical = 36.dp)

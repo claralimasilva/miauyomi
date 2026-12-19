@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://github.com/claralimasilva/Swipeyomi">
-  <img width=200px height=200px src="./docs/miauyomi-icon.svg"/>
+  <img width=200px height=200px src="./app/src/main/res/drawable-nodpi/miauyomi_launcher_art.png"/>
 </a><br/>
 <a href="https://trendshift.io/repositories/13696" target="_blank"><img src="https://trendshift.io/api/badge/repositories/13696" alt="komikku-app%2Fkomikku | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
  <h1 align="center"> Miauyomi </h1>
