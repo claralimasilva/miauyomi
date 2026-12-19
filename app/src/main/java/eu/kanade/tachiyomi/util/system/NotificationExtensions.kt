@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationChannelGroupCompat
@@ -13,6 +15,12 @@ import androidx.core.app.NotificationManagerCompat.NotificationWithIdAndTag
 import androidx.core.content.PermissionChecker
 import androidx.core.content.getSystemService
 import eu.kanade.tachiyomi.R
+
+internal fun Context.miauyomiNotificationArtwork(): Bitmap? = BitmapFactory.decodeResource(
+    resources,
+    R.drawable.miauyomi_notification_large,
+    BitmapFactory.Options().apply { inSampleSize = 4 },
+)
 
 val Context.notificationManager: NotificationManager
     get() = getSystemService()!!
