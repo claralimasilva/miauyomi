@@ -68,7 +68,8 @@ class FilterChaptersForDownloadTest {
         Chapter.create().copy(id = id, chapterNumber = number, read = read, lastPageRead = lastPageRead)
 
     private suspend fun stubStoredChapters(chapters: List<Chapter>) {
-        coEvery { chapterRepository.getChapterByMangaId(manga.id, applyFilter = false) } returns chapters
+        val mangaId = manga.id
+        coEvery { chapterRepository.getChapterByMangaId(mangaId, false) } returns chapters
     }
 
     @Test
@@ -89,7 +90,9 @@ class FilterChaptersForDownloadTest {
 
         val result = interactor(preferences(startedOnly = true)).await(manga, listOf(chapter(2, 2.0)))
 
-        result shouldContainExactly emptyList()
+        result shouldContainExactly emptyList<Chapter>()
+        coVerify(exactly = 1) { chapterRepository.getChapterByMangaId(1L, false) }
+        coVerify(exactly = 0) { historyRepository.getHistoryByChapterIds(any()) }
     }
 
     @Test
@@ -107,8 +110,9 @@ class FilterChaptersForDownloadTest {
 
     @Test
     fun `started check ignores merged chapter deduplication`() = runBlocking<Unit> {
+        val mangaId = mergedManga.id
         coEvery {
-            chapterRepository.getMergedChapterByMangaId(mergedManga.id, applyFilter = false)
+            chapterRepository.getMergedChapterByMangaId(mangaId, false)
         } returns listOf(chapter(1, 1.0, read = true))
         val newChapters = listOf(chapter(2, 2.0))
 
@@ -183,7 +187,9 @@ class FilterChaptersForDownloadTest {
         val result = interactor(preferences(startedOnly = true, unreadOnly = true))
             .await(manga, listOf(chapter(2, 2.0)))
 
-        result shouldContainExactly emptyList()
+        result shouldContainExactly emptyList<Chapter>()
+        coVerify(exactly = 1) { chapterRepository.getChapterByMangaId(1L, false) }
+        coVerify(exactly = 0) { historyRepository.getHistoryByChapterIds(any()) }
         coVerify(exactly = 0) { getChaptersByMangaId.await(any(), any()) }
     }
 }
