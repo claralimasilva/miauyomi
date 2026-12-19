@@ -37,6 +37,8 @@ class DownloadPreferences(
 
     fun downloadNewUnreadChaptersOnly() = preferenceStore.getBoolean("download_new_unread_chapters_only", false)
 
+    fun downloadNewStartedChaptersOnly() = preferenceStore.getBoolean("download_new_started_chapters_only", false)
+
     fun parallelSourceLimit() = preferenceStore.getInt("download_parallel_source_limit", 5)
 
     fun parallelPageLimit() = preferenceStore.getInt("download_parallel_page_limit", 5)
