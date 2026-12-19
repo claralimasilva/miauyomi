@@ -192,8 +192,11 @@ internal class MiauyomiPrivateUpdates(
 
     @Suppress("DEPRECATION")
     private fun signingCertificate(info: PackageInfo) =
-        if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners?.singleOrNull()
-        else info.signatures?.singleOrNull()
+        if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners?.singleOrNull()
+        } else {
+            info.signatures?.singleOrNull()
+        }
 
     companion object {
         val enabled: Boolean
