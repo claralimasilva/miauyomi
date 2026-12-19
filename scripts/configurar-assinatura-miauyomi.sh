@@ -3,7 +3,7 @@ set -euo pipefail
 set +x
 umask 077
 
-repo=claralimasilva/Swipeyomi
+repo=claralimasilva/miauyomi
 alias_name=miauyomi-release
 key_dir="${XDG_DATA_HOME:-$HOME/.local/share}/miauyomi-signing"
 key_file="$key_dir/miauyomi-release.p12"

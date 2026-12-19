@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://github.com/claralimasilva/Swipeyomi">
+<a href="https://github.com/claralimasilva/miauyomi">
   <img width=200px height=200px src="./app/src/main/res/drawable-nodpi/miauyomi_launcher_art.png"/>
 </a><br/>
 <a href="https://trendshift.io/repositories/13696" target="_blank"><img src="https://trendshift.io/api/badge/repositories/13696" alt="komikku-app%2Fkomikku | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
@@ -19,10 +19,10 @@
 
 ## Download
 
-[![Latest release](https://img.shields.io/github/v/release/claralimasilva/Swipeyomi?label=Latest%20release&labelColor=27303D&color=0D7A5F)](https://github.com/claralimasilva/Swipeyomi/releases/latest)
-[![Release downloads](https://img.shields.io/github/downloads/claralimasilva/Swipeyomi/total?label=Downloads&labelColor=27303D&color=0D7A5F)](https://github.com/claralimasilva/Swipeyomi/releases)
+[![Latest release](https://img.shields.io/github/v/release/claralimasilva/miauyomi?label=Latest%20release&labelColor=27303D&color=0D7A5F)](https://github.com/claralimasilva/miauyomi/releases/latest)
+[![Release downloads](https://img.shields.io/github/downloads/claralimasilva/miauyomi/total?label=Downloads&labelColor=27303D&color=0D7A5F)](https://github.com/claralimasilva/miauyomi/releases)
 
-Baixe a versão mais recente na página de [Releases](https://github.com/claralimasilva/Swipeyomi/releases/latest). Para celulares Android comuns, escolha o APK `arm64-v8a`.
+Baixe a versão mais recente na página de [Releases](https://github.com/claralimasilva/miauyomi/releases/latest). Para celulares Android comuns, escolha o APK `arm64-v8a`.
 
 *Requer Android 8.0 ou superior.*
 

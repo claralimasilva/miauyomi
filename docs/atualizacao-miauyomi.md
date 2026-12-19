@@ -24,7 +24,7 @@ certificado. O script não publica nem mescla nada.
 Crie uma GitHub App da sua conta, habilite o fluxo de dispositivo e dê somente
 a permissão de repositório **Contents: Read-only**. Desative webhook se não for
 usar. Permita instalar só na sua conta e instale somente no repositório privado
-`Swipeyomi`. Cadastre apenas o **Client ID** público como variável de Actions
+`miauyomi`. Cadastre apenas o **Client ID** público como variável de Actions
 `MIAUYOMI_UPDATES_CLIENT_ID`. Não configure cliente secreto, senha ou PAT no
 APK. O fluxo usa autorização explícita no navegador, e o token fica só em
 memória enquanto a tela do Miauyomi estiver aberta. Sem configuração, o botão

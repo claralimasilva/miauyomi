@@ -18,9 +18,9 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-internal const val MIAUYOMI_RELEASES_URL = "https://github.com/claralimasilva/Swipeyomi/releases"
+internal const val MIAUYOMI_RELEASES_URL = "https://github.com/claralimasilva/miauyomi/releases"
 
-private const val API = "https://api.github.com/repos/claralimasilva/Swipeyomi"
+private const val API = "https://api.github.com/repos/claralimasilva/miauyomi"
 private const val MAX_APK_BYTES = 200L * 1024 * 1024
 
 internal class MiauyomiPrivateUpdates(
