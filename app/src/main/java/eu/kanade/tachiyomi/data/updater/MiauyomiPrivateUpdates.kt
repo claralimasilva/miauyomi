@@ -81,12 +81,13 @@ internal class MiauyomiPrivateUpdates(
     suspend fun assetFor(candidate: MiauyomiVersionFeed.Release): Asset = withContext(Dispatchers.IO) {
         require(candidate.isNewerThan(BuildConfig.VERSION_CODE))
         val tag = candidate.tag
-        http.newCall(apiRequest("releases/tags/$tag")).execute().use { response ->
+        val releaseTag = "miauyomi-$tag"
+        http.newCall(apiRequest("releases/tags/$releaseTag")).execute().use { response ->
             checkAccess(response.code)
             check(response.isSuccessful)
             val release = JSONObject(checkNotNull(response.body).string())
             require(!release.getBoolean("draft") && !release.getBoolean("prerelease"))
-            require(release.getString("tag_name") == tag)
+            require(release.getString("tag_name") == releaseTag)
             val assets = release.getJSONArray("assets")
             val asset = (0 until assets.length()).map(assets::getJSONObject)
                 .single { it.getString("name") == "Miauyomi-$tag.apk" && it.getString("state") == "uploaded" }
