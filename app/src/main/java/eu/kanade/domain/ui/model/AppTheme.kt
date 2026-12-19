@@ -5,7 +5,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 
 enum class AppTheme(val titleRes: StringResource?) {
-    DEFAULT(MR.strings.label_default),
+    DEFAULT(KMR.strings.theme_miau),
     MONET(MR.strings.theme_monet),
 
     // Kuukiyomi themes

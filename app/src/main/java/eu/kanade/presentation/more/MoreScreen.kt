@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +57,9 @@ import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import androidx.compose.ui.res.stringResource as androidStringResource
+
+private const val MIAUYOMI_RELEASES_URL = "https://github.com/claralimasilva/Swipeyomi/releases"
 
 @Composable
 fun MoreScreen(
@@ -81,6 +85,7 @@ fun MoreScreen(
     onClickLibraryUpdateErrors: () -> Unit,
     // KMK <--
 ) {
+    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     // SY -->
     val exhPreferences = remember { Injekt.get<ExhPreferences>() }
@@ -94,6 +99,18 @@ fun MoreScreen(
         ) {
             item {
                 LogoHeader()
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = MaterialTheme.padding.small),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Button(onClick = { context.openInBrowser(MIAUYOMI_RELEASES_URL) }) {
+                        Text(androidStringResource(R.string.miauyomi_update))
+                    }
+                }
             }
             item {
                 SwitchPreferenceWidget(
