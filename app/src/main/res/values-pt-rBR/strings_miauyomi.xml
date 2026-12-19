@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="miauyomi_update">Atualizar Miauyomi</string>
+    <string name="miauyomi_update_connect_detail">As versões privadas precisam de autorização do GitHub. Talvez você precise entrar de novo ao fechar o app.</string>
+    <string name="miauyomi_update_connect">Conectar ao GitHub</string>
+    <string name="miauyomi_update_code">Use este código no GitHub: %1$s. Volte ao Miauyomi depois de autorizar.</string>
+    <string name="miauyomi_update_authorize">Copiar código e abrir GitHub</string>
+    <string name="miauyomi_update_checking">Verificando…</string>
+    <string name="miauyomi_update_no_access">Sem acesso pelo GitHub. Confira a permissão para o repositório privado e se já existe uma versão oficial.</string>
+    <string name="miauyomi_update_error">Não consegui verificar ou instalar a atualização. Nenhum APK sem verificação foi instalado.</string>
+    <string name="miauyomi_update_available">O Miauyomi %1$s está disponível.</string>
+    <string name="miauyomi_update_current">Você já está na versão mais recente.</string>
+    <string name="miauyomi_update_download">Baixar APK</string>
+    <string name="miauyomi_update_downloading">Baixando e verificando…</string>
+    <string name="miauyomi_update_ready">APK verificado. Na primeira vez, o Android pode pedir permissão para instalar pelo Miauyomi. Depois de permitir, volte aqui e toque em Instalar novamente.</string>
+    <string name="miauyomi_update_install">Instalar</string>
 </resources>

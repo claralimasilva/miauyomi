@@ -74,6 +74,8 @@ jobs:
         run: ./gradlew spotlessCheck
 
       - name: Build app
+        env:
+          MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
         run: ./gradlew assembleRelease
 
       - name: Run unit tests
@@ -127,6 +129,28 @@ jobs:
           keyPassword: ${{ secrets.KEY_PASSWORD }}
         env:
           BUILD_TOOLS_VERSION: '35.0.1'
+
+      - name: Verify each APK uses the registered permanent certificate
+        env:
+          SIGNING_SHA256: ${{ vars.MIAUYOMI_SIGNING_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$SIGNING_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || {
+            echo "::error::Cadastre a impressão do certificado permanente antes de publicar."
+            exit 1
+          }
+          apksigner="$ANDROID_HOME/build-tools/35.0.1/apksigner"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*-signed.apk)
+          [[ ${#apks[@]} == 5 ]]
+          for apk in "${apks[@]}"; do
+            result=$("$apksigner" verify --print-certs "$apk")
+            found=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest: / {print tolower($2)}' <<< "$result")
+            [[ "$found" == "${SIGNING_SHA256,,}" ]] || {
+              echo "::error::APK não tem a assinatura permanente cadastrada."
+              exit 1
+            }
+          done
 
       - name: Get SHA & clean up build artifacts
         id: get_sha
