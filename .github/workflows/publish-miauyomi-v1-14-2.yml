@@ -53,7 +53,9 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
           version=$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' app/build.gradle.kts)
           [[ "v$version" == "$VERSION_TAG" ]]
-      - run: ./gradlew assembleRelease
+      # This one-off release skips APK size optimization after runner shutdowns.
+      # The source, tests, signed release build type and verification are unchanged.
+      - run: ./gradlew assembleRelease -Pdisable-code-shrink
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: miauyomi-release-unsigned
