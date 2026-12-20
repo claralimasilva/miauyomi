@@ -32,6 +32,7 @@ internal class MiauyomiLibrarySync(
     private val context: Context,
     private val handler: DatabaseHandler = Injekt.get(),
     private val account: MiauAccount = MiauAccount.get(context),
+    private val client: OkHttpClient = defaultClient,
 ) {
     // No app settings, source credentials, preferences, history logs, files, covers, downloads or notes.
     private val json = Json { encodeDefaults = true }
@@ -234,7 +235,7 @@ internal class MiauyomiLibrarySync(
     private companion object {
         const val MAX_BYTES = 2 * 1024 * 1024
         val syncLock = Mutex()
-        val client = OkHttpClient.Builder()
+        val defaultClient = OkHttpClient.Builder()
             .followRedirects(false)
             .followSslRedirects(false)
             .callTimeout(45, TimeUnit.SECONDS)
