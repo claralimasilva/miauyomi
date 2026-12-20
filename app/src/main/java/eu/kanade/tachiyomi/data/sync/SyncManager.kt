@@ -14,7 +14,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
 import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
-import eu.kanade.tachiyomi.data.sync.service.GoogleDriveSyncService
+import eu.kanade.tachiyomi.data.sync.service.MiauyomiLibrarySync
 import eu.kanade.tachiyomi.data.sync.service.SyncData
 import eu.kanade.tachiyomi.data.sync.service.SyncYomiSyncService
 import eu.kanade.tachiyomi.data.sync.service.WebDavSyncService
@@ -59,7 +59,7 @@ class SyncManager(
     enum class SyncService(val value: Int) {
         NONE(0),
         SYNCYOMI(1),
-        GOOGLE_DRIVE(2),
+        MIAU_ACCOUNT(2),
         // KMK -->
         WEB_DAV(3),
         // KMK <--
@@ -77,6 +77,13 @@ class SyncManager(
      * from the database using the BackupManager, then synchronizes the data with a sync service.
      */
     suspend fun syncData() {
+        if (SyncService.fromInt(syncPreferences.syncService().get()) == SyncService.MIAU_ACCOUNT) {
+            MiauyomiLibrarySync(context).sync()
+            syncPreferences.lastSyncTimestamp().set(System.currentTimeMillis())
+            notifier.showSyncSuccess("Conta Miau: biblioteca sincronizada.")
+            return
+        }
+
         // Reset isSyncing in case it was left over or failed syncing during restore.
         handler.await(inTransaction = true) {
             mangasQueries.resetIsSyncing()
@@ -139,10 +146,6 @@ class SyncManager(
                     syncPreferences,
                     notifier,
                 )
-            }
-
-            SyncService.GOOGLE_DRIVE -> {
-                GoogleDriveSyncService(context, json, syncPreferences)
             }
 
             // KMK -->

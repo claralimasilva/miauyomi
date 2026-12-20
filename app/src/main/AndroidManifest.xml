@@ -63,6 +63,17 @@
         android:theme="@style/Theme.Tachiyomi">
 
         <activity
+            android:name=".data.miau.MiauAccountCallbackActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}.contamiau" android:host="auth" android:path="/callback" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".ui.main.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
@@ -207,21 +218,6 @@
                 <data android:host="shikimori-auth" />
             </intent-filter>
         </activity>
-        <activity
-            android:name=".ui.setting.track.GoogleDriveLoginActivity"
-            android:label="GoogleDrive"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data
-                    android:scheme="eu.kanade.google.oauth" />
-            </intent-filter>
-        </activity>
-
         <activity
             android:name="exh.ui.login.EhLoginActivity"
             android:label="EHentaiLogin"

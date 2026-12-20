@@ -304,3 +304,6 @@ SELECT * FROM mangas;
 
 deleteById:
 DELETE FROM mangas WHERE _id = :id;
+
+applyMiauFavorite:
+UPDATE mangas SET favorite = :favorite, is_syncing = 1 WHERE _id = :mangaId;

@@ -36,6 +36,8 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
     // KMK <--
 
     override suspend fun doWork(): Result {
+        if (tags.contains(TAG_AUTO) && isMiauAccountSelected()) return Result.success()
+
         if (tags.contains(TAG_AUTO)) {
             if (!context.isOnline()) {
                 return Result.retry()
@@ -81,6 +83,9 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
     companion object {
         private const val TAG_JOB = "SyncDataJob"
         private const val TAG_AUTO = "$TAG_JOB:auto"
+        private fun isMiauAccountSelected(): Boolean =
+            Injekt.get<SyncPreferences>().syncService().get() == SyncManager.SyncService.MIAU_ACCOUNT.value
+
         const val TAG_MANUAL = "$TAG_JOB:manual"
 
         fun isRunning(context: Context): Boolean {
@@ -91,7 +96,7 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
             val syncPreferences = Injekt.get<SyncPreferences>()
             val interval = prefInterval ?: syncPreferences.syncInterval().get()
 
-            if (interval > 0) {
+            if (interval > 0 && !isMiauAccountSelected()) {
                 val request = PeriodicWorkRequestBuilder<SyncDataJob>(
                     interval.toLong(),
                     TimeUnit.MINUTES,

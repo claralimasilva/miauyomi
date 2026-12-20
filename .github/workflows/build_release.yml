@@ -116,6 +116,9 @@ jobs:
       - name: Compile release Kotlin
         env:
           MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
+          MIAUYOMI_SUPABASE_URL: ${{ vars.MIAUYOMI_SUPABASE_URL }}
+          MIAUYOMI_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MIAUYOMI_SUPABASE_PUBLISHABLE_KEY }}
+          MIAUYOMI_SUPABASE_CLIENT_ID: ${{ vars.MIAUYOMI_SUPABASE_CLIENT_ID }}
         run: |
           set -euo pipefail
           trap 'if [[ -r /sys/fs/cgroup/memory.events ]]; then cat /sys/fs/cgroup/memory.events; fi' EXIT
@@ -127,6 +130,9 @@ jobs:
       - name: Assemble minified release APKs
         env:
           MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
+          MIAUYOMI_SUPABASE_URL: ${{ vars.MIAUYOMI_SUPABASE_URL }}
+          MIAUYOMI_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MIAUYOMI_SUPABASE_PUBLISHABLE_KEY }}
+          MIAUYOMI_SUPABASE_CLIENT_ID: ${{ vars.MIAUYOMI_SUPABASE_CLIENT_ID }}
         run: |
           set -euo pipefail
           trap 'if [[ -r /sys/fs/cgroup/memory.events ]]; then cat /sys/fs/cgroup/memory.events; fi' EXIT

@@ -65,16 +65,16 @@ import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.PagePreviewCache
 import eu.kanade.tachiyomi.data.export.LibraryExporter
 import eu.kanade.tachiyomi.data.export.LibraryExporter.ExportOptions
+import eu.kanade.tachiyomi.data.miau.MiauAccount
 import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.data.sync.SyncManager
-import eu.kanade.tachiyomi.data.sync.service.GoogleDriveService
-import eu.kanade.tachiyomi.data.sync.service.GoogleDriveSyncService
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
@@ -561,7 +561,7 @@ object SettingsDataScreen : SearchableSettings {
                         entries = persistentMapOf(
                             SyncManager.SyncService.NONE.value to stringResource(MR.strings.off),
                             SyncManager.SyncService.SYNCYOMI.value to stringResource(SYMR.strings.syncyomi),
-                            SyncManager.SyncService.GOOGLE_DRIVE.value to stringResource(SYMR.strings.google_drive),
+                            SyncManager.SyncService.MIAU_ACCOUNT.value to stringResource(KMR.strings.miauyomi_cloud_account),
                             // KMK -->
                             SyncManager.SyncService.WEB_DAV.value to stringResource(KMR.strings.web_dav),
                             // KMK <--
@@ -589,7 +589,7 @@ object SettingsDataScreen : SearchableSettings {
 
         val basePreferences = getBasePreferences(syncServiceType, syncPreferences)
 
-        return if (syncServiceType != SyncManager.SyncService.NONE) {
+        return if (syncServiceType != SyncManager.SyncService.NONE && syncServiceType != SyncManager.SyncService.MIAU_ACCOUNT) {
             basePreferences + getAdditionalPreferences(syncPreferences)
         } else {
             basePreferences
@@ -605,13 +605,13 @@ object SettingsDataScreen : SearchableSettings {
         val preferences = when (syncServiceType) {
             SyncManager.SyncService.NONE -> emptyList()
             SyncManager.SyncService.SYNCYOMI -> getSelfHostPreferences(syncPreferences)
-            SyncManager.SyncService.GOOGLE_DRIVE -> getGoogleDrivePreferences()
+            SyncManager.SyncService.MIAU_ACCOUNT -> getMiauAccountPreferences()
             // KMK -->
             SyncManager.SyncService.WEB_DAV -> getWebDavPreferences(syncPreferences)
             // KMK <--
         }
 
-        return if (syncServiceType != SyncManager.SyncService.NONE) {
+        return if (syncServiceType != SyncManager.SyncService.NONE && syncServiceType != SyncManager.SyncService.MIAU_ACCOUNT) {
             preferences + Preference.PreferenceItem.TextPreference(
                 title = stringResource(SYMR.strings.pref_choose_what_to_sync),
                 onClick = {
@@ -638,83 +638,56 @@ object SettingsDataScreen : SearchableSettings {
     }
 
     @Composable
-    private fun getGoogleDrivePreferences(): List<Preference> {
+    private fun getMiauAccountPreferences(): List<Preference> {
         val context = LocalContext.current
-        val googleDriveSync = Injekt.get<GoogleDriveService>()
+        val scope = rememberCoroutineScope()
+        val account = remember(context) { MiauAccount.get(context) }
+        if (!account.isConfigured) {
+            return listOf(
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(KMR.strings.miauyomi_cloud_account),
+                    subtitle = stringResource(KMR.strings.miauyomi_cloud_unavailable),
+                ),
+            )
+        }
         return listOf(
             Preference.PreferenceItem.TextPreference(
-                title = stringResource(SYMR.strings.pref_google_drive_sign_in),
+                title = stringResource(KMR.strings.miauyomi_cloud_sign_in),
+                subtitle = stringResource(KMR.strings.miauyomi_cloud_sign_in_subtitle),
                 onClick = {
-                    val intent = googleDriveSync.getSignInIntent()
-                    context.startActivity(intent)
-                },
-            ),
-            getGoogleDrivePurge(),
-        )
-    }
-
-    @Composable
-    private fun getGoogleDrivePurge(): Preference.PreferenceItem.TextPreference {
-        val scope = rememberCoroutineScope()
-        val context = LocalContext.current
-        val googleDriveSync = remember { GoogleDriveSyncService(context) }
-        var showPurgeDialog by remember { mutableStateOf(false) }
-
-        if (showPurgeDialog) {
-            PurgeConfirmationDialog(
-                onConfirm = {
-                    showPurgeDialog = false
                     scope.launch {
-                        val result = googleDriveSync.deleteSyncDataFromGoogleDrive()
-                        when (result) {
-                            GoogleDriveSyncService.DeleteSyncDataStatus.NOT_INITIALIZED -> context.toast(
-                                SYMR.strings.google_drive_not_signed_in,
-                                duration = 5000,
-                            )
-                            GoogleDriveSyncService.DeleteSyncDataStatus.NO_FILES -> context.toast(
-                                SYMR.strings.google_drive_sync_data_not_found,
-                                duration = 5000,
-                            )
-                            GoogleDriveSyncService.DeleteSyncDataStatus.SUCCESS -> context.toast(
-                                SYMR.strings.google_drive_sync_data_purged,
-                                duration = 5000,
-                            )
-                            GoogleDriveSyncService.DeleteSyncDataStatus.ERROR -> context.toast(
-                                SYMR.strings.google_drive_sync_data_purge_error,
-                                duration = 10000,
-                            )
+                        try {
+                            if (account.session() == null) account.startSignIn(context)
+                            else context.toast(KMR.strings.miauyomi_cloud_already_signed_in)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            context.toast(KMR.strings.miauyomi_cloud_unavailable)
                         }
                     }
                 },
-                onDismissRequest = { showPurgeDialog = false },
-            )
-        }
-
-        return Preference.PreferenceItem.TextPreference(
-            title = stringResource(SYMR.strings.pref_google_drive_purge_sync_data),
-            onClick = { showPurgeDialog = true },
-        )
-    }
-
-    @Composable
-    private fun PurgeConfirmationDialog(
-        onConfirm: () -> Unit,
-        onDismissRequest: () -> Unit,
-    ) {
-        AlertDialog(
-            onDismissRequest = onDismissRequest,
-            title = { Text(text = stringResource(SYMR.strings.pref_purge_confirmation_title)) },
-            text = { Text(text = stringResource(SYMR.strings.pref_purge_confirmation_message)) },
-            dismissButton = {
-                TextButton(onClick = onDismissRequest) {
-                    Text(text = stringResource(MR.strings.action_cancel))
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirm) {
-                    Text(text = stringResource(MR.strings.action_ok))
-                }
-            },
+            ),
+            Preference.PreferenceItem.TextPreference(
+                title = stringResource(SYMR.strings.pref_sync_now),
+                subtitle = stringResource(KMR.strings.miauyomi_cloud_sync_subtitle),
+                onClick = {
+                    if (!SyncDataJob.isRunning(context)) SyncDataJob.startNow(context, manual = true)
+                    else context.toast(SYMR.strings.sync_in_progress)
+                },
+            ),
+            Preference.PreferenceItem.TextPreference(
+                title = stringResource(KMR.strings.miauyomi_cloud_sign_out),
+                onClick = {
+                    if (SyncDataJob.isRunning(context)) {
+                        context.toast(SYMR.strings.sync_in_progress)
+                    } else {
+                        scope.launch {
+                            account.signOut()
+                            context.toast(KMR.strings.miauyomi_cloud_signed_out)
+                        }
+                    }
+                },
+            ),
         )
     }
 

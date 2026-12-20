@@ -27,6 +27,16 @@ require(miauyomiUpdatesClientId.isEmpty() || miauyomiUpdatesClientId.matches(Reg
     "Invalid GitHub App client ID for Miauyomi updates"
 }
 
+val miauAccountBuildConfig = mapOf(
+    "MIAUYOMI_SUPABASE_URL" to Regex("https://[a-z0-9-]+\\.supabase\\.co"),
+    "MIAUYOMI_SUPABASE_PUBLISHABLE_KEY" to Regex("sb_publishable_[A-Za-z0-9_-]{16,200}"),
+    "MIAUYOMI_SUPABASE_CLIENT_ID" to Regex("[A-Za-z0-9_-]{12,100}"),
+).mapValues { (key, allowed) ->
+    providers.environmentVariable(key).orElse("").get().also { value ->
+        require(value.isEmpty() || allowed.matches(value)) { "Invalid $key configuration" }
+    }
+}
+
 shortcutHelper.setFilePath("./shortcuts.xml")
 
 android {
@@ -46,6 +56,10 @@ android {
         // Personal fork: never query Komikku's release feed.
         buildConfigField("boolean", "UPDATER_ENABLED", "false")
         buildConfigField("String", "MIAUYOMI_UPDATES_CLIENT_ID", "\"$miauyomiUpdatesClientId\"")
+
+        miauAccountBuildConfig.forEach { (key, value) ->
+            buildConfigField("String", key, "\"$value\"")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -346,9 +360,6 @@ dependencies {
     // RatingBar (SY)
     implementation(sylibs.ratingbar)
     implementation(sylibs.composeRatingbar)
-
-    // Google drive
-    implementation(sylibs.google.api.services.drive)
 
     // ZXing Android Embedded
     implementation(sylibs.zxing.android.embedded)
