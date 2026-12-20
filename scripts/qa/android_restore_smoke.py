@@ -111,7 +111,18 @@ def backup():
 def main():
     apks = [p for p in pathlib.Path("/tmp/miauyomi-pr").rglob("*.apk") if p.is_file()]
     assert len(apks) == 1, apks
-    adb("shell", "mkdir", "-p", "/sdcard/Documents/MiauFixture")
+    # sys.boot_completed can precede Android mounting the user's emulated storage.
+    adb("shell", "wm", "dismiss-keyguard")
+    for _ in range(40):
+        ready = subprocess.run(
+            ["adb", "shell", "mkdir", "-p", "/sdcard/Documents/MiauFixture"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if ready.returncode == 0:
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError(f"Emulated storage never mounted: {ready.stderr.strip()}")
     adb("shell", "wm", "size", "480x800")
     adb("shell", "wm", "density", 160)
     adb("install", apks[0])
