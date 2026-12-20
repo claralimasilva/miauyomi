@@ -349,6 +349,7 @@ dependencies {
 
     // Google drive
     implementation(sylibs.google.api.services.drive)
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
 
     // ZXing Android Embedded
     implementation(sylibs.zxing.android.embedded)
