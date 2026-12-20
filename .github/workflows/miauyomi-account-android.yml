@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 jobs:
-  android-account-fixture:
+  build-account-fixture:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -30,6 +30,42 @@ jobs:
         run: |
           ./gradlew --quiet --console=plain --no-parallel --max-workers=2 \
             -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Stage only the two debug fixture APKs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from shutil import copyfile
+          output = Path("account-fixture")
+          output.mkdir()
+          builds = Path("app/build/outputs/apk")
+          app = sorted((builds / "debug").glob("*x86_64*.apk"))
+          if not app:
+              app = sorted((builds / "debug").glob("*universal*.apk"))
+          if not app:
+              app = sorted((builds / "debug").glob("*.apk"))
+          tests = sorted((builds / "androidTest" / "debug").glob("*.apk"))
+          if len(tests) != 1:
+              tests = [path for path in tests if "x86_64" in path.name]
+          assert len(app) == 1 and len(tests) == 1, (app, tests)
+          copyfile(app[0], output / "app.apk")
+          copyfile(tests[0], output / "test.apk")
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: miauyomi-account-fixture
+          path: account-fixture/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  android-account-fixture:
+    needs: build-account-fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: miauyomi-account-fixture
+          path: account-fixture
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-miau-kvm.rules
@@ -43,21 +79,18 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            set +e
-            ./gradlew --quiet --console=plain --no-parallel --max-workers=2 \
-              -Pkotlin.compiler.execution.strategy=in-process :app:connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=eu.kanade.tachiyomi.data.miau.MiauAccountAndroidTest \
-              > /tmp/miauyomi-account-fixture.log 2>&1
-            outcome=$?
-            tail -120 /tmp/miauyomi-account-fixture.log
-            exit "$outcome"
+            set -euo pipefail
+            adb install account-fixture/app.apk
+            adb install account-fixture/test.apk
+            component="$(adb shell pm list instrumentation | tr -d '\r' | sed -nE 's/^instrumentation:([^ ]+) \(target=app\.clarals\.mangaswipe\.dev\)$/\1/p')"
+            test -n "$component"
+            adb shell am instrument -w -r -e class eu.kanade.tachiyomi.data.miau.MiauAccountAndroidTest "$component" | tee /tmp/miauyomi-account-fixture.log
+            grep -F 'OK (1 test)' /tmp/miauyomi-account-fixture.log
       - name: Retain diagnostics for the synthetic fixture
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: miauyomi-account-fixture-diagnostics
-          path: |
-            /tmp/miauyomi-account-fixture.log
-            app/build/outputs/androidTest-results/connected/**/*.xml
+          path: /tmp/miauyomi-account-fixture.log
           if-no-files-found: ignore
           retention-days: 1
