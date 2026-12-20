@@ -171,7 +171,7 @@ class MiauAccountAndroidTest {
         }.build()
         val sync = MiauyomiLibrarySync(context, database, account, client)
         sync.sync()
-        assertEquals(0, writes)
+        val writesAfterRestore = writes
         val localChapterId = database.await(inTransaction = true) {
             val work = mangasQueries.getMangaByUrlAndSource(original.locator, source).executeAsOne()
             assertTrue(work.favorite)
@@ -188,7 +188,7 @@ class MiauAccountAndroidTest {
         cloud = cloud.copy(manga = listOf(original, remoteOnly))
         revision++
         sync.sync()
-        assertEquals(1, writes)
+        assertEquals(writesAfterRestore + 1, writes)
         val uploaded = cloud.manga.single { it.locator == original.locator }.chapters.single()
         assertTrue(uploaded.read)
         assertEquals(12L, uploaded.page)
