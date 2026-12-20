@@ -25,4 +25,20 @@
         <item quantity="other">%d extensões verificadas.</item>
     </plurals>
     <string name="miauyomi_unknown_extension">Extensão não identificada</string>
+    <string name="miauyomi_${k}">${v[index]}</string>
+    <string name="miauyomi_${k}">${v[index]}</string>
+    <string name="miauyomi_${k}">${v[index]}</string>
+    <string name="miauyomi_${k}">${v[index]}</string>
+    <string name="miauyomi_${k}">${v[index]}</string>
+    <string name="miauyomi_${k}">${v[index]}</string>
+    <string name="miauyomi_${k}">${v[index]}</string>
+    <string name="miauyomi_${k}">${v[index]}</string>
+    <plurals name="miauyomi_restore_${key}">
+        <item quantity="one">${pair[0]}</item>
+        <item quantity="other">${pair[1]}</item>
+    </plurals>
+    <plurals name="miauyomi_restore_${key}">
+        <item quantity="one">${pair[0]}</item>
+        <item quantity="other">${pair[1]}</item>
+    </plurals>
 </resources>
