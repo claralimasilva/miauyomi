@@ -7,6 +7,7 @@ on:
       - 'app/src/main/AndroidManifest.xml'
       - 'app/src/main/java/eu/kanade/tachiyomi/data/miau/**'
       - 'app/src/androidTest/**'
+      - 'scripts/qa/android_account_fixture.sh'
 permissions:
   contents: read
 jobs:
@@ -62,6 +63,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: miauyomi-account-fixture
@@ -78,14 +82,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: |
-            set -euo pipefail
-            adb install account-fixture/app.apk
-            adb install account-fixture/test.apk
-            component="$(adb shell pm list instrumentation | tr -d '\r' | sed -nE 's/^instrumentation:([^ ]+) \(target=app\.clarals\.mangaswipe\.dev\)$/\1/p')"
-            test -n "$component"
-            adb shell am instrument -w -r -e class eu.kanade.tachiyomi.data.miau.MiauAccountAndroidTest "$component" | tee /tmp/miauyomi-account-fixture.log
-            grep -F 'OK (1 test)' /tmp/miauyomi-account-fixture.log
+          script: bash scripts/qa/android_account_fixture.sh
       - name: Retain diagnostics for the synthetic fixture
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
