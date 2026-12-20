@@ -107,13 +107,20 @@ internal class MiauyomiLibrarySync(
                 if ((!manga.favorite && manga.favoriteModifiedAt == null) ||
                     manga.source == 0L || manga.source == MERGED_SOURCE_ID ||
                     manga.ogTitle.isBlank() || !MiauyomiLibrarySnapshot.isSafeLocator(manga.url)
-                ) return@mapNotNull null
+                ) {
+                    return@mapNotNull null
+                }
                 val chapters = chaptersQueries.getChaptersByMangaId(
-                    manga.id, 0, Manga.CHAPTER_SHOW_NOT_BOOKMARKED, Manga.CHAPTER_SHOW_BOOKMARKED,
+                    manga.id,
+                    0,
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
                 ).executeAsList().mapNotNull chapterMap@{ chapter ->
                     if ((!chapter.read && chapter.last_page_read == 0L && chapter.version == 0L) ||
                         !MiauyomiLibrarySnapshot.isSafeLocator(chapter.url) || !chapter.chapter_number.isFinite()
-                    ) return@chapterMap null
+                    ) {
+                        return@chapterMap null
+                    }
                     MiauyomiLibrarySnapshot.Progress(
                         locator = chapter.url,
                         title = chapter.name.take(512),
@@ -204,10 +211,10 @@ internal class MiauyomiLibrarySync(
                             dateUpload = 0, version = progress.version, memo = emptyJson, manualOrder = null,
                         )
                     } else {
+                        val readAdvanced = progress.read && !chapter.read
+                        val pageAdvanced = progress.read == chapter.read && progress.page > chapter.last_page_read
                         val newer = progress.version > chapter.version ||
-                            (progress.version == chapter.version &&
-                                (progress.read && !chapter.read ||
-                                    progress.read == chapter.read && progress.page > chapter.last_page_read))
+                            (progress.version == chapter.version && (readAdvanced || pageAdvanced))
                         if (newer) chaptersQueries.applyMiauProgress(progress.read, progress.page, progress.version, chapter._id)
                     }
                 }
