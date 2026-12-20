@@ -4,13 +4,26 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import eu.kanade.tachiyomi.data.sync.service.MiauyomiLibrarySnapshot
+import eu.kanade.tachiyomi.data.sync.service.MiauyomiLibrarySync
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import tachiyomi.data.DatabaseHandler
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 @RunWith(AndroidJUnit4::class)
 class MiauAccountAndroidTest {
@@ -86,9 +99,107 @@ class MiauAccountAndroidTest {
             assertEquals(owner, MiauAccount(context, fixtureRequest).session()?.ownerId)
             assertEquals(owner, MiauAccount(context, fixtureRequest).session()?.ownerId)
             assertEquals(2, refreshCalls)
+            verifySyncKeepsLocalProgress(account)
         } finally {
             account.signOut()
         }
         assertNull(MiauAccount(context, fixtureRequest).session())
+    }
+
+    private suspend fun verifySyncKeepsLocalProgress(account: MiauAccount) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val json = Json { encodeDefaults = true }
+        val database: DatabaseHandler = Injekt.get()
+        val sourceId = "62844709010901"
+        val source = sourceId.toLong()
+        val original = MiauyomiLibrarySnapshot.Work(
+            sourceId = sourceId,
+            locator = "/miau-fixture-original",
+            title = "Obra de teste original",
+            favorite = true,
+            favoriteChangedAt = 1,
+            addedAt = 1,
+            categories = listOf("Estante do teste"),
+            chapters = listOf(
+                MiauyomiLibrarySnapshot.Progress(
+                    locator = "/miau-fixture-original/capitulo-1",
+                    title = "Capítulo 1",
+                    read = false,
+                    page = 2,
+                    version = 1,
+                    number = 1.0,
+                    order = 1,
+                ),
+            ),
+        )
+        val remoteOnly = original.copy(
+            locator = "/miau-fixture-outra",
+            title = "Obra do outro aparelho",
+            chapters = emptyList(),
+        )
+        var cloud = MiauyomiLibrarySnapshot(manga = listOf(original), categories = original.categories)
+        var revision = 1L
+        var writes = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("fixture.supabase.co", request.url.host)
+            assertEquals("Bearer fixture-access", request.header("Authorization"))
+            val response = when (request.url.encodedPath) {
+                "/rest/v1/miauyomi_library_sync" -> {
+                    assertEquals("GET", request.method)
+                    """[{"revision":$revision,"payload":${json.encodeToString(cloud)}}]"""
+                }
+                "/rest/v1/rpc/miauyomi_save_library" -> {
+                    assertEquals("POST", request.method)
+                    val buffer = Buffer()
+                    requireNotNull(request.body).writeTo(buffer)
+                    val posted = json.parseToJsonElement(buffer.readUtf8()).jsonObject
+                    assertEquals(revision.toString(), posted.getValue("expected_revision").toString())
+                    cloud = json.decodeFromString<MiauyomiLibrarySnapshot>(posted.getValue("snapshot").toString())
+                    writes++
+                    (++revision).toString()
+                }
+                else -> error("Unexpected fixture path")
+            }
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(response.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val sync = MiauyomiLibrarySync(context, database, account, client)
+        sync.sync()
+        assertEquals(0, writes)
+        val localChapterId = database.await(inTransaction = true) {
+            val work = mangasQueries.getMangaByUrlAndSource(original.locator, source).executeAsOne()
+            assertTrue(work.favorite)
+            assertEquals(
+                original.categories,
+                categoriesQueries.getCategoriesByMangaId(work._id).executeAsList().map { it.name },
+            )
+            val chapter = chaptersQueries.getChapterByUrlAndMangaId(original.chapters.single().locator, work._id)
+                .executeAsOne()
+            assertEquals(2L, chapter.last_page_read)
+            chaptersQueries.applyMiauProgress(true, 12L, 2L, chapter._id)
+            chapter._id
+        }
+        cloud = cloud.copy(manga = listOf(original, remoteOnly))
+        revision++
+        sync.sync()
+        assertEquals(1, writes)
+        val uploaded = cloud.manga.single { it.locator == original.locator }.chapters.single()
+        assertTrue(uploaded.read)
+        assertEquals(12L, uploaded.page)
+        database.await {
+            val work = mangasQueries.getMangaByUrlAndSource(original.locator, source).executeAsOne()
+            val chapter = chaptersQueries.getChapterByUrlAndMangaId(original.chapters.single().locator, work._id)
+                .executeAsOne()
+            assertEquals(localChapterId, chapter._id)
+            assertEquals(12L, chapter.last_page_read)
+            assertTrue(chapter.read)
+            assertTrue(mangasQueries.getMangaByUrlAndSource(remoteOnly.locator, source).executeAsOne().favorite)
+        }
     }
 }

@@ -6,6 +6,7 @@ on:
       - 'app/build.gradle.kts'
       - 'app/src/main/AndroidManifest.xml'
       - 'app/src/main/java/eu/kanade/tachiyomi/data/miau/**'
+      - 'app/src/main/java/eu/kanade/tachiyomi/data/sync/service/MiauyomiLibrary*.kt'
       - 'app/src/androidTest/**'
       - 'scripts/qa/android_account_fixture.sh'
 permissions:
@@ -75,7 +76,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-miau-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify callback routing and secure session storage on Android
+      - name: Verify callback, secure session storage and two-device merge on Android
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
