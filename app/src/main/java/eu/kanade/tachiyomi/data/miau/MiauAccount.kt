@@ -230,6 +230,12 @@ class MiauAccount internal constructor(
             instance ?: MiauAccount(context.applicationContext).also { instance = it }
         }
 
+        internal fun setAndroidFixture(account: MiauAccount?) = synchronized(this) {
+            check(BuildConfig.DEBUG && BuildConfig.MIAUYOMI_SUPABASE_URL == "https://fixture.supabase.co")
+            require(account == null || account.fixtureRequest != null)
+            instance = account
+        }
+
         private fun randomValue(): String =
             encodeUrl(ByteArray(32).also { SecureRandom().nextBytes(it) })
 

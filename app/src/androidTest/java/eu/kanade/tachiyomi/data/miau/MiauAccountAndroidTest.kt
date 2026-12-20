@@ -6,7 +6,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import eu.kanade.tachiyomi.data.sync.service.MiauyomiLibrarySnapshot
 import eu.kanade.tachiyomi.data.sync.service.MiauyomiLibrarySync
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import okhttp3.MediaType.Companion.toMediaType
@@ -70,8 +72,9 @@ class MiauAccountAndroidTest {
             }
         }
         val account = MiauAccount(context, fixtureRequest)
-        account.signOut()
+        MiauAccount.setAndroidFixture(account)
         try {
+            account.signOut()
             val authorization = account.prepareSignIn()
             challenge = authorization.getQueryParameter("code_challenge")
             val redirect = Uri.parse(authorization.getQueryParameter("redirect_uri"))
@@ -93,7 +96,21 @@ class MiauAccountAndroidTest {
             val valid = callback
                 .appendQueryParameter("state", authorization.getQueryParameter("state"))
                 .build()
-            assertEquals(owner, account.completeSignIn(valid).ownerId)
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, valid)
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                    .setPackage(context.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            val returnedOwner = withTimeout(10_000) {
+                var current = account.session()
+                while (current == null) {
+                    delay(50)
+                    current = account.session()
+                }
+                current.ownerId
+            }
+            assertEquals(owner, returnedOwner)
             assertTrue(runCatching { account.completeSignIn(valid) }.isFailure)
             assertEquals(1, authorizationCalls)
             assertEquals(owner, MiauAccount(context, fixtureRequest).session()?.ownerId)
@@ -101,7 +118,11 @@ class MiauAccountAndroidTest {
             assertEquals(2, refreshCalls)
             verifySyncKeepsLocalProgress(account)
         } finally {
-            account.signOut()
+            try {
+                account.signOut()
+            } finally {
+                MiauAccount.setAndroidFixture(null)
+            }
         }
         assertNull(MiauAccount(context, fixtureRequest).session())
     }
