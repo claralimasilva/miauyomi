@@ -33,11 +33,11 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.backup.restore.missingExtensionLabel
 import eu.kanade.tachiyomi.data.backup.restore.readBackupExtensionReference
 import eu.kanade.tachiyomi.extension.ExtensionManager
+import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsScreen
 import kotlinx.coroutines.CancellationException
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.source.service.SourceManager
-import tachiyomi.extension.model.Extension
 import tachiyomi.presentation.core.components.material.Scaffold
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
