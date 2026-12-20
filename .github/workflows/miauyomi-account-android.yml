@@ -1,0 +1,48 @@
+name: Miauyomi Android account fixture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/miauyomi-account-android.yml'
+      - 'app/build.gradle.kts'
+      - 'app/src/main/AndroidManifest.xml'
+      - 'app/src/main/java/eu/kanade/tachiyomi/data/miau/**'
+      - 'app/src/androidTest/**'
+permissions:
+  contents: read
+jobs:
+  android-account-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MIAUYOMI_SUPABASE_URL: https://fixture.supabase.co
+      MIAUYOMI_SUPABASE_CLIENT_ID: fixture-client-id
+      MIAUYOMI_SUPABASE_PUBLISHABLE_KEY: sb_publishable_fixture_not_a_key
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39989e61372fe520
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
+      - name: Assemble internal app and instrumentation suite
+        run: |
+          ./gradlew --console=plain --no-parallel --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-miau-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify callback routing and secure session storage on Android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: >-
+            ./gradlew --console=plain --no-parallel --max-workers=2
+            -Pkotlin.compiler.execution.strategy=in-process :app:connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.class=eu.kanade.tachiyomi.data.miau.MiauAccountAndroidTest

@@ -25,12 +25,19 @@ class MiauSession internal constructor(
     val publishableKey: String,
 )
 
-class MiauAccount private constructor(context: Context) {
+class MiauAccount internal constructor(
+    context: Context,
+    private val fixtureRequest: ((String, Map<String, String>?, String?) -> JSONObject)? = null,
+) {
     private val mutex = Mutex()
     private val vault by lazy { MiauAccountVault(context) }
     private val url = BuildConfig.MIAUYOMI_SUPABASE_URL
     private val clientId = BuildConfig.MIAUYOMI_SUPABASE_CLIENT_ID
     private val key = BuildConfig.MIAUYOMI_SUPABASE_PUBLISHABLE_KEY
+    init {
+        require(fixtureRequest == null || (BuildConfig.DEBUG && url == "https://fixture.supabase.co"))
+    }
+
     private val redirect = "${context.packageName}.contamiau://auth/callback"
     private var cache: MiauSession? = null
     private var validUntil = 0L
@@ -38,29 +45,31 @@ class MiauAccount private constructor(context: Context) {
     val isConfigured: Boolean = url.isNotEmpty() && clientId.isNotEmpty() && key.isNotEmpty()
 
     suspend fun startSignIn(context: Context) {
-        check(isConfigured)
-        val uri = withContext(Dispatchers.IO) {
-            mutex.withLock {
-                val verifier = randomValue()
-                val state = randomValue()
-                val pending = JSONObject()
-                    .put("state", state)
-                    .put("verifier", verifier)
-                    .put("created", System.currentTimeMillis())
-                vault.write("pending", scoped(pending))
-                Uri.parse("$url/auth/v1/oauth/authorize").buildUpon()
-                    .appendQueryParameter("response_type", "code")
-                    .appendQueryParameter("client_id", clientId)
-                    .appendQueryParameter("redirect_uri", redirect)
-                    .appendQueryParameter("state", state)
-                    .appendQueryParameter("code_challenge", pkceChallenge(verifier))
-                    .appendQueryParameter("code_challenge_method", "S256")
-                    .appendQueryParameter("scope", "email")
-                    .build()
-            }
-        }
+        val uri = prepareSignIn()
         withContext(Dispatchers.Main.immediate) {
             context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    internal suspend fun prepareSignIn(): Uri = withContext(Dispatchers.IO) {
+        check(isConfigured)
+        mutex.withLock {
+            val verifier = randomValue()
+            val state = randomValue()
+            val pending = JSONObject()
+                .put("state", state)
+                .put("verifier", verifier)
+                .put("created", System.currentTimeMillis())
+            vault.write("pending", scoped(pending))
+            Uri.parse("$url/auth/v1/oauth/authorize").buildUpon()
+                .appendQueryParameter("response_type", "code")
+                .appendQueryParameter("client_id", clientId)
+                .appendQueryParameter("redirect_uri", redirect)
+                .appendQueryParameter("state", state)
+                .appendQueryParameter("code_challenge", pkceChallenge(verifier))
+                .appendQueryParameter("code_challenge_method", "S256")
+                .appendQueryParameter("scope", "email")
+                .build()
         }
     }
 
@@ -162,6 +171,7 @@ class MiauAccount private constructor(context: Context) {
     }
 
     private fun request(path: String, form: Map<String, String>? = null, bearer: String? = null): JSONObject {
+        fixtureRequest?.let { return it(path, form, bearer) }
         val conn = URL("$url/auth/v1/oauth/$path").openConnection() as HttpsURLConnection
         try {
             conn.instanceFollowRedirects = false
