@@ -33,9 +33,20 @@ def chunk(tag, value):
 
 
 def screen():
-    adb("shell", "uiautomator", "dump", "/sdcard/miauyomi-qa-ui.xml")
-    data = adb("shell", "cat", "/sdcard/miauyomi-qa-ui.xml")
-    return list(ET.fromstring(data).iter("node"))
+    dump_path = "/data/local/tmp/miauyomi-qa-ui.xml"
+    for _ in range(5):
+        adb("shell", "rm", "-f", dump_path)
+        result = subprocess.run(
+            ["adb", "shell", "uiautomator", "dump", dump_path],
+            capture_output=True, text=True, timeout=20,
+        )
+        if "dumped to" in result.stdout:
+            return list(ET.fromstring(adb("shell", "cat", dump_path)).iter("node"))
+        time.sleep(2)
+    focus = adb("shell", "dumpsys", "activity", "activities")
+    selected = [line.strip() for line in focus.splitlines() if "ResumedActivity" in line]
+    print(adb("logcat", "-d", "-t", 90, "AndroidRuntime:E", "*:S"))
+    raise AssertionError(f"No accessibility window. Resumed activities: {selected}; {result.stderr.strip()}")
 
 
 def title(node):
@@ -88,7 +99,15 @@ def main():
         file.write(backup())
         file.flush()
         adb("push", file.name, "/sdcard/Download/miau-fixture.tachibk")
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/eu.kanade.tachiyomi.ui.main.MainActivity")
+    launcher = adb(
+        "shell", "cmd", "package", "resolve-activity", "--brief",
+        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE,
+    ).splitlines()[-1]
+    assert launcher.startswith(PACKAGE + "/"), launcher
+    boot = adb("shell", "am", "start", "-W", "-n", launcher)
+    assert "Status: ok" in boot, boot
+    print("Launcher activity started.")
+
     for _ in range(8):
         nodes = screen()
         direct = next((n for n in nodes if title(n).casefold() in ("more", "mais")), None)
