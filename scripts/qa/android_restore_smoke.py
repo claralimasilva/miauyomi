@@ -116,7 +116,7 @@ def main():
             break
         next_action = next((n for n in nodes if title(n).casefold() in
                             ("allow", "continue", "get started", "skip", "next", "done", "start",
-                             "continuar", "pular", "avançar")), None)
+                             "continuar", "pular", "avançar", "ok")), None)
         if next_action is not None:
             tap_node(next_action)
         time.sleep(2)
