@@ -107,13 +107,20 @@ internal class MiauyomiLibrarySync(
                 if ((!manga.favorite && manga.favoriteModifiedAt == null) ||
                     manga.source == 0L || manga.source == MERGED_SOURCE_ID ||
                     manga.ogTitle.isBlank() || !MiauyomiLibrarySnapshot.isSafeLocator(manga.url)
-                ) return@mapNotNull null
+                ) {
+                    return@mapNotNull null
+                }
                 val chapters = chaptersQueries.getChaptersByMangaId(
-                    manga.id, 0, Manga.CHAPTER_SHOW_NOT_BOOKMARKED, Manga.CHAPTER_SHOW_BOOKMARKED,
+                    manga.id,
+                    0,
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
                 ).executeAsList().mapNotNull chapterMap@{ chapter ->
                     if ((!chapter.read && chapter.last_page_read == 0L && chapter.version == 0L) ||
                         !MiauyomiLibrarySnapshot.isSafeLocator(chapter.url) || !chapter.chapter_number.isFinite()
-                    ) return@chapterMap null
+                    ) {
+                        return@chapterMap null
+                    }
                     MiauyomiLibrarySnapshot.Progress(
                         locator = chapter.url,
                         title = chapter.name.take(512),
