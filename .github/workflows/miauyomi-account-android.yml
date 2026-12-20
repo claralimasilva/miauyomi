@@ -28,7 +28,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
       - name: Assemble internal app and instrumentation suite
         run: |
-          ./gradlew --console=plain --no-parallel --max-workers=2 \
+          ./gradlew --quiet --console=plain --no-parallel --max-workers=2 \
             -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable hardware acceleration
         run: |
@@ -42,7 +42,22 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: >-
-            ./gradlew --console=plain --no-parallel --max-workers=2
-            -Pkotlin.compiler.execution.strategy=in-process :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=eu.kanade.tachiyomi.data.miau.MiauAccountAndroidTest
+          script: |
+            set +e
+            ./gradlew --quiet --console=plain --no-parallel --max-workers=2 \
+              -Pkotlin.compiler.execution.strategy=in-process :app:connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=eu.kanade.tachiyomi.data.miau.MiauAccountAndroidTest \
+              > /tmp/miauyomi-account-fixture.log 2>&1
+            outcome=$?
+            tail -120 /tmp/miauyomi-account-fixture.log
+            exit "$outcome"
+      - name: Retain diagnostics for the synthetic fixture
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: miauyomi-account-fixture-diagnostics
+          path: |
+            /tmp/miauyomi-account-fixture.log
+            app/build/outputs/androidTest-results/connected/**/*.xml
+          if-no-files-found: ignore
+          retention-days: 1
