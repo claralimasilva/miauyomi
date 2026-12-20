@@ -24,4 +24,5 @@
         <item quantity="one">%d extension verified.</item>
         <item quantity="other">%d extensions verified.</item>
     </plurals>
+    <string name="miauyomi_unknown_extension">Unknown extension</string>
 </resources>

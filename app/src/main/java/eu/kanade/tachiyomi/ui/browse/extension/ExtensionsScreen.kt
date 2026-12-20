@@ -22,13 +22,16 @@ import tachiyomi.presentation.core.i18n.stringResource
 /**
  * An alternative ExtensionsScreen used when want to open [extensionsTab] directly
  */
-class ExtensionsScreen(private val searchSource: String? = null) : Screen() {
+class ExtensionsScreen(
+    private val searchSource: String? = null,
+    private val missingSourceId: Long? = null,
+) : Screen() {
     @Composable
     override fun Content() {
         val context = LocalContext.current
         val navigator = LocalNavigator.current
 
-        val extensionsScreenModel = rememberScreenModel { ExtensionsScreenModel() }
+        val extensionsScreenModel = rememberScreenModel { ExtensionsScreenModel(missingSourceId = missingSourceId) }
         val extensionsState by extensionsScreenModel.state.collectAsState()
         val extensionsTab = extensionsTab(extensionsScreenModel)
 

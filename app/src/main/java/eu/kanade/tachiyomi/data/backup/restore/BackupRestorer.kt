@@ -25,7 +25,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.i18n.kmk.KMR
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -46,6 +49,7 @@ class BackupRestorer(
     // KMK -->
     private val feedRestorer: FeedRestorer = FeedRestorer(),
     // KMK <--
+    private val stubSourceRepository: StubSourceRepository = Injekt.get(),
 ) {
 
     private var restoreAmount = 0
@@ -83,6 +87,14 @@ class BackupRestorer(
         sourceMapping = backupMaps.associate { it.sourceId to it.name }
 
         if (options.libraryEntries) {
+            val librarySources = backup.backupManga.mapTo(mutableSetOf()) { it.source }
+            for (source in backupMaps) {
+                if (source.sourceId !in librarySources || source.name.isBlank()) continue
+                val existing = stubSourceRepository.getStubSource(source.sourceId)
+                if (existing?.name.isNullOrBlank()) {
+                    stubSourceRepository.upsertStubSource(source.sourceId, source.lang, source.name)
+                }
+            }
             restoreAmount += backup.backupManga.size
         }
         if (options.categories) {

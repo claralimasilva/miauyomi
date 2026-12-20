@@ -842,31 +842,42 @@ private fun ColumnScope.MangaContentInfo(
             // KMK <--
             DotSeparatorText()
             if (isStubSource) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .padding(end = 4.dp)
-                        .size(16.dp),
-                    tint = MaterialTheme.colorScheme.error,
+                Row(
+                    modifier = Modifier.clickableNoIndication(onClick = onSourceClick),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Warning,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(16.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        text = sourceName,
+                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Text(
+                    text = sourceName,
+                    modifier = Modifier.clickableNoIndication(
+                        // KMK -->
+                        onLongClick = {
+                            tagSelected = sourceName
+                            showMenu = true
+                        },
+                        onClick = {
+                            onSourceClick()
+                        },
+                        // KMK <--
+                    ),
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
                 )
             }
-            Text(
-                text = sourceName,
-                modifier = Modifier.clickableNoIndication(
-                    // KMK -->
-                    onLongClick = {
-                        tagSelected = sourceName
-                        showMenu = true
-                    },
-                    onClick = {
-                        onSourceClick()
-                    },
-                    // KMK <--
-                ),
-                overflow = TextOverflow.Ellipsis,
-                maxLines = 1,
-            )
         }
     }
 }

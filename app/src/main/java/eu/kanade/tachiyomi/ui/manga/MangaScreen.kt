@@ -71,6 +71,8 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isLocalOrStub
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.BulkFavoriteScreenModel
+import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsScreen
 import eu.kanade.tachiyomi.ui.browse.extension.details.SourcePreferencesScreen
 import eu.kanade.tachiyomi.ui.browse.source.SourcesScreen
@@ -124,6 +126,7 @@ import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.screens.LoadingScreen
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import androidx.compose.ui.res.stringResource as androidStringResource
 
 class MangaScreen(
     private val mangaId: Long,
@@ -299,8 +302,25 @@ class MangaScreen(
             (successState.source.isEhBasedSource() && isHentaiEnabled)
         // KMK <--
 
+        val missingExtensionName = if (successState.source is StubSource) {
+            val extensionManager = remember { Injekt.get<ExtensionManager>() }
+            val extensions by extensionManager.availableExtensionsFlow.collectAsState(initial = emptyList())
+            extensions.asSequence()
+                .filter { extension -> extension.sources.any { it.id == successState.source.id } }
+                .map { it.name }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .toList()
+                .singleOrNull()
+                ?: successState.source.name.takeIf { it.isNotBlank() && it != successState.source.id.toString() }
+                ?: androidStringResource(R.string.miauyomi_unknown_extension)
+        } else {
+            null
+        }
+
         MangaScreen(
             state = successState,
+            missingExtensionName = missingExtensionName,
             snackbarHostState = screenModel.snackbarHostState,
             nextUpdate = successState.manga.expectedNextUpdate,
             isTabletUi = isTabletUi(),
@@ -492,7 +512,7 @@ class MangaScreen(
                     }
                     // KMK <--
                 } else {
-                    navigator.push(ExtensionsScreen(searchSource = successState.source.name))
+                    navigator.push(ExtensionsScreen(missingSourceId = successState.source.id))
                 }
             },
             onCoverLoaded = {
