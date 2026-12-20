@@ -204,10 +204,10 @@ internal class MiauyomiLibrarySync(
                             dateUpload = 0, version = progress.version, memo = emptyJson, manualOrder = null,
                         )
                     } else {
+                        val readAdvanced = progress.read && !chapter.read
+                        val pageAdvanced = progress.read == chapter.read && progress.page > chapter.last_page_read
                         val newer = progress.version > chapter.version ||
-                            (progress.version == chapter.version &&
-                                (progress.read && !chapter.read ||
-                                    progress.read == chapter.read && progress.page > chapter.last_page_read))
+                            (progress.version == chapter.version && (readAdvanced || pageAdvanced))
                         if (newer) chaptersQueries.applyMiauProgress(progress.read, progress.page, progress.version, chapter._id)
                     }
                 }
