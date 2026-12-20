@@ -1,0 +1,77 @@
+name: Miauyomi · preparar próxima versão
+# The maintainer runs this only after the changes for a release are in main.
+# No signing, tags, public releases, or direct writes to main.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: miauyomi-prepare-patch-release
+  cancel-in-progress: false
+
+jobs:
+  prepare-version:
+    if: github.event.repository.private && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+      - name: Testar regras de versionamento
+        run: python3 -m unittest discover -s scripts/qa -p test_prepare_miauyomi_version.py
+      - name: Propor a próxima versão em um PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # Read only a real stable release with the expected signed APK asset.
+          release=$(gh api "repos/$REPO/releases/latest")
+          tag=$(jq -er 'select(.draft==false and .prerelease==false) | .tag_name' <<<"$release")
+          [[ "$tag" =~ ^miauyomi-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${tag#miauyomi-}
+          jq -e --arg name "Miauyomi-$version.apk" 'any(.assets[]; .name==$name and .state=="uploaded" and .size>0 and (.digest // "" | test("^sha256:[a-f0-9]{64}$")))' <<<"$release" >/dev/null
+          released=$(mktemp)
+          trap 'rm -f "$released"' EXIT
+          git merge-base --is-ancestor "refs/tags/$tag" HEAD
+          git show "refs/tags/$tag:app/build.gradle.kts" >"$released"
+          result=$(python3 scripts/qa/prepare_miauyomi_version.py --file app/build.gradle.kts --released-file "$released" --released-tag "$tag" --write)
+          next_tag=$(jq -er .tag <<<"$result")
+          next_version=$(jq -er .versionName <<<"$result")
+          branch="release/$next_tag"
+          if git show-ref --verify --quiet "refs/tags/$next_tag"; then
+            echo "::error::A próxima tag já existe; não vou sobrescrevê-la."
+            exit 1
+          fi
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then
+            found=$(gh pr list --repo "$REPO" --head "$branch" --base "$DEFAULT_BRANCH" --json url --jq '.[0].url // empty')
+            if [[ -n "$found" ]]; then
+              echo "PR de versão já preparado: $found" >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "A branch já existe e foi preservada: https://github.com/$REPO/compare/$DEFAULT_BRANCH...$branch?expand=1" >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git fetch origin "$DEFAULT_BRANCH"
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse FETCH_HEAD)" ]] || {
+            echo "::error::A branch principal avançou. Rode de novo para incluir as últimas mudanças."
+            exit 1
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -- app/build.gradle.kts
+          git commit -m "Prepara a versão $next_version"
+          git push origin "HEAD:refs/heads/$branch"
+          if url=$(gh pr create --repo "$REPO" --base "$DEFAULT_BRANCH" --head "$branch" \
+            --title "Miauyomi $next_version" \
+            --body "Avança a versão e o código Android. O fluxo de release cria a nova tag e publica o APK assinado apenas após mesclar este PR."); then
+            echo "PR de versão: $url" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "Branch pronta. Se a criação de PR por Actions estiver bloqueada, abra: https://github.com/$REPO/compare/$DEFAULT_BRANCH...$branch?expand=1" >>"$GITHUB_STEP_SUMMARY"
+          fi
