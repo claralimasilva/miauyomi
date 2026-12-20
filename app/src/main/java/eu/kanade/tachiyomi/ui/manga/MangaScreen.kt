@@ -72,6 +72,8 @@ import eu.kanade.tachiyomi.source.isLocalOrStub
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.BulkFavoriteScreenModel
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.backup.restore.missingExtensionLabel
+import eu.kanade.tachiyomi.data.backup.restore.readBackupExtensionReference
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsScreen
 import eu.kanade.tachiyomi.ui.browse.extension.details.SourcePreferencesScreen
@@ -305,14 +307,12 @@ class MangaScreen(
         val missingExtensionName = if (successState.source is StubSource) {
             val extensionManager = remember { Injekt.get<ExtensionManager>() }
             val extensions by extensionManager.availableExtensionsFlow.collectAsState(initial = emptyList())
-            extensions.asSequence()
-                .filter { extension -> extension.sources.any { it.id == successState.source.id } }
+            val sourceId = successState.source.id
+            val saved = remember(context, sourceId) { readBackupExtensionReference(context, sourceId) }
+            val matchingNames = extensions
+                .filter { extension -> extension.sources.any { it.id == sourceId } }
                 .map { it.name }
-                .filter { it.isNotBlank() }
-                .distinct()
-                .toList()
-                .singleOrNull()
-                ?: successState.source.name.takeIf { it.isNotBlank() && it != successState.source.id.toString() }
+            missingExtensionLabel(sourceId, matchingNames, saved.name, successState.source.name)
                 ?: androidStringResource(R.string.miauyomi_unknown_extension)
         } else {
             null

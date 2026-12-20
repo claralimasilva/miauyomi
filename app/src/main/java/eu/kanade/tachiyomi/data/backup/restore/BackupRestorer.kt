@@ -88,13 +88,7 @@ class BackupRestorer(
 
         if (options.libraryEntries) {
             val librarySources = backup.backupManga.mapTo(mutableSetOf()) { it.source }
-            for (source in backupMaps) {
-                if (source.sourceId !in librarySources || source.name.isBlank()) continue
-                val existing = stubSourceRepository.getStubSource(source.sourceId)
-                if (existing?.name.isNullOrBlank()) {
-                    stubSourceRepository.upsertStubSource(source.sourceId, source.lang, source.name)
-                }
-            }
+            restoreBackupSourceMetadata(context, backupMaps, librarySources, stubSourceRepository)
             restoreAmount += backup.backupManga.size
         }
         if (options.categories) {
