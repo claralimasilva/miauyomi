@@ -50,22 +50,26 @@ internal data class MiauyomiLibrarySnapshot(
         require(categories == categories.distinct())
         require(manga.map { it.key }.distinct().size == manga.size)
         require(sources.map { it.id }.distinct().size == sources.size)
-        require(sources.all {
-            it.id.toLongOrNull()?.toString() == it.id && it.name.length <= 256 &&
-                it.language.length <= 32 && (it.extensionName?.length ?: 0) <= 256 &&
-                (it.extensionPackage == null || extensionPackagePattern.matches(it.extensionPackage))
-        })
-        require(manga.all { work ->
-            work.sourceId.toLongOrNull()?.toString() == work.sourceId && work.sourceId != "0" &&
-                isSafeLocator(work.locator) && work.title.isNotBlank() && work.title.length <= 512 &&
-                work.favoriteChangedAt >= 0 && work.addedAt >= 0 &&
-                work.categories.all { it in categories } &&
-                work.chapters.map { it.locator }.distinct().size == work.chapters.size &&
-                work.chapters.all {
-                    isSafeLocator(it.locator) && it.title.length <= 512 && it.page >= 0 &&
-                        it.version >= 0 && it.number.isFinite()
-                }
-        })
+        require(
+            sources.all {
+                it.id.toLongOrNull()?.toString() == it.id && it.name.length <= 256 &&
+                    it.language.length <= 32 && (it.extensionName?.length ?: 0) <= 256 &&
+                    (it.extensionPackage == null || extensionPackagePattern.matches(it.extensionPackage))
+            },
+        )
+        require(
+            manga.all { work ->
+                work.sourceId.toLongOrNull()?.toString() == work.sourceId && work.sourceId != "0" &&
+                    isSafeLocator(work.locator) && work.title.isNotBlank() && work.title.length <= 512 &&
+                    work.favoriteChangedAt >= 0 && work.addedAt >= 0 &&
+                    work.categories.all { it in categories } &&
+                    work.chapters.map { it.locator }.distinct().size == work.chapters.size &&
+                    work.chapters.all {
+                        isSafeLocator(it.locator) && it.title.length <= 512 && it.page >= 0 &&
+                            it.version >= 0 && it.number.isFinite()
+                    }
+            },
+        )
     }
 
     companion object {
