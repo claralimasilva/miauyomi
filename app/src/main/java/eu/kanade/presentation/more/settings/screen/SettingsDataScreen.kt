@@ -72,9 +72,9 @@ import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
@@ -657,8 +657,11 @@ object SettingsDataScreen : SearchableSettings {
                 onClick = {
                     scope.launch {
                         try {
-                            if (account.session() == null) account.startSignIn(context)
-                            else context.toast(KMR.strings.miauyomi_cloud_already_signed_in)
+                            if (account.session() == null) {
+                                account.startSignIn(context)
+                            } else {
+                                context.toast(KMR.strings.miauyomi_cloud_already_signed_in)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -671,8 +674,11 @@ object SettingsDataScreen : SearchableSettings {
                 title = stringResource(SYMR.strings.pref_sync_now),
                 subtitle = stringResource(KMR.strings.miauyomi_cloud_sync_subtitle),
                 onClick = {
-                    if (!SyncDataJob.isRunning(context)) SyncDataJob.startNow(context, manual = true)
-                    else context.toast(SYMR.strings.sync_in_progress)
+                    if (!SyncDataJob.isRunning(context)) {
+                        SyncDataJob.startNow(context, manual = true)
+                    } else {
+                        context.toast(SYMR.strings.sync_in_progress)
+                    }
                 },
             ),
             Preference.PreferenceItem.TextPreference(

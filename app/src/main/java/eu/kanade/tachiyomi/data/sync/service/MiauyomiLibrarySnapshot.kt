@@ -79,7 +79,9 @@ internal data class MiauyomiLibrarySnapshot(
                 value.any { it.isISOControl() || it == '\\' } || '?' in value || '#' in value ||
                 value.startsWith("//") || value.split('/').any { it == ".." } ||
                 listOf("/storage/", "/sdcard/", "/data/", "/mnt/").any { value.startsWith(it, ignoreCase = true) }
-            ) return false
+            ) {
+                return false
+            }
             if (':' !in value) return true
             val url = value.toHttpUrlOrNull() ?: return false
             return url.isHttps && url.username.isEmpty() && url.password.isEmpty()
@@ -120,8 +122,11 @@ internal data class MiauyomiLibrarySnapshot(
                         else -> mergeProgress(a, b)
                     }
                 }
-                val memberships = if (l.favorite && r.favorite) (l.categories + r.categories).distinct().sorted() else
+                val memberships = if (l.favorite && r.favorite) {
+                    (l.categories + r.categories).distinct().sorted()
+                } else {
                     chosen.categories
+                }
                 chosen.copy(chapters = chapters, categories = memberships)
             }.sortedWith(compareBy({ it.sourceId }, { it.locator }))
             val ls = local.sources.associateBy { it.id }

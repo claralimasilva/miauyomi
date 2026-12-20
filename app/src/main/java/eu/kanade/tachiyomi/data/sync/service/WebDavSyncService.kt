@@ -20,11 +20,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.apache.http.HttpStatus
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.net.HttpURLConnection
 import java.util.concurrent.TimeUnit
 
 class WebDavSyncService(
@@ -134,8 +134,8 @@ class WebDavSyncService(
         val response = client.newCall(request).await()
 
         return when (response.code) {
-            HttpStatus.SC_NOT_MODIFIED -> Pair(null, lastETag)
-            HttpStatus.SC_NOT_FOUND -> Pair(null, "")
+            HttpURLConnection.HTTP_NOT_MODIFIED -> Pair(null, lastETag)
+            HttpURLConnection.HTTP_NOT_FOUND -> Pair(null, "")
             else -> {
                 if (response.isSuccessful) {
                     val newETag = response.headers["ETag"]?.trim('"') ?: ""
@@ -177,7 +177,7 @@ class WebDavSyncService(
                 if (newETag.isNotEmpty()) syncPreferences.lastSyncEtag().set(newETag)
                 xLogI("WebDAV sync completed")
             }
-            response.code == HttpStatus.SC_PRECONDITION_FAILED -> {
+            response.code == HttpURLConnection.HTTP_PRECON_FAILED -> {
                 val message = "Sync conflict detected. Another device may have updated the remote backup. " +
                     "Please retry syncing or check your WebDAV folder."
                 xLogW(message)

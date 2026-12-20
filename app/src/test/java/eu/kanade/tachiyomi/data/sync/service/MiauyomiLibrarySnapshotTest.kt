@@ -47,8 +47,12 @@ class MiauyomiLibrarySnapshotTest {
             assertFalse(wire.contains(it, ignoreCase = true))
         }
         listOf(
-            "file:///sdcard/book.cbz", "/storage/emulated/0/books", "https://name:pass@example.com/path",
-            "https://example.com/manga?token=secret", "content://library", "//private.example/book",
+            "file:///sdcard/book.cbz",
+            "/storage/emulated/0/books",
+            "https://name:pass@example.com/path",
+            "https://example.com/manga?token=secret",
+            "content://library",
+            "//private.example/book",
         ).forEach { assertFalse(MiauyomiLibrarySnapshot.isSafeLocator(it)) }
     }
 
