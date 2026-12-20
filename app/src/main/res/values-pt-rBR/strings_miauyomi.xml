@@ -25,20 +25,20 @@
         <item quantity="other">%d extensões verificadas.</item>
     </plurals>
     <string name="miauyomi_unknown_extension">Extensão não identificada</string>
-    <string name="miauyomi_${k}">${v[index]}</string>
-    <string name="miauyomi_${k}">${v[index]}</string>
-    <string name="miauyomi_${k}">${v[index]}</string>
-    <string name="miauyomi_${k}">${v[index]}</string>
-    <string name="miauyomi_${k}">${v[index]}</string>
-    <string name="miauyomi_${k}">${v[index]}</string>
-    <string name="miauyomi_${k}">${v[index]}</string>
-    <string name="miauyomi_${k}">${v[index]}</string>
-    <plurals name="miauyomi_restore_${key}">
-        <item quantity="one">${pair[0]}</item>
-        <item quantity="other">${pair[1]}</item>
+    <string name="miauyomi_restore_extensions">Retomar após restaurar</string>
+    <string name="miauyomi_restore_extensions_preference">Encontre as extensões que faltam na sua biblioteca</string>
+    <string name="miauyomi_restore_extensions_help">Veja quais obras da sua biblioteca estão sem extensão. Você escolhe o que instalar na tela de Extensões.</string>
+    <string name="miauyomi_restore_extensions_error">Não foi possível ler a biblioteca.</string>
+    <string name="miauyomi_restore_extensions_retry">Tentar novamente</string>
+    <string name="miauyomi_restore_extensions_ready">Nenhuma extensão faltando na sua biblioteca.</string>
+    <string name="miauyomi_restore_extensions_find">Encontrar extensão</string>
+    <string name="miauyomi_restore_all_extensions">Ver todas as extensões</string>
+    <plurals name="miauyomi_restore_show_works">
+        <item quantity="one">Ver %d obra</item>
+        <item quantity="other">Ver %d obras</item>
     </plurals>
-    <plurals name="miauyomi_restore_${key}">
-        <item quantity="one">${pair[0]}</item>
-        <item quantity="other">${pair[1]}</item>
+    <plurals name="miauyomi_restore_hide_works">
+        <item quantity="one">Ocultar %d obra</item>
+        <item quantity="other">Ocultar %d obras</item>
     </plurals>
 </resources>
