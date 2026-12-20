@@ -113,15 +113,27 @@ jobs:
             if [[ -r "/sys/fs/cgroup/$file" ]]; then cat "/sys/fs/cgroup/$file"; fi
           done
 
-      - name: Build app
+      - name: Compile release Kotlin
         env:
           MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
         run: |
           set -euo pipefail
-          trap 'test ! -r /sys/fs/cgroup/memory.events || cat /sys/fs/cgroup/memory.events' EXIT
+          trap 'if [[ -r /sys/fs/cgroup/memory.events ]]; then cat /sys/fs/cgroup/memory.events; fi' EXIT
+          # Reuse Gradle's 4 GiB heap, not a second Kotlin JVM capped at 1.5 GiB.
+          # The single-use Gradle process exits before resource shrinking starts.
+          ./gradlew --console=plain --no-daemon --no-parallel --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process :app:compileReleaseKotlin
+
+      - name: Assemble minified release APKs
+        env:
+          MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          trap 'if [[ -r /sys/fs/cgroup/memory.events ]]; then cat /sys/fs/cgroup/memory.events; fi' EXIT
+          # Same inputs and runner let Gradle reuse the completed compilation.
           # Keep code and resource shrinking enabled for every release ABI.
-          ./gradlew --console=plain --no-parallel --max-workers=2 \
-            -Pkotlin.daemon.jvmargs=-Xmx1536m assembleRelease
+          ./gradlew --console=plain --no-daemon --no-parallel --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process assembleRelease
 
       - name: Upload artifacts
         if: github.event_name == 'push'
