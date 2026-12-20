@@ -1,0 +1,45 @@
+name: Android library restore smoke test
+on:
+  push:
+    branches: [qa/miauyomi-restore-android]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Download the internal build for the exact PR commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          run_id=50587741976
+          actual="$(gh run view "$run_id" --repo "$REPO" --json headSha --jq .headSha)"
+          test "$actual" = "0fbd4ac80cd03de7bf8d9e233e781930648b3f75"
+          for attempt in $(seq 1 20); do
+            result="$(gh run view "$run_id" --repo "$REPO" --json conclusion --jq .conclusion)"
+            if [ "$result" = success ]; then break; fi
+            if [ -n "$result" ]; then echo "PR check ended: $result"; exit 1; fi
+            sleep 20
+          done
+          test "$result" = success
+          gh run download "$run_id" --repo "$REPO" --pattern 'Miauyomi-*.apk' --dir /tmp/miauyomi-pr
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-miau-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Restore a synthetic backup on Android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 scripts/qa/android_restore_smoke.py
