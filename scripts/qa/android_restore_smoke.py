@@ -78,7 +78,7 @@ def backup():
 
 
 def main():
-    apks = list(pathlib.Path("/tmp/miauyomi-pr").rglob("*.apk"))
+    apks = [p for p in pathlib.Path("/tmp/miauyomi-pr").rglob("*.apk") if p.is_file()]
     assert len(apks) == 1, apks
     adb("shell", "wm", "size", "480x800")
     adb("shell", "wm", "density", 160)
