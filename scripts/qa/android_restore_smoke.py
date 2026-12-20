@@ -192,7 +192,8 @@ def main():
         time.sleep(1)
     else:
         tap("Resume after restoring", "Retomar após restaurar", swipe=True)
-    tap("Miau Fixture", "QA catalogue", swipe=True)
+    find(("Miau Fixture", "QA catalogue"), swipe=True)
+    tap("Show 2 titles", "Mostrar 2 títulos")
     find(("QA Primeira",))
     find(("QA Segunda",))
     print("PASS: internal APK restored two synthetic works and grouped their missing extension.")
