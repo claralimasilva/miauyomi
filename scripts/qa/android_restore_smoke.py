@@ -76,6 +76,26 @@ def tap(*labels, **kwargs):
     time.sleep(1)
 
 
+def choose_fixture_folder(button):
+    tap_node(button)
+    time.sleep(1)
+    try:
+        tap("Documents", tries=2)
+    except AssertionError:
+        tap("Show roots", "Open from", tries=2)
+        roots = screen()
+        internal = next((node for node in roots if any(
+            part in title(node).casefold() for part in ("sdk_gphone", "internal storage", "pixel")
+        )), None)
+        if internal is None:
+            raise AssertionError(f"Internal storage not listed: {[title(n) for n in roots if title(n)][:25]}")
+        tap_node(internal)
+        tap("Documents")
+    tap("MiauFixture", tries=3)
+    tap("Use this folder", "Usar esta pasta")
+    tap("Allow", "Permitir")
+
+
 def backup():
     source_id = 222222
     source = (chunk(1, "QA catalogue") + num(2, source_id)
@@ -91,6 +111,7 @@ def backup():
 def main():
     apks = [p for p in pathlib.Path("/tmp/miauyomi-pr").rglob("*.apk") if p.is_file()]
     assert len(apks) == 1, apks
+    adb("shell", "mkdir", "-p", "/sdcard/Documents/MiauFixture")
     adb("shell", "wm", "size", "480x800")
     adb("shell", "wm", "density", 160)
     adb("install", apks[0])
@@ -114,9 +135,13 @@ def main():
         if direct is not None:
             tap_node(direct)
             break
+        folder = next((n for n in nodes if title(n).casefold() == "select a folder"), None)
+        if folder is not None and any("No storage location set" in title(n) for n in nodes):
+            choose_fixture_folder(folder)
+            continue
         next_action = next((n for n in nodes if title(n).casefold() in
                             ("allow", "continue", "get started", "skip", "next", "done", "start",
-                             "continuar", "pular", "avançar", "ok")), None)
+                             "continuar", "pular", "avançar", "ok", "finish")), None)
         if next_action is not None:
             tap_node(next_action)
         time.sleep(2)
