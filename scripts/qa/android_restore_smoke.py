@@ -119,7 +119,8 @@ def main():
     with tempfile.NamedTemporaryFile(suffix=".tachibk") as file:
         file.write(backup())
         file.flush()
-        adb("push", file.name, "/sdcard/Download/miau-fixture.tachibk")
+        adb("push", file.name, "/sdcard/Documents/MiauFixture/miau-fixture.tachibk")
+        adb("shell", "test", "-s", "/sdcard/Documents/MiauFixture/miau-fixture.tachibk")
     launcher = adb(
         "shell", "cmd", "package", "resolve-activity", "--brief",
         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE,
@@ -154,7 +155,15 @@ def main():
         tap("miau-fixture.tachibk", tries=2)
     except AssertionError:
         tap("Show roots", "Open from", tries=3)
-        tap("Downloads")
+        roots = screen()
+        internal = next((node for node in roots if any(
+            part in title(node).casefold() for part in ("sdk_gphone", "internal storage", "pixel")
+        )), None)
+        if internal is None:
+            raise AssertionError(f"Internal storage not listed: {[title(n) for n in roots if title(n)][:25]}")
+        tap_node(internal)
+        tap("Documents")
+        tap("MiauFixture")
         tap("miau-fixture.tachibk")
     try:
         tap("Restore", "Restore backup", "Restaurar", "Restaurar backup")
