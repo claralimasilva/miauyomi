@@ -1,0 +1,54 @@
+name: Miauyomi library permissions
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/miauyomi-library-db.yml'
+      - 'supabase/migrations/**'
+      - 'supabase/tests/**'
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture-local-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGDATABASE: postgres
+      PGPASSWORD: fixture-local-only
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Verify library isolation using synthetic Auth claims
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin;
+          create schema auth;
+          create table auth.users (id uuid primary key);
+          create function auth.jwt() returns jsonb language sql stable as $$
+            select nullif(current_setting('request.jwt.claims', true), '')::jsonb
+          $$;
+          create function auth.uid() returns uuid language sql stable as $$
+            select (auth.jwt() ->> 'sub')::uuid
+          $$;
+          grant usage on schema auth to authenticated, anon;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261220033000_miauyomi_library_sync.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/miauyomi_library_sync.sql
