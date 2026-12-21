@@ -207,6 +207,7 @@ fun MangaScreen(
     onRelatedMangaClick: (Manga) -> Unit,
     onRelatedMangaLongClick: (Manga) -> Unit,
     librarySearch: (query: String) -> Unit,
+    missingExtensionName: String?,
     onSourceClick: () -> Unit,
     onCoverLoaded: (MangaCover) -> Unit,
     coverRatio: MutableFloatState,
@@ -278,6 +279,7 @@ fun MangaScreen(
             onRelatedMangaClick = onRelatedMangaClick,
             onRelatedMangaLongClick = onRelatedMangaLongClick,
             librarySearch = librarySearch,
+            missingExtensionName = missingExtensionName,
             onSourceClick = onSourceClick,
             onCoverLoaded = onCoverLoaded,
             coverRatio = coverRatio,
@@ -342,6 +344,7 @@ fun MangaScreen(
             onRelatedMangaClick = onRelatedMangaClick,
             onRelatedMangaLongClick = onRelatedMangaLongClick,
             librarySearch = librarySearch,
+            missingExtensionName = missingExtensionName,
             onSourceClick = onSourceClick,
             onCoverLoaded = onCoverLoaded,
             coverRatio = coverRatio,
@@ -423,6 +426,7 @@ private fun MangaScreenSmallImpl(
     onRelatedMangaClick: (Manga) -> Unit,
     onRelatedMangaLongClick: (Manga) -> Unit,
     librarySearch: (query: String) -> Unit,
+    missingExtensionName: String?,
     onSourceClick: () -> Unit,
     onCoverLoaded: (MangaCover) -> Unit,
     coverRatio: MutableFloatState,
@@ -651,7 +655,9 @@ private fun MangaScreenSmallImpl(
                             isTabletUi = false,
                             appBarPadding = topPadding,
                             manga = state.manga,
-                            sourceName = remember { state.source.getNameForMangaInfo(state.mergedData?.sources) },
+                            sourceName = missingExtensionName ?: remember {
+                                state.source.getNameForMangaInfo(state.mergedData?.sources)
+                            },
                             isStubSource = remember { state.source is StubSource },
                             // KMK -->
                             isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
@@ -912,6 +918,7 @@ private fun MangaScreenLargeImpl(
     onRelatedMangaClick: (Manga) -> Unit,
     onRelatedMangaLongClick: (Manga) -> Unit,
     librarySearch: (query: String) -> Unit,
+    missingExtensionName: String?,
     onSourceClick: () -> Unit,
     onCoverLoaded: (MangaCover) -> Unit,
     coverRatio: MutableFloatState,
@@ -1132,7 +1139,9 @@ private fun MangaScreenLargeImpl(
                             isTabletUi = true,
                             appBarPadding = contentPadding.calculateTopPadding(),
                             manga = state.manga,
-                            sourceName = remember { state.source.getNameForMangaInfo(state.mergedData?.sources) },
+                            sourceName = missingExtensionName ?: remember {
+                                state.source.getNameForMangaInfo(state.mergedData?.sources)
+                            },
                             isStubSource = remember { state.source is StubSource },
                             // KMK -->
                             isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },

@@ -1,0 +1,244 @@
+package eu.kanade.tachiyomi.data.sync.service
+
+import android.content.Context
+import eu.kanade.tachiyomi.data.backup.create.creators.SourcesBackupCreator
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import eu.kanade.tachiyomi.data.backup.models.BackupSource
+import eu.kanade.tachiyomi.data.backup.restore.restoreBackupSourceMetadata
+import eu.kanade.tachiyomi.data.miau.MiauAccount
+import eu.kanade.tachiyomi.data.miau.MiauSession
+import eu.kanade.tachiyomi.network.await
+import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import exh.source.MERGED_SOURCE_ID
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.manga.MangaMapper.mapManga
+import tachiyomi.domain.manga.model.Manga
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+internal class MiauyomiLibrarySync(
+    private val context: Context,
+    private val handler: DatabaseHandler = Injekt.get(),
+    private val account: MiauAccount = MiauAccount.get(context),
+    private val client: OkHttpClient = defaultClient,
+) {
+    // No app settings, source credentials, preferences, history logs, files, covers, downloads or notes.
+    private val json = Json { encodeDefaults = true }
+    private val emptyJson = JsonObject(emptyMap())
+
+    @Serializable
+    private data class Row(val revision: Long, val payload: MiauyomiLibrarySnapshot)
+
+    @Serializable
+    private data class SaveRequest(
+        @SerialName("expected_revision") val revision: Long,
+        val snapshot: MiauyomiLibrarySnapshot,
+    )
+
+    suspend fun sync() = syncLock.withLock {
+        val session = account.session() ?: error("Entre na Conta Miau para sincronizar.")
+        val local = readLibrary()
+        repeat(3) {
+            val row = fetch(session)
+            val merged = MiauyomiLibrarySnapshot.merge(local, row?.payload ?: MiauyomiLibrarySnapshot())
+            requireSameAccount(session)
+            val accepted = if (row?.payload == merged) true else save(session, row?.revision ?: 0, merged)
+            if (accepted) {
+                requireSameAccount(session)
+                apply(merged)
+                return@withLock
+            }
+        }
+        error("A biblioteca mudou em outro aparelho. Tente sincronizar novamente.")
+    }
+
+    private suspend fun requireSameAccount(session: MiauSession) {
+        check(account.session()?.ownerId == session.ownerId) { "A Conta Miau mudou durante a sincronização." }
+    }
+
+    private fun request(session: MiauSession, path: String): Request.Builder = Request.Builder()
+        .url("${session.supabaseUrl.toString().trimEnd('/')}/rest/v1/$path")
+        .header("apikey", session.publishableKey)
+        .header("Authorization", "Bearer ${session.accessToken}")
+        .header("Accept", "application/json")
+
+    private suspend fun fetch(session: MiauSession): Row? =
+        client.newCall(request(session, "miauyomi_library_sync?select=revision,payload&limit=2").build())
+            .await().use { response ->
+                if (!response.isSuccessful) throw IOException("Conta Miau: leitura indisponível (${response.code}).")
+                val source = response.body.source()
+                check(!source.request(MAX_BYTES + 4096L)) { "A biblioteca na nuvem excede o limite." }
+                val rows = json.decodeFromString<List<Row>>(source.readUtf8())
+                check(rows.size <= 1 && rows.all { it.revision > 0 }) { "Resposta inesperada da Conta Miau." }
+                rows.singleOrNull()?.also { it.payload.validate() }
+            }
+
+    private suspend fun save(session: MiauSession, revision: Long, library: MiauyomiLibrarySnapshot): Boolean {
+        val snapshot = json.encodeToString(library)
+        check(snapshot.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "A biblioteca excede o limite da Conta Miau." }
+        val body = json.encodeToString(SaveRequest(revision, library)).toRequestBody("application/json".toMediaType())
+        val req = request(session, "rpc/miauyomi_save_library").post(body).build()
+        return client.newCall(req).await().use { response ->
+            if (!response.isSuccessful) throw IOException("Conta Miau: gravação indisponível (${response.code}).")
+            when (val value = json.decodeFromString<Long?>(response.body.string())) {
+                null -> false
+                revision + 1 -> true
+                else -> error("Revisão inesperada da Conta Miau: $value.")
+            }
+        }
+    }
+
+    private suspend fun readLibrary(): MiauyomiLibrarySnapshot {
+        val (categories, works) = handler.await(inTransaction = true) {
+            val categories = categoriesQueries.getCategories().executeAsList().map { it.name }
+                .filter { it.isNotBlank() && it.length <= 256 }
+            val works = mangasQueries.getAllManga(::mapManga).executeAsList().mapNotNull { manga ->
+                if ((!manga.favorite && manga.favoriteModifiedAt == null) ||
+                    manga.source == 0L || manga.source == MERGED_SOURCE_ID ||
+                    manga.ogTitle.isBlank() || !MiauyomiLibrarySnapshot.isSafeLocator(manga.url)
+                ) {
+                    return@mapNotNull null
+                }
+                val chapters = chaptersQueries.getChaptersByMangaId(
+                    manga.id,
+                    0,
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                ).executeAsList().mapNotNull chapterMap@{ chapter ->
+                    if ((!chapter.read && chapter.last_page_read == 0L && chapter.version == 0L) ||
+                        !MiauyomiLibrarySnapshot.isSafeLocator(chapter.url) || !chapter.chapter_number.isFinite()
+                    ) {
+                        return@chapterMap null
+                    }
+                    MiauyomiLibrarySnapshot.Progress(
+                        locator = chapter.url,
+                        title = chapter.name.take(512),
+                        read = chapter.read,
+                        page = chapter.last_page_read.coerceAtLeast(0),
+                        version = chapter.version.coerceAtLeast(0),
+                        number = chapter.chapter_number,
+                        order = chapter.source_order,
+                    )
+                }.distinctBy { it.locator }.sortedBy { it.locator }
+                MiauyomiLibrarySnapshot.Work(
+                    sourceId = manga.source.toString(),
+                    locator = manga.url,
+                    title = manga.ogTitle.take(512),
+                    favorite = manga.favorite,
+                    favoriteChangedAt = manga.favoriteModifiedAt?.coerceAtLeast(0) ?: 0,
+                    addedAt = manga.dateAdded.coerceAtLeast(0),
+                    categories = categoriesQueries.getCategoriesByMangaId(manga.id).executeAsList()
+                        .map { it.name }.filter { it in categories }.distinct().sorted(),
+                    chapters = chapters,
+                )
+            }
+            categories.distinct() to works.distinctBy { it.key }
+        }
+        val sources = SourcesBackupCreator()(works.map { BackupManga(source = it.sourceId.toLong(), url = it.locator) })
+            .map {
+                MiauyomiLibrarySnapshot.Source(
+                    id = it.sourceId.toString(),
+                    name = it.name.take(256),
+                    language = it.lang.take(32),
+                    extensionName = it.extensionName?.take(256),
+                    extensionPackage = MiauyomiLibrarySnapshot.safeExtensionPackage(it.extensionPackage),
+                )
+            }.sortedBy { it.id }
+        return MiauyomiLibrarySnapshot(manga = works, categories = categories, sources = sources)
+    }
+
+    private suspend fun apply(library: MiauyomiLibrarySnapshot) {
+        library.validate()
+        handler.await(inTransaction = true) {
+            val existing = categoriesQueries.getCategories().executeAsList()
+            val categoryIds = existing.associate { it.name to it.id }.toMutableMap()
+            var nextOrder = (existing.maxOfOrNull { it.order } ?: 0) + 1
+            library.categories.forEach { name ->
+                if (name !in categoryIds) {
+                    categoriesQueries.insert(name = name, order = nextOrder++, flags = 0, hidden = 0L)
+                    categoryIds[name] = categoriesQueries.selectLastInsertedRowId().executeAsOne()
+                }
+            }
+            library.manga.forEach { work ->
+                val source = work.sourceId.toLong()
+                if (source == 0L || source == MERGED_SOURCE_ID) return@forEach
+                val old = mangasQueries.getMangaByUrlAndSource(work.locator, source).executeAsOneOrNull()
+                if (old == null && !work.favorite) return@forEach
+                val mangaId = old?._id ?: run {
+                    mangasQueries.insert(
+                        source = source, url = work.locator, artist = null, author = null,
+                        description = null, genre = null, title = work.title, status = 0,
+                        thumbnailUrl = null, favorite = true, lastUpdate = 0, nextUpdate = 0,
+                        initialized = false, viewerFlags = 0, chapterFlags = 0, coverLastModified = 0,
+                        dateAdded = work.addedAt, updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
+                        calculateInterval = 0, version = 0, notes = "", memo = emptyJson,
+                    )
+                    mangasQueries.selectLastInsertedRowId().executeAsOne().also {
+                        mangasQueries.setFavoriteModifiedAt(work.favoriteChangedAt, it)
+                    }
+                }
+                if (old != null && work.favoriteChangedAt >= (old.favorite_modified_at ?: 0)) {
+                    if (old.favorite != work.favorite) {
+                        mangasQueries.applyMiauFavorite(work.favorite, mangaId)
+                        mangasQueries.setFavoriteModifiedAt(work.favoriteChangedAt, mangaId)
+                    }
+                }
+                if (work.favorite && (old == null || work.favoriteChangedAt >= (old.favorite_modified_at ?: 0))) {
+                    val assigned = categoriesQueries.getCategoriesByMangaId(mangaId).executeAsList().map { it.id }.toSet()
+                    work.categories.mapNotNull(categoryIds::get).filterNot(assigned::contains).forEach {
+                        mangas_categoriesQueries.insert(mangaId, it)
+                    }
+                }
+                work.chapters.forEach { progress ->
+                    val chapter = chaptersQueries.getChapterByUrlAndMangaId(progress.locator, mangaId)
+                        .executeAsList().singleOrNull()
+                    if (chapter == null) {
+                        chaptersQueries.insert(
+                            mangaId = mangaId, url = progress.locator, name = progress.title, scanlator = null,
+                            read = progress.read, bookmark = false, lastPageRead = progress.page,
+                            chapterNumber = progress.number, sourceOrder = progress.order, dateFetch = 0,
+                            dateUpload = 0, version = progress.version, memo = emptyJson, manualOrder = null,
+                        )
+                    } else {
+                        val readAdvanced = progress.read && !chapter.read
+                        val pageAdvanced = progress.read == chapter.read && progress.page > chapter.last_page_read
+                        val newer = progress.version > chapter.version ||
+                            (progress.version == chapter.version && (readAdvanced || pageAdvanced))
+                        if (newer) chaptersQueries.applyMiauProgress(progress.read, progress.page, progress.version, chapter._id)
+                    }
+                }
+            }
+            mangasQueries.resetIsSyncing()
+            chaptersQueries.resetIsSyncing()
+        }
+        restoreBackupSourceMetadata(
+            context,
+            library.sources.map {
+                BackupSource(it.name, it.id.toLong(), it.language, it.extensionName, it.extensionPackage)
+            },
+            library.manga.map { it.sourceId.toLong() }.toSet(),
+        )
+    }
+
+    private companion object {
+        const val MAX_BYTES = 2 * 1024 * 1024
+        val syncLock = Mutex()
+        val defaultClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .build()
+    }
+}

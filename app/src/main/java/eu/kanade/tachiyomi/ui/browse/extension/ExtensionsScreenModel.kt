@@ -44,6 +44,7 @@ class ExtensionsScreenModel(
     basePreferences: BasePreferences = Injekt.get(),
     private val extensionManager: ExtensionManager = Injekt.get(),
     private val getExtensions: GetExtensionsByType = Injekt.get(),
+    private val missingSourceId: Long? = null,
 ) : StateScreenModel<ExtensionsScreenModel.State>(State()) {
 
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
@@ -69,7 +70,21 @@ class ExtensionsScreenModel(
                 state.map { it.searchQuery }
                     .distinctUntilChanged()
                     .debounce(SEARCH_DEBOUNCE_MILLIS)
-                    .map { searchQueryPredicate(it ?: "") },
+                    .map { query ->
+                        val search = searchQueryPredicate(query.orEmpty())
+                        val sourceId = missingSourceId
+                        if (sourceId == null) {
+                            search
+                        } else {
+                            { extension: Extension ->
+                                search(extension) && when (extension) {
+                                    is Extension.Available -> extension.sources.any { it.id == sourceId }
+                                    is Extension.Installed -> extension.sources.any { it.id == sourceId }
+                                    is Extension.Untrusted -> false
+                                }
+                            }
+                        }
+                    },
                 // KMK -->
                 state.map { it.nsfwOnly }
                     .distinctUntilChanged()

@@ -200,3 +200,8 @@ WHERE _id = :chapterId;
 
 selectLastInsertedRowId:
 SELECT last_insert_rowid();
+
+applyMiauProgress:
+UPDATE chapters
+SET read = :read, last_page_read = :page, version = :version, is_syncing = 1
+WHERE _id = :chapterId;

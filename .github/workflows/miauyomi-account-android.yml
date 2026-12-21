@@ -1,0 +1,94 @@
+name: Miauyomi Android account fixture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/miauyomi-account-android.yml'
+      - 'app/build.gradle.kts'
+      - 'app/src/main/AndroidManifest.xml'
+      - 'app/src/main/java/eu/kanade/tachiyomi/data/miau/**'
+      - 'app/src/main/java/eu/kanade/tachiyomi/data/sync/service/MiauyomiLibrary*.kt'
+      - 'app/src/androidTest/**'
+      - 'scripts/qa/android_account_fixture.sh'
+permissions:
+  contents: read
+jobs:
+  build-account-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MIAUYOMI_SUPABASE_URL: https://fixture.supabase.co
+      MIAUYOMI_SUPABASE_CLIENT_ID: fixture-client-id
+      MIAUYOMI_SUPABASE_PUBLISHABLE_KEY: sb_publishable_fixture_not_a_key
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
+      - name: Assemble internal app and instrumentation suite
+        run: |
+          ./gradlew --quiet --console=plain --no-parallel --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Stage only the two debug fixture APKs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from shutil import copyfile
+          output = Path("account-fixture")
+          output.mkdir()
+          builds = Path("app/build/outputs/apk")
+          app = sorted((builds / "debug").glob("*x86_64*.apk"))
+          if not app:
+              app = sorted((builds / "debug").glob("*universal*.apk"))
+          if not app:
+              app = sorted((builds / "debug").glob("*.apk"))
+          tests = sorted((builds / "androidTest" / "debug").glob("*.apk"))
+          if len(tests) != 1:
+              tests = [path for path in tests if "x86_64" in path.name]
+          assert len(app) == 1 and len(tests) == 1, (app, tests)
+          copyfile(app[0], output / "app.apk")
+          copyfile(tests[0], output / "test.apk")
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: miauyomi-account-fixture
+          path: account-fixture/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  android-account-fixture:
+    needs: build-account-fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: miauyomi-account-fixture
+          path: account-fixture
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-miau-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify callback, secure session storage and two-device merge on Android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash scripts/qa/android_account_fixture.sh
+      - name: Retain diagnostics for the synthetic fixture
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: miauyomi-account-fixture-diagnostics
+          path: /tmp/miauyomi-account-fixture.log
+          if-no-files-found: ignore
+          retention-days: 1

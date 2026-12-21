@@ -22,11 +22,11 @@ import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.apache.http.HttpStatus
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.net.HttpURLConnection
 
 class SyncYomiSyncService(
     context: Context,
@@ -125,14 +125,14 @@ class SyncYomiSyncService(
 
         val response = client.newCall(downloadRequest).await()
 
-        if (response.code == HttpStatus.SC_NOT_MODIFIED) {
+        if (response.code == HttpURLConnection.HTTP_NOT_MODIFIED) {
             // not modified
             assert(lastETag.isNotEmpty())
             logcat(LogPriority.INFO) {
                 "Remote server not modified"
             }
             return Pair(null, lastETag)
-        } else if (response.code == HttpStatus.SC_NOT_FOUND) {
+        } else if (response.code == HttpURLConnection.HTTP_NOT_FOUND) {
             // maybe got deleted from remote
             return Pair(null, "")
         }
@@ -202,7 +202,7 @@ class SyncYomiSyncService(
                     syncPreferences.lastSyncEtag().set(newETag)
                     logcat(LogPriority.DEBUG) { "SyncYomi sync completed" }
                     return true
-                } else if (response.code == HttpStatus.SC_PRECONDITION_FAILED) {
+                } else if (response.code == HttpURLConnection.HTTP_PRECON_FAILED) {
                     // other clients updated remote data, will try next time
                     logcat(LogPriority.DEBUG) { "SyncYomi sync failed with 412" }
                     return false
