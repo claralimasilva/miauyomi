@@ -25,4 +25,20 @@
         <item quantity="other">%d extensions verified.</item>
     </plurals>
     <string name="miauyomi_unknown_extension">Unknown extension</string>
+    <string name="miauyomi_restore_extensions">Resume after restoring</string>
+    <string name="miauyomi_restore_extensions_preference">Find missing extensions for your library</string>
+    <string name="miauyomi_restore_extensions_help">See which saved titles are waiting for an extension. You decide what to install in Extensions.</string>
+    <string name="miauyomi_restore_extensions_error">Could not read the library.</string>
+    <string name="miauyomi_restore_extensions_retry">Try again</string>
+    <string name="miauyomi_restore_extensions_ready">No missing extensions in your library.</string>
+    <string name="miauyomi_restore_extensions_find">Find extension</string>
+    <string name="miauyomi_restore_all_extensions">Open all extensions</string>
+    <plurals name="miauyomi_restore_show_works">
+        <item quantity="one">Show %d title</item>
+        <item quantity="other">Show %d titles</item>
+    </plurals>
+    <plurals name="miauyomi_restore_hide_works">
+        <item quantity="one">Hide %d title</item>
+        <item quantity="other">Hide %d titles</item>
+    </plurals>
 </resources>
