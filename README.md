@@ -2,12 +2,12 @@
   <img width="144" alt="Ícone do Miauyomi" src="./app/src/main/res/drawable-nodpi/miauyomi_launcher_art.png">
   <h1>Miauyomi</h1>
   <p>Seu cantinho de leitura de mangás no Android. 🐾</p>
-  <p><a href="https://github.com/claralimasilva/miauyomi/releases/latest"><strong>Baixar o Miauyomi</strong></a></p>
+  <p><a href="https://github.com/claralimasilva/miauyomi-downloads/releases/latest"><strong>Baixar o Miauyomi</strong></a></p>
 </div>
 
 ## Como instalar
 
-1. Abra a [release mais recente](https://github.com/claralimasilva/miauyomi/releases/latest) com a conta do GitHub que tem acesso ao repositório privado.
+1. Abra a [release mais recente](https://github.com/claralimasilva/miauyomi-downloads/releases/latest) no repositório público de downloads oficiais.
 2. Em **Assets**, escolha o APK **arm64-v8a** para a maioria dos celulares Android recentes. Se não souber qual escolher, baixe o **universal**, o arquivo `Miauyomi-v…apk` sem arquitetura no nome.
 3. Abra o APK e siga a confirmação do Android. O Miauyomi requer **Android 8.0 ou superior**.
 
@@ -17,8 +17,10 @@ Já usa Komikku ou Swipeyomi? Faça um backup no aplicativo antigo e restaure no
 
 Abra **Mais → Atualizar Miauyomi**. Nas versões compatíveis, abaixo do botão aparecem **Versão atual** e **Versão mais recente**. O comparativo usa o [JSON de versões](https://miauyomi-versao.vercel.app/version.json), sem precisar entrar no GitHub para consultar.
 
-- Se houver versão nova, toque em **Atualizar Miauyomi**. Em builds com o download interno habilitado, o GitHub pode pedir autorização porque o APK é privado. O Android ainda pede confirmação para instalar.
-- Se o botão abrir o navegador, baixe a versão assinada em [Releases](https://github.com/claralimasilva/miauyomi/releases/latest). Instale por cima do Miauyomi já instalado, com a mesma assinatura, para manter sua biblioteca.
+- Se houver versão nova, toque em **Atualizar Miauyomi**. O download ocorre dentro do aplicativo, sem login no GitHub. O Android pede a confirmação de instalação.
+- Para atualizar um APK antigo que ainda não tem esse recurso, baixe uma vez a versão assinada em [Releases](https://github.com/claralimasilva/miauyomi-downloads/releases/latest). Instale por cima do Miauyomi já instalado, com a mesma assinatura, para manter sua biblioteca.
+- O aplicativo avisa de novas versões oficiais uma vez por versão, respeitando as permissões e o canal Atualizações do Android. O toque abre o atualizador interno, sem baixar automaticamente.
+- Em **Sobre → Novidades**, consulte o histórico próprio do Miauyomi, inclusive offline.
 - Se aparecer **Não foi possível consultar**, tente novamente mais tarde. Isso não significa que o app está atualizado.
 
 ## O que você encontra aqui
@@ -31,7 +33,7 @@ Abra **Mais → Atualizar Miauyomi**. Nas versões compatíveis, abaixo do botã
 
 O Miauyomi usa numeração própria a partir da **2.0.0**. A sequência interna do Android continua crescente para atualizar por cima da versão derivada do Komikku, sem reinstalar.
 
-O código principal fica em `main`. As tags próprias usam o prefixo `miauyomi-` (por exemplo, `miauyomi-v2.0.0`) para preservar o histórico do Komikku. No app e no nome do APK aparece só a versão. Releases estáveis são publicadas só depois da compilação, dos testes e da verificação da assinatura. O catálogo de versões publica apenas o número da última release estável com APK disponível; os APKs continuam no repositório privado.
+O código principal fica em `main`. As tags próprias usam o prefixo `miauyomi-` (por exemplo, `miauyomi-v2.0.0`) para preservar o histórico do Komikku. No app e no nome do APK aparece só a versão. Releases estáveis são publicadas só depois da compilação, dos testes e da verificação da assinatura. O catálogo de versões publica apenas o número da última release estável com APK disponível; somente APKs oficiais assinados ficam no espelho público separado; código-fonte permanece privado.
 
 ## Créditos e licença
 

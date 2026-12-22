@@ -1,3 +1,5 @@
+// Modified in Miauyomi, an independent fork of Komikku (Apache-2.0).
+
 package eu.kanade.presentation.more
 
 import android.content.Intent
@@ -6,6 +8,8 @@ import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -19,23 +23,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.data.updater.MIAUYOMI_RELEASES_URL
+import eu.kanade.tachiyomi.data.updater.MiauyomiChangelog
 import eu.kanade.tachiyomi.data.updater.MiauyomiPrivateUpdates
 import eu.kanade.tachiyomi.data.updater.MiauyomiVersionFeed
-import eu.kanade.tachiyomi.util.system.copyToClipboard
-import eu.kanade.tachiyomi.util.system.openInBrowser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
-internal fun MiauyomiUpdateButton() {
+internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     val context = LocalContext.current
     val client = remember(context.applicationContext) { MiauyomiPrivateUpdates(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -43,11 +46,6 @@ internal fun MiauyomiUpdateButton() {
     var request by remember { mutableStateOf<Job?>(null) }
     var latestRelease by remember { mutableStateOf<MiauyomiVersionFeed.Release?>(null) }
     var loading by remember { mutableStateOf(true) }
-
-    LaunchedEffect(Unit) {
-        latestRelease = MiauyomiVersionFeed.latest()
-        loading = false
-    }
 
     fun runUpdate(block: suspend () -> Unit) {
         request = scope.launch {
@@ -73,34 +71,44 @@ internal fun MiauyomiUpdateButton() {
         dialog = null
     }
 
+    fun checkNow() {
+        loading = true
+        runUpdate {
+            val release = try {
+                MiauyomiVersionFeed.latest(forceRefresh = true).also { latestRelease = it }
+            } finally {
+                loading = false
+            }
+            when {
+                release == null -> dialog = UpdateDialog.Message(R.string.miauyomi_update_error)
+                release.isOlderThan(BuildConfig.VERSION_CODE) -> {
+                    dialog = UpdateDialog.Message(R.string.miauyomi_version_pending)
+                }
+                !release.isNewerThan(BuildConfig.VERSION_CODE) -> {
+                    dialog = UpdateDialog.Message(R.string.miauyomi_update_current)
+                }
+                !MiauyomiPrivateUpdates.enabled -> dialog = UpdateDialog.Message(R.string.miauyomi_update_error)
+                else -> loadDownload(release)
+            }
+        }
+    }
+
+    LaunchedEffect(openUpdateDialog) {
+        if (openUpdateDialog) {
+            checkNow()
+        } else {
+            latestRelease = MiauyomiVersionFeed.latest()
+            loading = false
+        }
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Button(
             enabled = !loading,
-            onClick = {
-                loading = true
-                runUpdate {
-                    val release = try {
-                        MiauyomiVersionFeed.latest(forceRefresh = true).also { latestRelease = it }
-                    } finally {
-                        loading = false
-                    }
-                    when {
-                        release == null -> context.openInBrowser(MIAUYOMI_RELEASES_URL)
-                        release.isOlderThan(BuildConfig.VERSION_CODE) -> {
-                            dialog = UpdateDialog.Message(R.string.miauyomi_version_pending)
-                        }
-                        !release.isNewerThan(BuildConfig.VERSION_CODE) -> {
-                            dialog = UpdateDialog.Message(R.string.miauyomi_update_current)
-                        }
-                        !MiauyomiPrivateUpdates.enabled -> context.openInBrowser(MIAUYOMI_RELEASES_URL)
-                        client.hasAuthorization -> loadDownload(release)
-                        else -> dialog = UpdateDialog.Connect(release)
-                    }
-                }
-            },
+            onClick = ::checkNow,
         ) {
             Text(stringResource(R.string.miauyomi_update))
         }
@@ -133,35 +141,28 @@ internal fun MiauyomiUpdateButton() {
         onDismissRequest = ::close,
         title = { Text(stringResource(R.string.miauyomi_update)) },
         text = {
-            Text(
-                when (state) {
-                    is UpdateDialog.Connect -> stringResource(R.string.miauyomi_update_connect_detail)
-                    is UpdateDialog.Authorize -> stringResource(R.string.miauyomi_update_code, state.code)
-                    is UpdateDialog.Available -> stringResource(R.string.miauyomi_update_available, state.asset.tag)
-                    is UpdateDialog.Ready -> stringResource(R.string.miauyomi_update_ready)
-                    is UpdateDialog.Message -> stringResource(state.text)
-                },
-            )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    when (state) {
+                        is UpdateDialog.Available -> stringResource(R.string.miauyomi_update_available, state.asset.tag)
+                        is UpdateDialog.Ready -> stringResource(R.string.miauyomi_update_ready)
+                        is UpdateDialog.Message -> stringResource(state.text)
+                    },
+                )
+                if (state is UpdateDialog.Available) {
+                    Text(stringResource(R.string.miauyomi_changelog_title), style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        state.asset.releaseNotes ?: MiauyomiChangelog.forVersion(context, state.asset.tag)
+                            ?: stringResource(R.string.miauyomi_changelog_unavailable),
+                    )
+                }
+            }
         },
         confirmButton = {
             when (state) {
-                is UpdateDialog.Connect -> TextButton(
-                    onClick = {
-                        runUpdate {
-                            dialog = UpdateDialog.Message(R.string.miauyomi_update_checking)
-                            val code = client.startAuthorization()
-                            dialog = UpdateDialog.Authorize(code.userCode)
-                            client.waitForAuthorization(code)
-                            loadDownload(state.release)
-                        }
-                    },
-                ) { Text(stringResource(R.string.miauyomi_update_connect)) }
-                is UpdateDialog.Authorize -> TextButton(
-                    onClick = {
-                        context.copyToClipboard("Miauyomi GitHub", state.code)
-                        context.openInBrowser("https://github.com/login/device")
-                    },
-                ) { Text(stringResource(R.string.miauyomi_update_authorize)) }
                 is UpdateDialog.Available -> TextButton(
                     onClick = {
                         dialog = UpdateDialog.Message(R.string.miauyomi_update_downloading)
@@ -196,8 +197,6 @@ internal fun MiauyomiUpdateButton() {
 }
 
 private sealed interface UpdateDialog {
-    data class Connect(val release: MiauyomiVersionFeed.Release) : UpdateDialog
-    data class Authorize(val code: String) : UpdateDialog
     data class Available(val asset: MiauyomiPrivateUpdates.Asset) : UpdateDialog
     data class Ready(val file: File) : UpdateDialog
     data class Message(@param:StringRes val text: Int) : UpdateDialog

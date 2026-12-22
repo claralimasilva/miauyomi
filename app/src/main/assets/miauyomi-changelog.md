@@ -1,0 +1,23 @@
+# Novidades do Miauyomi
+
+## Miauyomi 2.0.3
+- Atualizações oficiais baixadas dentro do app, sem sair para o GitHub nem fazer login.
+- Notificação diária de novas versões oficiais, sem download automático.
+- Histórico de novidades próprio, em português, disponível sem internet nas telas de atualização e Sobre.
+- Resumo das mudanças do Miauyomi no aviso de nova versão, sem confundir notas do Komikku.
+
+## Miauyomi 2.0.2
+- O ícone exibido na notificação da integração Discord agora usa a identidade visual do Miauyomi.
+
+## Miauyomi 2.0.1
+- Conta Miau: sincronização da biblioteca, favoritos, categorias e progresso de leitura entre aparelhos, com mescla dos dados.
+- A biblioteca restaurada identifica as obras que dependem de extensões ainda não instaladas e ajuda a encontrar essas extensões.
+- Rolagem de webtoons mais suave com os botões de volume.
+- Google Drive foi substituído pela Conta Miau como opção de sincronização integrada; os backups locais continuam disponíveis.
+
+## Miauyomi 2.0.0
+- Primeira versão com numeração própria do Miauyomi, baseada no Komikku 1.14.2.
+- Tema Padrão Miau, novas fontes, ícones e cabeçalho do gato leitor; os demais temas continuam disponíveis.
+- Catálogo Keiyoushi cadastrado nas novas instalações, sem instalação automática de extensões.
+- Consulta da versão oficial e atualização do aplicativo pelo menu Mais.
+- Releases com assinatura permanente do Miauyomi e tags próprias, preservando a compatibilidade de atualizações.
