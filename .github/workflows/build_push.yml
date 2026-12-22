@@ -22,6 +22,7 @@ permissions:
 
 jobs:
   build:
+    if: github.repository == 'komikku-app/komikku'
     name: Build app
     runs-on: 'ubuntu-24.04'
 

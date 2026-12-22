@@ -10,19 +10,18 @@ permissions:
 jobs:
   delete_merged_branch:
     runs-on: 'ubuntu-24.04'
-    if: github.event.pull_request.merged == true && github.repository == github.event.pull_request.head.repo.full_name
+    if: github.repository == 'claralimasilva/miauyomi' && github.event.pull_request.merged == true && github.repository == github.event.pull_request.head.repo.full_name
     steps:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
 
       - name: Delete branch
-        run: |
-          branch_name=$(echo "${{ github.event.pull_request.head.ref }}")
-          if [ "$branch" != "refs/heads/main" ] && [ "$branch" != "refs/heads/master" ]; then
-            echo "Deleting branch ${branch_name}"
-            git push origin --delete $branch_name
-          else
-            echo "Skipping deletion of main or master branch"
-          fi
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          case "$BRANCH" in
+            main|master|version-feed) echo "Protected branch"; exit 0 ;;
+          esac
+          git check-ref-format --branch "$BRANCH" >/dev/null
+          git push origin --delete "$BRANCH"

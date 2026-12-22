@@ -33,6 +33,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # Private repositories need an enabled GitHub Dependency Review entitlement.
       - name: Dependency Review
@@ -72,28 +73,3 @@ jobs:
         id: unit_tests
         run: ./gradlew testReleaseUnitTest
 
-      - name: Upload test report
-        if: steps.unit_tests.outcome == 'failure'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: test-report-${{ github.sha }}
-          path: app/build/reports/tests/testReleaseUnitTest
-
-      - name: Rename apk
-        id: current_commit
-        run: |
-          set -e
-          echo "The git ref is: ${{ github.ref }}"
-          version_tag=p$(echo ${{ github.ref }} | cut -d '/' -f 3)
-          commit_count=$(git rev-list --count HEAD)
-          echo "VERSION_TAG=$version_tag"
-          echo "VERSION_TAG=$version_tag" >> $GITHUB_OUTPUT
-          echo "COMMIT_COUNT=$commit_count"
-          echo "COMMIT_COUNT=$commit_count" >> $GITHUB_OUTPUT
-          mv app/build/outputs/apk/preview/app-universal-preview.apk Miauyomi-$version_tag-r$commit_count.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: Miauyomi-${{ steps.current_commit.outputs.VERSION_TAG }}-r${{ steps.current_commit.outputs.COMMIT_COUNT }}.apk
-          path: ./*.apk

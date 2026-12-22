@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   trigger_preview_build:
+    if: github.repository == 'komikku-app/komikku'
     name: Trigger preview build
     runs-on: 'ubuntu-24.04'
 

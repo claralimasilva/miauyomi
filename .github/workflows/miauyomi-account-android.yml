@@ -12,9 +12,9 @@ on:
 permissions:
   contents: read
 jobs:
-  build-account-fixture:
+  android-account-fixture:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       MIAUYOMI_SUPABASE_URL: https://fixture.supabase.co
       MIAUYOMI_SUPABASE_CLIENT_ID: fixture-client-id
@@ -52,25 +52,9 @@ jobs:
           copyfile(app[0], output / "app.apk")
           copyfile(tests[0], output / "test.apk")
           PY
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: miauyomi-account-fixture
-          path: account-fixture/*.apk
-          if-no-files-found: error
-          retention-days: 1
-
-  android-account-fixture:
-    needs: build-account-fixture
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: miauyomi-account-fixture
-          path: account-fixture
+      # No debug APKs leave this trusted fixture runner.
+      - name: Stop Gradle before launching the emulator
+        run: ./gradlew --stop
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-miau-kvm.rules
@@ -84,11 +68,3 @@ jobs:
           target: google_apis
           disable-animations: true
           script: bash scripts/qa/android_account_fixture.sh
-      - name: Retain diagnostics for the synthetic fixture
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: miauyomi-account-fixture-diagnostics
-          path: /tmp/miauyomi-account-fixture.log
-          if-no-files-found: ignore
-          retention-days: 1
