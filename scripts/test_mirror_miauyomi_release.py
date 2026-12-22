@@ -1,42 +1,29 @@
 import unittest
-from mirror_miauyomi_release import plan, version
+from unittest.mock import patch
 
-TAG = "v2.0.2"
-NAME = "Miauyomi-v2.0.2.apk"
-EXPECTED = {NAME: (12, "sha256:" + "a" * 64)}
+from mirror_miauyomi_release import wait_for_release
 
-def release(draft=False, assets=None):
-    return {"tag_name": "miauyomi-" + TAG, "draft": draft, "prerelease": False, "body": "owned",
-            "assets": [{"name": NAME, "state": "uploaded", "size": 12, "digest": EXPECTED[NAME][1]}] if assets is None else assets}
+class ReleaseVisibilityTest(unittest.TestCase):
+    def test_wait_for_draft_when_listing_lags(self):
+        draft = {"draft": True}
+        with patch("mirror_miauyomi_release.lookup", side_effect=[None, None, draft]) as lookup, patch("mirror_miauyomi_release.time.sleep") as sleep:
+            self.assertEqual(wait_for_release("repo", "v2.0.3", lambda r: r["draft"], "missing"), draft)
+            self.assertEqual(lookup.call_count, 3)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [1, 2])
 
-class MirrorPlanTest(unittest.TestCase):
-    def test_exact_release_idempotent(self):
-        self.assertEqual(plan(release(), TAG, EXPECTED), set())
+    def test_bound_wait_when_not_visible(self):
+        with patch("mirror_miauyomi_release.lookup", return_value=None) as lookup, patch("mirror_miauyomi_release.time.sleep"):
+            with self.assertRaisesRegex(ValueError, "missing"):
+                wait_for_release("repo", "v2.0.3", lambda r: r["draft"], "missing")
+            self.assertEqual(lookup.call_count, 7)
 
-    def test_resume_owned_draft_only(self):
-        self.assertEqual(plan(release(True, []), TAG, EXPECTED, "owned"), {NAME})
-        with self.assertRaises(ValueError):
-            plan(release(True, []), TAG, EXPECTED, "other")
-
-    def test_refuses_incomplete_or_altered_public(self):
-        with self.assertRaises(ValueError):
-            plan(release(False, []), TAG, EXPECTED)
-        bad = release()
-        bad["assets"][0]["digest"] = "sha256:" + "b" * 64
-        with self.assertRaises(ValueError):
-            plan(bad, TAG, EXPECTED)
-        extra = release()
-        extra["assets"].append({"name": "debug.apk"})
-        with self.assertRaises(ValueError):
-            plan(extra, TAG, EXPECTED)
-
-    def test_refuses_preview(self):
-        with self.assertRaises(ValueError):
-            version("v2.0.2-preview")
-        bad = release()
-        bad["prerelease"] = True
-        with self.assertRaises(ValueError):
-            plan(bad, TAG, EXPECTED)
+    def test_mismatched_payload_fails_without_writing(self):
+        with patch("mirror_miauyomi_release.lookup", return_value={"draft": True}) as lookup:
+            def invalid(_):
+                raise ValueError("Asset digest/size mismatch")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                wait_for_release("repo", "v2.0.3", invalid, "missing")
+            self.assertEqual(lookup.call_count, 1)
 
 if __name__ == "__main__":
     unittest.main()

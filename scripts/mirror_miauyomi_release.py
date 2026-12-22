@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -72,6 +73,17 @@ def lookup(repo, tag):
         raise ValueError("Duplicate release")
     return same[0] if same else None
 
+def wait_for_release(repo, tag, predicate, error):
+    # GitHub's write API may succeed before the releases listing catches up.
+    # Retry reads only: never repeat creation, upload, or publication writes.
+    for delay in (0, 1, 2, 4, 8, 16, 30):
+        if delay:
+            time.sleep(delay)
+        release = lookup(repo, tag)
+        if release is not None and predicate(release):
+            return release
+    raise ValueError(error)
+
 def plan(release, tag, expected, marker=None):
     if release["tag_name"] != "miauyomi-" + tag or release["prerelease"]:
         raise ValueError("Release is not official")
@@ -126,29 +138,29 @@ def mirror(tag, directory, code, cert):
             continue
         if rel["prerelease"] or not rel["tag_name"].startswith("miauyomi-") or version(rel["tag_name"][9:]) >= version(tag):
             raise ValueError("Unexpected or newer mirror release")
+    target = gh("api", f"repos/{DEST}/git/ref/heads/main", "--jq", ".object.sha").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", target):
+        raise ValueError("Invalid downloads-only target")
     dest = lookup(DEST, tag)
     if dest:
+        if dest["draft"] and dest.get("target_commitish") != target:
+            raise ValueError("Draft targets an unexpected commit")
         missing = plan(dest, tag, expected, notes)
         if not dest["draft"]:
             return
     else:
-        target = gh("api", f"repos/{DEST}/git/ref/heads/main", "--jq", ".object.sha").strip()
-        if not re.fullmatch(r"[0-9a-f]{40}", target):
-            raise ValueError("Invalid downloads-only target")
         gh("release", "create", "miauyomi-" + tag, "--repo", DEST, "--draft", "--target", target, "--title", "Miauyomi " + tag[1:], "--notes", notes)
-        dest = lookup(DEST, tag)
-        if not dest or not dest["draft"]:
-            raise ValueError("Draft was not created")
+        dest = wait_for_release(DEST, tag, lambda rel: rel["draft"], "Draft was not visible after bounded retry")
+        if dest.get("target_commitish") != target:
+            raise ValueError("Draft targets an unexpected commit")
         missing = plan(dest, tag, expected, notes)
     for name in sorted(missing):
         gh("release", "upload", "miauyomi-" + tag, str(directory / name), "--repo", DEST)
-    dest = lookup(DEST, tag)
-    if not dest or not dest["draft"] or plan(dest, tag, expected, notes):
-        raise ValueError("Draft remains incomplete")
+    dest = wait_for_release(DEST, tag, lambda rel: rel["draft"] and not plan(rel, tag, expected, notes), "Draft remains incomplete")
+    if dest.get("target_commitish") != target:
+        raise ValueError("Draft targets an unexpected commit")
     gh("release", "edit", "miauyomi-" + tag, "--repo", DEST, "--draft=false", "--latest")
-    dest = lookup(DEST, tag)
-    if not dest or dest["draft"] or plan(dest, tag, expected):
-        raise ValueError("Mirror publication not verified")
+    wait_for_release(DEST, tag, lambda rel: not rel["draft"] and not plan(rel, tag, expected), "Mirror publication not verified")
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
