@@ -10,3 +10,5 @@ Apache License, Version 2.0. See LICENSE for the complete license text.
 This derivative changes the application identity, disables the original
 application update feed, and adds horizontal navigation between entries
 opened from the library.
+
+Additional Miauyomi changes: official in-app download and verification, scoped release distribution, original Portuguese release notes, and official update notifications. Komikku, Mihon and TachiyomiSY attribution is retained.

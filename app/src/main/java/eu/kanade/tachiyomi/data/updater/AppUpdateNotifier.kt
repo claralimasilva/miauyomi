@@ -1,3 +1,5 @@
+// Modified in Miauyomi, an independent fork of Komikku (Apache-2.0).
+
 package eu.kanade.tachiyomi.data.updater
 
 import android.app.PendingIntent
@@ -12,6 +14,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.util.system.miauyomiNotificationArtwork
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
@@ -34,6 +37,30 @@ internal class AppUpdateNotifier(private val context: Context) {
      */
     internal fun NotificationCompat.Builder.show(id: Int = Notifications.ID_APP_UPDATER) {
         context.notify(id, build())
+    }
+
+    /** Open the official in-app UI; no automatic download or installation. */
+    fun promptMiauyomiUpdate(release: MiauyomiVersionFeed.Release) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = MiauyomiUpdateNotifications.OPEN_UPDATE
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val open = PendingIntent.getActivity(
+            context,
+            Notifications.ID_APP_UPDATER,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        with(notificationBuilder) {
+            setContentTitle(context.getString(R.string.miauyomi_update))
+            setContentText(context.getString(R.string.miauyomi_update_available, release.tag.removePrefix("v")))
+            setSmallIcon(R.drawable.ic_miauyomi_notification)
+            setContentIntent(open)
+            setAutoCancel(true)
+            setOnlyAlertOnce(true)
+            clearActions()
+            show()
+        }
     }
 
     fun cancel() {

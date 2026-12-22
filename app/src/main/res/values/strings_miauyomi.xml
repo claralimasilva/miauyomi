@@ -10,7 +10,7 @@
     <string name="miauyomi_update_code">Use this code on GitHub: %1$s. Return to Miauyomi once you approve access.</string>
     <string name="miauyomi_update_authorize">Copy code and open GitHub</string>
     <string name="miauyomi_update_checking">Checking…</string>
-    <string name="miauyomi_update_no_access">GitHub access isn’t available. Check your permission for the private repository and confirm a stable release is available.</string>
+    <string name="miauyomi_update_no_access">The official APK is not available for in-app download yet. Please try again later.</string>
     <string name="miauyomi_update_error">Could not verify or install this update. No unverified APK was installed.</string>
     <string name="miauyomi_update_available">Miauyomi %1$s is available.</string>
     <string name="miauyomi_update_current">No newer version is available.</string>
@@ -41,4 +41,8 @@
         <item quantity="one">Hide %d title</item>
         <item quantity="other">Hide %d titles</item>
     </plurals>
+    <string name="miauyomi_changelog_title">Miauyomi release notes</string>
+    <string name="miauyomi_changelog_unavailable">Release notes for this version are not available yet.</string>
+    <string name="miauyomi_update_notice_settings">Update notifications</string>
+    <string name="miauyomi_update_notice_settings_detail">Manage notifications about new official versions.</string>
 </resources>

@@ -1,3 +1,5 @@
+// Modified in Miauyomi, an independent fork of Komikku (Apache-2.0).
+
 package eu.kanade.tachiyomi.ui.main
 
 import android.animation.ValueAnimator
@@ -64,7 +66,6 @@ import eu.kanade.presentation.components.RestoringBannerBackgroundColor
 import eu.kanade.presentation.components.SyncingBannerBackgroundColor
 import eu.kanade.presentation.components.UpdatingBannerBackgroundColor
 import eu.kanade.presentation.more.settings.screen.ConfigureExhDialog
-import eu.kanade.presentation.more.settings.screen.about.AboutScreen.Companion.getReleaseNotes
 import eu.kanade.presentation.more.settings.screen.about.WhatsNewDialog
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
@@ -81,8 +82,8 @@ import eu.kanade.tachiyomi.data.connections.discord.DiscordRPCService
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
-import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
 import eu.kanade.tachiyomi.data.updater.AppUpdateJob
+import eu.kanade.tachiyomi.data.updater.MiauyomiUpdateNotifications
 import eu.kanade.tachiyomi.extension.api.ExtensionApi
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
@@ -91,15 +92,13 @@ import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.deeplink.DeepLinkScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
-import eu.kanade.tachiyomi.ui.more.NewUpdateScreen
+import eu.kanade.tachiyomi.ui.more.MiauyomiChangelogScreen
+import eu.kanade.tachiyomi.ui.more.MiauyomiUpdateScreen
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
-import eu.kanade.tachiyomi.ui.more.WhatsNewScreen
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
-import eu.kanade.tachiyomi.util.system.isPreviewBuildType
 import eu.kanade.tachiyomi.util.system.isReleaseBuildType
-import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import exh.debug.DebugToggles
 import exh.eh.EHentaiUpdateWorker
@@ -117,7 +116,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.migration.Migrator
-import mihon.core.migration.Migrator.scope
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.Preference
@@ -126,7 +124,6 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
-import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -402,57 +399,29 @@ class MainActivity : BaseActivity() {
             }
             // SY <--
 
-            // KMK -->
-            val previewLastVersion = Injekt.get<PreferenceStore>().getInt(
-                Preference.appStateKey("preview_last_version_code"),
+            // Official APK only: show local Miauyomi changelog without any upstream network request.
+            val lastVersion = Injekt.get<PreferenceStore>().getInt(
+                Preference.appStateKey("miauyomi_changelog_seen_version_code"),
                 0,
             )
-            val previewCurrentVersion = BuildConfig.COMMIT_COUNT.toInt()
-            var isCheckingWhatsNew by remember { mutableStateOf(false) }
-            // KMK <--
-
             var showChangelog by remember {
-                mutableStateOf(
-                    // KMK -->
-                    (isReleaseBuildType && didMigration) ||
-                        (isPreviewBuildType && previewCurrentVersion > previewLastVersion.get()),
-                    // KMK <--
-                )
+                mutableStateOf(isReleaseBuildType && BuildConfig.VERSION_CODE > lastVersion.get() && didMigration)
+            }
+            // Mark the version once; reopening the app never repeats the popup.
+            LaunchedEffect(BuildConfig.VERSION_CODE) {
+                if (isReleaseBuildType && BuildConfig.VERSION_CODE > lastVersion.get()) {
+                    lastVersion.set(BuildConfig.VERSION_CODE)
+                }
             }
             if (showChangelog) {
-                // KMK -->
                 WhatsNewDialog(
                     onDismissRequest = { showChangelog = false },
                     onOpenWhatsNew = {
                         showChangelog = false
-                        if (!isCheckingWhatsNew) {
-                            scope.launch {
-                                isCheckingWhatsNew = true
-
-                                getReleaseNotes(
-                                    context = context,
-                                    onAvailableUpdate = { result ->
-                                        val whatsNewScreen = WhatsNewScreen(
-                                            currentVersion = BuildConfig.VERSION_NAME,
-                                            versionName = result.release.version,
-                                            changelogInfo = result.release.info,
-                                            releaseLink = result.release.releaseLink,
-                                        )
-                                        navigator?.push(whatsNewScreen)
-                                    },
-                                    onFinish = {
-                                        isCheckingWhatsNew = false
-                                    },
-                                )
-                            }
-                        }
+                        navigator?.push(MiauyomiChangelogScreen())
                     },
                 )
-                // KMK <--
             }
-            // KMK -->
-            previewLastVersion.set(previewCurrentVersion)
-            // KMK <--
 
             // SY -->
             ConfigureExhDialog(run = runExhConfigureDialog, onRunning = { runExhConfigureDialog = false })
@@ -555,28 +524,15 @@ class MainActivity : BaseActivity() {
     @Composable
     private fun CheckForUpdates() {
         val context = LocalContext.current
-        val navigator = LocalNavigator.currentOrThrow
-
-        // App updates
+        // Only official Miauyomi releases, not the inherited Komikku updater.
         LaunchedEffect(Unit) {
-            if (updaterEnabled) {
-                try {
-                    // KMK -->
-                    AppUpdateJob.setupTask(context)
-                    // KMK <--
-                    val result = AppUpdateChecker().checkForUpdate(context)
-                    if (result is GetApplicationRelease.Result.NewUpdate) {
-                        val updateScreen = NewUpdateScreen(
-                            versionName = result.release.version,
-                            changelogInfo = result.release.info,
-                            releaseLink = result.release.releaseLink,
-                            downloadLink = result.release.downloadLink,
-                        )
-                        navigator.push(updateScreen)
-                    }
-                } catch (e: Exception) {
-                    logcat(LogPriority.ERROR, e)
-                }
+            AppUpdateJob.setupTask(context)
+            try {
+                MiauyomiUpdateNotifications.check(context)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e)
             }
         }
 
@@ -656,6 +612,10 @@ class MainActivity : BaseActivity() {
         }
 
         val tabToOpen = when (intent.action) {
+            MiauyomiUpdateNotifications.OPEN_UPDATE -> {
+                if (navigator.lastItem !is MiauyomiUpdateScreen) navigator.push(MiauyomiUpdateScreen())
+                null
+            }
             Constants.SHORTCUT_LIBRARY -> HomeScreen.Tab.Library()
             Constants.SHORTCUT_MANGA -> {
                 val idToOpen = intent.extras?.getLong(Constants.MANGA_EXTRA) ?: return false

@@ -22,7 +22,7 @@ jobs:
   prepare-build:
     runs-on: ubuntu-24.04
     if: >-
-      github.event.repository.private &&
+      github.repository == 'claralimasilva/miauyomi' && github.event.repository.private &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'push' && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)))
     outputs:
@@ -55,6 +55,7 @@ jobs:
             exit 0
           fi
           if [[ "$REF_KIND" == tag ]]; then
+            git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
             if [[ "$REF_NAME" != "$release_tag" ]]; then
               echo "::error::A tag não corresponde ao versionName do Miauyomi."
               exit 1
@@ -156,7 +157,7 @@ jobs:
           path: app/build/outputs/mapping/release
 
   release-app:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.repository == 'claralimasilva/miauyomi'
     runs-on: 'ubuntu-24.04'
     permissions:
       contents: write
@@ -165,6 +166,11 @@ jobs:
       - build-app
       - check-release
     steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          path: release-source
+          persist-credentials: false
       - name: Download artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -248,6 +254,10 @@ jobs:
             }
           fi
 
+      - name: Preparar notas da versão Miauyomi
+        env:
+          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+        run: python release-source/scripts/qa/miauyomi_release_notes.py "$TAG" release-source/app/src/main/assets/miauyomi-changelog.md > miauyomi-release-notes.md
       - name: Publicar tag após assinatura
         if: github.ref_type == 'branch'
         env:
@@ -265,12 +275,20 @@ jobs:
               -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" >/dev/null
           fi
 
+      - name: Verificar release existente sem sobrescrever APKs
+        id: source-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+        run: python release-source/scripts/mirror_miauyomi_release.py source-plan "$TAG" .
       - name: Publicar release do Miauyomi
+        if: steps.source-release.outputs.create == 'true'
         uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
         with:
           tag_name: ${{ needs.prepare-build.outputs.RELEASE_TAG }}
           name: Miauyomi ${{ needs.prepare-build.outputs.VERSION_TAG }}
-          generate_release_notes: true
+          generate_release_notes: false
+          body_path: miauyomi-release-notes.md
           fail_on_unmatched_files: true
           files: |
             Miauyomi-${{ needs.prepare-build.outputs.VERSION_TAG }}.apk
@@ -283,7 +301,39 @@ jobs:
           make_latest: 'true'
           token: ${{ github.token }}
 
+      - name: Verificar release oficial assinada
+        if: vars.MIAUYOMI_PUBLIC_MIRROR_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+          VERSION_CODE: ${{ needs.prepare-build.outputs.VERSION_CODE }}
+          CERT_SHA256: ${{ vars.MIAUYOMI_SIGNING_SHA256 }}
+        run: python release-source/scripts/mirror_miauyomi_release.py verify-source "$TAG" . "$VERSION_CODE" "$CERT_SHA256"
+      - name: Obter token limitado ao repositório de downloads
+        if: vars.MIAUYOMI_PUBLIC_MIRROR_ENABLED == 'true'
+        id: mirror-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.MIAUYOMI_MIRROR_APP_ID }}
+          private-key: ${{ secrets.MIAUYOMI_MIRROR_APP_PRIVATE_KEY }}
+          owner: claralimasilva
+          repositories: miauyomi-downloads
+          permission-contents: write
+      - name: Espelhar somente APKs oficiais assinados
+        if: vars.MIAUYOMI_PUBLIC_MIRROR_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ steps.mirror-token.outputs.token }}
+          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+          VERSION_CODE: ${{ needs.prepare-build.outputs.VERSION_CODE }}
+          CERT_SHA256: ${{ vars.MIAUYOMI_SIGNING_SHA256 }}
+        run: python release-source/scripts/mirror_miauyomi_release.py mirror "$TAG" . "$VERSION_CODE" "$CERT_SHA256"
+      - name: Validar download público sem credenciais
+        if: vars.MIAUYOMI_PUBLIC_MIRROR_ENABLED == 'true'
+        env:
+          TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}
+        run: python release-source/scripts/mirror_miauyomi_release.py verify-public "$TAG" .
       - name: Atualizar o JSON da versão estável
+        if: vars.MIAUYOMI_PUBLIC_MIRROR_ENABLED == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare-build.outputs.VERSION_TAG }}

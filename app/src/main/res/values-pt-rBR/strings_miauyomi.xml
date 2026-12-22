@@ -10,7 +10,7 @@
     <string name="miauyomi_update_code">Use este código no GitHub: %1$s. Volte ao Miauyomi depois de autorizar.</string>
     <string name="miauyomi_update_authorize">Copiar código e abrir GitHub</string>
     <string name="miauyomi_update_checking">Verificando…</string>
-    <string name="miauyomi_update_no_access">Sem acesso pelo GitHub. Confira a permissão para o repositório privado e se já existe uma versão oficial.</string>
+    <string name="miauyomi_update_no_access">O APK oficial ainda não está disponível para download interno. Tente novamente mais tarde.</string>
     <string name="miauyomi_update_error">Não consegui verificar ou instalar a atualização. Nenhum APK sem verificação foi instalado.</string>
     <string name="miauyomi_update_available">O Miauyomi %1$s está disponível.</string>
     <string name="miauyomi_update_current">Nenhuma versão mais recente disponível.</string>
@@ -41,4 +41,8 @@
         <item quantity="one">Ocultar %d obra</item>
         <item quantity="other">Ocultar %d obras</item>
     </plurals>
+    <string name="miauyomi_changelog_title">Novidades do Miauyomi</string>
+    <string name="miauyomi_changelog_unavailable">As notas desta versão ainda não estão disponíveis. Nenhuma nota do Komikku será exibida como se fosse do Miauyomi.</string>
+    <string name="miauyomi_update_notice_settings">Notificações de atualização</string>
+    <string name="miauyomi_update_notice_settings_detail">Gerencie os avisos de novas versões oficiais do Miauyomi.</string>
 </resources>
