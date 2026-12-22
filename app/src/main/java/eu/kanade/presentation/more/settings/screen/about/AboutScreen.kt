@@ -52,7 +52,6 @@ class AboutScreen : Screen() {
         val handleBack = LocalBackPress.current
         val navigator = LocalNavigator.currentOrThrow
 
-
         Scaffold(
             topBar = { scrollBehavior ->
                 AppBar(

@@ -52,7 +52,9 @@ internal object MiauyomiChangelog {
         val version = tag.removePrefix("v")
         if (!stableVersion.matches(version) || body.length > MAX_NOTES ||
             body.trimStart().lineSequence().firstOrNull()?.trim() != "## Miauyomi $version"
-        ) return null
+        ) {
+            return null
+        }
         return runCatching { parseHistory(body)[version] }.getOrNull()?.takeIf {
             it.none { ch -> ch.isISOControl() && ch != '\n' && ch != '\r' && ch != '\t' }
         }

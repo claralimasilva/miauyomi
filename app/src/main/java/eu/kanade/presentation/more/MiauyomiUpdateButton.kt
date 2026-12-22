@@ -94,7 +94,9 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     }
 
     LaunchedEffect(openUpdateDialog) {
-        if (openUpdateDialog) checkNow() else {
+        if (openUpdateDialog) {
+            checkNow()
+        } else {
             latestRelease = MiauyomiVersionFeed.latest()
             loading = false
         }
