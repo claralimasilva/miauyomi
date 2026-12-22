@@ -1,0 +1,71 @@
+name: Miauyomi · recuperar espelho oficial
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/recover_official_mirror.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: miauyomi-android-release
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: github.repository == 'claralimasilva/miauyomi' && github.ref == 'refs/heads/main' && vars.MIAUYOMI_PUBLIC_MIRROR_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirmar a versão publicada e baixar os APKs existentes
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CERT_SHA256: ${{ vars.MIAUYOMI_SIGNING_SHA256 }}
+        run: |
+          set -euo pipefail
+          official=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")
+          release_tag=$(jq -er '.tag_name | select(test("^miauyomi-v[0-9]+\\.[0-9]+\\.[0-9]+$"))' <<< "$official")
+          jq -e '.draft == false and .prerelease == false and (.assets | length == 5) and all(.assets[]; .state == "uploaded" and .size > 0 and (.digest | test("^sha256:[0-9a-f]{64}$")))' <<< "$official" >/dev/null
+          tag=${release_tag#miauyomi-}
+          sha=$(git rev-parse "refs/tags/$release_tag^{commit}")
+          git merge-base --is-ancestor "$sha" HEAD
+          gradle=$(git show "$sha:app/build.gradle.kts")
+          version=$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' <<< "$gradle")
+          code=$(sed -nE 's/^[[:space:]]*versionCode = ([1-9][0-9]{0,9})[[:space:]]*$/\1/p' <<< "$gradle")
+          [[ "v$version" == "$tag" && "$code" =~ ^[1-9][0-9]{0,9}$ ]]
+          # Ensure the recovery uses the exact published notes, not new unreleased content.
+          git diff --exit-code "$sha" HEAD -- app/src/main/assets/miauyomi-changelog.md scripts/qa/miauyomi_release_notes.py
+          dir="$RUNNER_TEMP/miauyomi-official-apks"
+          mkdir -p "$dir"
+          gh release download "$release_tag" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir "$dir"
+          GITHUB_SHA="$sha" python scripts/mirror_miauyomi_release.py verify-source "$tag" "$dir" "$code" "$CERT_SHA256"
+          printf 'tag=%s\ncode=%s\ndir=%s\n' "$tag" "$code" "$dir" >> "$GITHUB_OUTPUT"
+      - name: Obter token limitado ao repositório de downloads
+        id: mirror-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.MIAUYOMI_MIRROR_APP_ID }}
+          private-key: ${{ secrets.MIAUYOMI_MIRROR_APP_PRIVATE_KEY }}
+          owner: claralimasilva
+          repositories: miauyomi-downloads
+          permission-contents: write
+      - name: Recuperar espelho sem recompilar nem sobrescrever
+        env:
+          GH_TOKEN: ${{ steps.mirror-token.outputs.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          CODE: ${{ steps.release.outputs.code }}
+          APK_DIR: ${{ steps.release.outputs.dir }}
+          CERT_SHA256: ${{ vars.MIAUYOMI_SIGNING_SHA256 }}
+        run: python scripts/mirror_miauyomi_release.py mirror "$TAG" "$APK_DIR" "$CODE" "$CERT_SHA256"
+      - name: Confirmar APKs públicos
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          APK_DIR: ${{ steps.release.outputs.dir }}
+        run: python scripts/mirror_miauyomi_release.py verify-public "$TAG" "$APK_DIR"
