@@ -1,13 +1,11 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
 import android.graphics.PointF
-import android.os.Build
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import androidx.annotation.ColorInt
 import androidx.core.app.ActivityCompat
@@ -66,11 +64,6 @@ class WebtoonViewer(
      */
     private val scrollDistance = activity.resources.displayMetrics.heightPixels * 3 / 4
 
-    // KMK -->
-    private val volumeScrollInterpolator = DecelerateInterpolator()
-    private var volumeFrameRateRequested = false
-    // KMK <--
-
     /**
      * Layout manager of the recycler view.
      */
@@ -115,12 +108,6 @@ class WebtoonViewer(
         recycler.adapter = adapter
         recycler.addOnScrollListener(
             object : RecyclerView.OnScrollListener() {
-                // KMK -->
-                override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
-                    if (newState != RecyclerView.SCROLL_STATE_SETTLING) clearVolumeFrameRate()
-                }
-                // KMK <--
-
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                     onScrolled()
 
@@ -265,9 +252,6 @@ class WebtoonViewer(
      */
     override fun destroy() {
         super.destroy()
-        // KMK -->
-        clearVolumeFrameRate()
-        // KMK <--
         scope.cancel()
     }
 
@@ -405,34 +389,6 @@ class WebtoonViewer(
         }
     }
 
-    // KMK -->
-    private fun scrollWithVolumeKey(forward: Boolean) {
-        if (!isContinuous || !config.usePageTransitions) {
-            if (forward) scrollDown() else scrollUp()
-            return
-        }
-
-        val distance = if (forward) scrollDistance else -scrollDistance
-        recycler.smoothScrollBy(0, distance, volumeScrollInterpolator, 280)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
-            recycler.scrollState == RecyclerView.SCROLL_STATE_SETTLING &&
-            !volumeFrameRateRequested
-        ) {
-            // A preference for this moving view only. Android can choose a lower rate.
-            recycler.setRequestedFrameRate(120f)
-            volumeFrameRateRequested = true
-        }
-    }
-
-    private fun clearVolumeFrameRate() {
-        if (!volumeFrameRateRequested) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            recycler.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT)
-        }
-        volumeFrameRateRequested = false
-    }
-    // KMK <--
-
     /**
      * Called from the containing activity when a key [event] is received. It should return true
      * if the event was handled, false otherwise.
@@ -446,7 +402,7 @@ class WebtoonViewer(
                     return false
                 } else if (isUp) {
                     // KMK -->
-                    scrollWithVolumeKey(forward = !config.volumeKeysInverted)
+                    if (config.volumeKeysInverted) scrollUp() else scrollDown()
                     // KMK <--
                 }
             }
@@ -455,7 +411,7 @@ class WebtoonViewer(
                     return false
                 } else if (isUp) {
                     // KMK -->
-                    scrollWithVolumeKey(forward = config.volumeKeysInverted)
+                    if (config.volumeKeysInverted) scrollDown() else scrollUp()
                     // KMK <--
                 }
             }
