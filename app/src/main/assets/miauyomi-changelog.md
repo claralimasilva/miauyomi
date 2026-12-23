@@ -1,5 +1,8 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.4
+- Os botões de volume passam a usar a mesma rolagem do toque nas zonas de navegação dos webtoons. A animação segue a configuração do leitor e deixa o Android escolher a frequência de atualização da tela.
+
 ## Miauyomi 2.0.3
 - Atualizações oficiais baixadas dentro do app, sem sair para o GitHub nem fazer login.
 - Notificação diária de novas versões oficiais, sem download automático.
