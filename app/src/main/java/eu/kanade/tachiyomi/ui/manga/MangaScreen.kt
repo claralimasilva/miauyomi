@@ -86,6 +86,7 @@ import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.manga.merged.EditMergedSettingsDialog
 import eu.kanade.tachiyomi.ui.manga.notes.MangaNotesScreen
 import eu.kanade.tachiyomi.ui.manga.track.TrackInfoDialogHomeScreen
+import eu.kanade.tachiyomi.ui.manga.track.rememberMiauboxdLocalSelection
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
@@ -318,8 +319,14 @@ class MangaScreen(
             null
         }
 
+        val localReference = rememberMiauboxdLocalSelection(
+            sourceId = successState.manga.source,
+            sourceUrl = successState.manga.url,
+            enabled = successState.manga.favorite,
+        )?.reference
         MangaScreen(
             state = successState,
+            localMiauboxdReference = localReference != null,
             missingExtensionName = missingExtensionName,
             snackbarHostState = screenModel.snackbarHostState,
             nextUpdate = successState.manga.expectedNextUpdate,
@@ -376,11 +383,13 @@ class MangaScreen(
                 }
             }.takeIf { isHttpSource },
             onTrackingClicked = {
-                if (!successState.hasLoggedInTrackers) {
-                    navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
-                } else {
+                // KMK -->
+                if (successState.manga.favorite || successState.hasLoggedInTrackers) {
                     screenModel.showTrackDialog()
+                } else {
+                    navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
                 }
+                // KMK <--
             },
             onTagSearch = { scope.launch { performGenreSearch(navigator, it, screenModel.source!!) } },
             onFilterButtonClicked = screenModel::showSettingsDialog,
@@ -598,6 +607,11 @@ class MangaScreen(
                         mangaId = successState.manga.id,
                         mangaTitle = successState.manga.title,
                         sourceId = successState.source.id,
+                        // KMK -->
+                        inLibrary = successState.manga.favorite,
+                        referenceSourceId = successState.manga.source,
+                        referenceSourceUrl = successState.manga.url,
+                        // KMK <--
                     ),
                     enableSwipeDismiss = { it.lastItem is TrackInfoDialogHomeScreen },
                     onDismissRequest = onDismissRequest,

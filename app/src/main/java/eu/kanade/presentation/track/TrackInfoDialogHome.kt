@@ -76,6 +76,9 @@ fun TrackInfoDialogHome(
     onRemoved: (TrackItem) -> Unit,
     onCopyLink: (TrackItem) -> Unit,
     onTogglePrivate: (TrackItem) -> Unit,
+    // KMK -->
+    extraMonitor: (@Composable () -> Unit)? = null,
+    // KMK <--
 ) {
     Column(
         modifier = Modifier
@@ -133,6 +136,9 @@ fun TrackInfoDialogHome(
                 )
             }
         }
+        // KMK -->
+        extraMonitor?.invoke()
+        // KMK <--
     }
 }
 
