@@ -76,6 +76,9 @@ fun TrackInfoDialogHome(
     onRemoved: (TrackItem) -> Unit,
     onCopyLink: (TrackItem) -> Unit,
     onTogglePrivate: (TrackItem) -> Unit,
+    // KMK -->
+    extraMonitor: (@Composable () -> Unit)? = null,
+    // KMK <--
 ) {
     Column(
         modifier = Modifier
@@ -86,6 +89,9 @@ fun TrackInfoDialogHome(
             .windowInsetsPadding(WindowInsets.systemBars),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
+        // KMK -->
+        extraMonitor?.invoke()
+        // KMK <--
         trackItems.forEach { item ->
             if (item.track != null) {
                 val supportsScoring = item.tracker.getScoreList().isNotEmpty()

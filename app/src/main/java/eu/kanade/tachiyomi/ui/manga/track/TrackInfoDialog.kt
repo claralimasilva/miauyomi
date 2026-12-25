@@ -61,6 +61,7 @@ import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.source.online.MetadataSource
 import eu.kanade.tachiyomi.source.online.all.MergedSource
+import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.util.lang.convertEpochMillisZone
 import eu.kanade.tachiyomi.util.lang.toLocalDate
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -92,6 +93,7 @@ import tachiyomi.domain.track.interactor.DeleteTrack
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.model.Track
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.LabeledCheckbox
 import tachiyomi.presentation.core.components.material.AlertDialogContent
 import tachiyomi.presentation.core.components.material.padding
@@ -107,6 +109,9 @@ data class TrackInfoDialogHomeScreen(
     private val mangaId: Long,
     private val mangaTitle: String,
     private val sourceId: Long,
+    // KMK -->
+    private val inLibrary: Boolean,
+    // KMK <--
 ) : Screen() {
 
     @Composable
@@ -117,6 +122,9 @@ data class TrackInfoDialogHomeScreen(
 
         val dateFormat = remember { UiPreferences.dateFormat(Injekt.get<UiPreferences>().dateFormat().get()) }
         val state by screenModel.state.collectAsState()
+        // KMK -->
+        var showMiauboxdReference by remember { mutableStateOf(false) }
+        // KMK <--
 
         // SY -->
         Column(modifier = Modifier.animateContentSize()) {
@@ -204,9 +212,38 @@ data class TrackInfoDialogHomeScreen(
                     },
                     onCopyLink = { context.copyTrackerLink(it) },
                     onTogglePrivate = screenModel::togglePrivate,
+                    // KMK -->
+                    extraMonitor = if (inLibrary) {
+                        {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    onClick = { showMiauboxdReference = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stringResource(KMR.strings.miauboxd_monitor))
+                                }
+                                if (state.trackItems.isEmpty() && navigator.parent != null) {
+                                    TextButton(
+                                        onClick = { navigator.parent?.push(SettingsScreen(SettingsScreen.Destination.Tracking)) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(stringResource(KMR.strings.miauboxd_other_monitors))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    // KMK <--
                 )
             }
         }
+        // KMK -->
+        if (showMiauboxdReference) {
+            MiauboxdReferenceDialog(mangaId = mangaId, onDismiss = { showMiauboxdReference = false })
+        }
+        // KMK <--
     }
 
     /**

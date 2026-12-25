@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.combine
 class TrackerManager {
 
     companion object {
+        // KMK -->
+        const val MYANIMELIST = 1L
+        // KMK <--
         const val ANILIST = 2L
         const val KITSU = 3L
         const val KAVITA = 8L
@@ -26,7 +29,7 @@ class TrackerManager {
 
     val mdList = MdList(MDLIST)
 
-    val myAnimeList = MyAnimeList(1L)
+    /* KMK --> */ val myAnimeList = MyAnimeList(MYANIMELIST) /* KMK <-- */
     val aniList = Anilist(ANILIST)
     val kitsu = Kitsu(KITSU)
     val shikimori = Shikimori(4L)

@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URL
@@ -125,6 +126,42 @@ class MiauAccount internal constructor(
             remember(owner, tokens)
         }
     }
+
+    // KMK -->
+    internal suspend fun readMiauboxdReference(sourceId: Long, sourceUrl: String): MiauboxdLocalSelection? =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                // Use the identity previously verified at sign-in, even while offline.
+                if (!isConfigured) return@withLock null
+                val owner = scopedRecord("session")?.getString("owner") ?: return@withLock null
+                val name = MiauboxdLocalReference.storageKey(owner, sourceId, sourceUrl)
+                MiauboxdLocalSelection(owner, readLocalReference(name))
+            }
+        }
+
+    internal suspend fun writeMiauboxdReference(
+        sourceId: Long,
+        sourceUrl: String,
+        previous: MiauboxdLocalSelection,
+        reference: MiauboxdLocalReference?,
+    ) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            check(isConfigured && scopedRecord("session")?.getString("owner") == previous.ownerId)
+            val name = MiauboxdLocalReference.storageKey(previous.ownerId, sourceId, sourceUrl)
+            val current = readLocalReference(name)
+            if (current == reference) return@withLock
+            check(current == previous.reference)
+            if (reference == null) {
+                vault.delete(name)
+            } else {
+                vault.write(name, JSONObject(Json.encodeToString(reference)))
+            }
+        }
+    }
+
+    private fun readLocalReference(name: String): MiauboxdLocalReference? =
+        vault.read(name)?.toString()?.let { Json.decodeFromString<MiauboxdLocalReference>(it) }
+    // KMK <--
 
     suspend fun signOut() = withContext(Dispatchers.IO) {
         mutex.withLock { clear() }

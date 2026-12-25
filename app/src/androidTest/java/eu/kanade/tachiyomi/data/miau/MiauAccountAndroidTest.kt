@@ -117,6 +117,10 @@ class MiauAccountAndroidTest {
             assertEquals(owner, MiauAccount(context, fixtureRequest).session()?.ownerId)
             assertEquals(2, refreshCalls)
             verifySyncKeepsLocalProgress(account)
+            // KMK -->
+            verifyMiauboxdReferencePersists(account, MiauAccount(context, fixtureRequest))
+            assertEquals(2, refreshCalls)
+            // KMK <--
         } finally {
             try {
                 account.signOut()
@@ -126,6 +130,31 @@ class MiauAccountAndroidTest {
         }
         assertNull(MiauAccount(context, fixtureRequest).session())
     }
+
+    // KMK -->
+    private suspend fun verifyMiauboxdReferencePersists(account: MiauAccount, reopened: MiauAccount) {
+        val source = 4488L
+        val url = "/fixture/work"
+        val empty = requireNotNull(account.readMiauboxdReference(source, url))
+        assertNull(empty.reference)
+        val reference = MiauboxdLocalReference(MiauboxdLocalReference.Provider.ANILIST, 42, "Fixture work")
+        val chosen = empty.copy(reference = reference)
+        account.writeMiauboxdReference(source, url, empty, reference)
+        account.writeMiauboxdReference(source, url, empty, reference)
+        assertEquals(chosen, reopened.readMiauboxdReference(source, url))
+        assertNull(reopened.readMiauboxdReference(source + 1, url)?.reference)
+        assertTrue(
+            runCatching {
+                reopened.writeMiauboxdReference(source, url, empty, reference.copy(id = 43))
+            }.isFailure,
+        )
+        reopened.writeMiauboxdReference(source, url, chosen, null)
+        assertEquals(empty, account.readMiauboxdReference(source, url))
+        account.signOut()
+        assertNull(reopened.readMiauboxdReference(source, url))
+        assertTrue(runCatching { reopened.writeMiauboxdReference(source, url, empty, reference) }.isFailure)
+    }
+    // KMK <--
 
     private suspend fun verifySyncKeepsLocalProgress(account: MiauAccount) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

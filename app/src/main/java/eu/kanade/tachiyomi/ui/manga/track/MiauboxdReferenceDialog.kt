@@ -1,0 +1,198 @@
+package eu.kanade.tachiyomi.ui.manga.track
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.data.miau.MiauAccount
+import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
+import eu.kanade.tachiyomi.data.miau.MiauboxdLocalSelection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.domain.track.interactor.GetTracks
+import tachiyomi.i18n.MR
+import tachiyomi.i18n.kmk.KMR
+import tachiyomi.presentation.core.i18n.stringResource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+
+// KMK -->
+@Composable
+internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val account = remember(context) { MiauAccount.get(context) }
+    val scope = rememberCoroutineScope()
+    val result by produceState<Result<MiauboxdReferenceOptions?>?>(null, mangaId, account) {
+        value = try {
+            Result.success(
+                withIOContext {
+                    val manga = Injekt.get<GetManga>().await(mangaId)
+                        ?.takeIf { it.favorite } ?: error("Library work unavailable")
+                    val selection = account.readMiauboxdReference(manga.source, manga.url) ?: return@withIOContext null
+                    MiauboxdReferenceOptions(
+                        manga = manga,
+                        source = Injekt.get<SourceManager>().getOrStub(manga.source).name,
+                        selection = selection,
+                        candidates = MiauboxdLocalReference.candidates(Injekt.get<GetTracks>().await(mangaId), manga.title),
+                    )
+                },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    val options = result?.getOrNull()
+    var chosen by remember(mangaId) { mutableStateOf<MiauboxdLocalReference?>(null) }
+    var saving by remember(mangaId) { mutableStateOf(false) }
+    var failedSave by remember(mangaId) { mutableStateOf(false) }
+
+    fun save(reference: MiauboxdLocalReference?) {
+        val current = options ?: return
+        if (saving) return
+        saving = true
+        failedSave = false
+        scope.launch {
+            try {
+                account.writeMiauboxdReference(
+                    current.manga.source,
+                    current.manga.url,
+                    current.selection,
+                    reference,
+                )
+                onDismiss()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failedSave = true
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(stringResource(KMR.strings.miauboxd_monitor)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(stringResource(KMR.strings.miauboxd_reference_pending))
+                when {
+                    result == null -> CircularProgressIndicator(
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                    result?.isFailure == true -> Text(stringResource(KMR.strings.miauboxd_reference_error))
+                    options == null -> Text(
+                        stringResource(
+                            if (account.isConfigured) {
+                                KMR.strings.miauboxd_reference_sign_in
+                            } else {
+                                KMR.strings.miauyomi_cloud_unavailable
+                            },
+                        ),
+                    )
+                    else -> {
+                        Text(options.manga.title, style = MaterialTheme.typography.titleSmall)
+                        Text(listOfNotNull(options.manga.author?.takeIf { it.isNotBlank() }, options.source).joinToString(" · "))
+                        options.selection.reference?.let { saved ->
+                            Text(
+                                stringResource(
+                                    KMR.strings.miauboxd_reference_saved,
+                                    saved.title,
+                                    saved.catalogLabel(),
+                                ),
+                            )
+                            TextButton(onClick = { save(null) }, enabled = !saving) {
+                                Text(stringResource(KMR.strings.miauboxd_reference_remove))
+                            }
+                        }
+                        if (options.candidates.isEmpty()) {
+                            Text(stringResource(KMR.strings.miauboxd_reference_empty))
+                        } else {
+                            Text(stringResource(KMR.strings.miauboxd_reference_candidates))
+                            Column(Modifier.selectableGroup()) {
+                                options.candidates.forEach { candidate ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .selectable(chosen == candidate, enabled = !saving, role = Role.RadioButton) {
+                                                chosen = candidate
+                                            }
+                                            .padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(selected = chosen == candidate, onClick = null, enabled = !saving)
+                                        Column {
+                                            Text(candidate.title, style = MaterialTheme.typography.bodyLarge)
+                                            Text(candidate.catalogLabel())
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (failedSave) {
+                            Text(stringResource(KMR.strings.miauboxd_reference_error), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!options?.candidates.isNullOrEmpty()) {
+                TextButton(
+                    onClick = { chosen?.let { save(it) } },
+                    enabled = !saving && chosen != null && chosen != options?.selection?.reference,
+                ) {
+                    Text(stringResource(KMR.strings.miauboxd_reference_save))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !saving) {
+                Text(stringResource(MR.strings.action_close))
+            }
+        },
+    )
+}
+
+private fun MiauboxdLocalReference.catalogLabel() = "${provider.label} · ID $id"
+
+private data class MiauboxdReferenceOptions(
+    val manga: Manga,
+    val source: String,
+    val selection: MiauboxdLocalSelection,
+    val candidates: List<MiauboxdLocalReference>,
+)
+// KMK <--
