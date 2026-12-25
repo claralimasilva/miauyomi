@@ -56,6 +56,7 @@ internal data class MiauboxdLocalSelection(
     val ownerId: String,
     val storageKey: String,
     val sessionEpoch: Long,
+    val generation: String?,
     val reference: MiauboxdLocalReference?,
 )
 // KMK <--

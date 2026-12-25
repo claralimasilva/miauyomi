@@ -157,7 +157,8 @@ class MiauAccount internal constructor(
                 // Use the identity previously verified at sign-in, even while offline.
                 val owner = verifiedLocalOwner() ?: return@withLock null
                 val name = referenceKey(owner, sourceId, sourceUrl)
-                MiauboxdLocalSelection(owner, name, referenceSessionEpoch.value, readLocalReference(name))
+                val current = readLocalReference(name)
+                MiauboxdLocalSelection(owner, name, referenceSessionEpoch.value, current.generation, current.reference)
             }
         }
 
@@ -173,19 +174,38 @@ class MiauAccount internal constructor(
             check(name == previous.storageKey && referenceSessionEpoch.value == previous.sessionEpoch)
             require(reference == null || reference.id > 0)
             val current = readLocalReference(name)
-            if (current == reference) return@withLock
-            check(current == previous.reference)
-            if (reference == null) {
-                vault.delete(name)
-            } else {
-                vault.write(name, JSONObject(Json.encodeToString(reference)))
-            }
+            // A retry that already has the requested result does not mutate the store.
+            if (current.reference == reference) return@withLock
+            check(current.generation == previous.generation && current.reference == previous.reference)
+            // Persist the generation and reference together; removal retains only a generation.
+            // A stale dialog cannot pass CAS after a reference is deleted and recreated.
+            val next = JSONObject().put("generation", UUID.randomUUID().toString())
+            if (reference != null) next.put("reference", JSONObject(Json.encodeToString(reference)))
+            vault.write(name, next)
             referenceRevision.update { it + 1 }
         }
     }
 
-    private fun readLocalReference(name: String): MiauboxdLocalReference? =
-        vault.read(name)?.toString()?.let { Json.decodeFromString<MiauboxdLocalReference>(it) }
+    private data class LocalReferenceRecord(
+        val generation: String?,
+        val reference: MiauboxdLocalReference?,
+    )
+
+    private fun readLocalReference(name: String): LocalReferenceRecord {
+        val record = vault.read(name) ?: return LocalReferenceRecord(null, null)
+        if (!record.has("generation")) {
+            // Accept the previous local format without modifying it during reads.
+            return LocalReferenceRecord(null, Json.decodeFromString<MiauboxdLocalReference>(record.toString()))
+        }
+        val generation = record.getString("generation")
+        require(UUID.fromString(generation).toString() == generation)
+        val reference = if (record.has("reference")) {
+            Json.decodeFromString<MiauboxdLocalReference>(record.getJSONObject("reference").toString())
+        } else {
+            null
+        }
+        return LocalReferenceRecord(generation, reference)
+    }
     // KMK <--
 
     suspend fun signOut() = withContext(Dispatchers.IO) {
