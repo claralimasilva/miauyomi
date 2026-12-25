@@ -47,7 +47,10 @@ internal data class MiauyomiLibrarySnapshot(
     fun validate() {
         require(schema == 1)
         require(categories.all { it.isNotBlank() && it.length <= 256 })
-        require(categories == categories.distinct())
+        // KMK -->
+        val categoryNames = categories.toHashSet()
+        require(categories.size == categoryNames.size)
+        // KMK <--
         require(manga.map { it.key }.distinct().size == manga.size)
         require(sources.map { it.id }.distinct().size == sources.size)
         require(
@@ -62,7 +65,9 @@ internal data class MiauyomiLibrarySnapshot(
                 work.sourceId.toLongOrNull()?.toString() == work.sourceId && work.sourceId != "0" &&
                     isSafeLocator(work.locator) && work.title.isNotBlank() && work.title.length <= 512 &&
                     work.favoriteChangedAt >= 0 && work.addedAt >= 0 &&
-                    work.categories.all { it in categories } &&
+                    // KMK -->
+                    work.categories.all(categoryNames::contains) &&
+                    // KMK <--
                     work.chapters.map { it.locator }.distinct().size == work.chapters.size &&
                     work.chapters.all {
                         isSafeLocator(it.locator) && it.title.length <= 512 && it.page >= 0 &&

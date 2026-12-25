@@ -33,6 +33,9 @@ internal class MiauyomiLibrarySync(
     private val handler: DatabaseHandler = Injekt.get(),
     private val account: MiauAccount = MiauAccount.get(context),
     private val client: OkHttpClient = defaultClient,
+    // KMK -->
+    private val backupGateway: MiauyomiBackupGateway? = null,
+    // KMK <--
 ) {
     // No app settings, source credentials, preferences, history logs, files, covers, downloads or notes.
     private val json = Json { encodeDefaults = true }
@@ -63,6 +66,20 @@ internal class MiauyomiLibrarySync(
         }
         error("A biblioteca mudou em outro aparelho. Tente sincronizar novamente.")
     }
+
+    // KMK -->
+    suspend fun backupLibrary(): BackupManifest = syncLock.withLock {
+        val backup = MiauyomiLibraryBackup(checkNotNull(backupGateway) { "Backup S3 indisponível." })
+        val session = checkNotNull(account.session())
+        backup.save(session, { readLibrary(forBackup = true) }, { requireSameAccount(session) })
+    }
+
+    suspend fun restoreLibrary(snapshotId: String) = syncLock.withLock {
+        val backup = MiauyomiLibraryBackup(checkNotNull(backupGateway) { "Backup S3 indisponível." })
+        val session = checkNotNull(account.session())
+        backup.restore(session, snapshotId, ::apply, { requireSameAccount(session) })
+    }
+    // KMK <--
 
     private suspend fun requireSameAccount(session: MiauSession) {
         check(account.session()?.ownerId == session.ownerId) { "A Conta Miau mudou durante a sincronização." }
@@ -100,15 +117,23 @@ internal class MiauyomiLibrarySync(
         }
     }
 
-    private suspend fun readLibrary(): MiauyomiLibrarySnapshot {
+    // KMK -->
+    private suspend fun readLibrary(forBackup: Boolean = false): MiauyomiLibrarySnapshot {
+        fun limitText(value: String, maximum: Int): String = if (forBackup) value else value.take(maximum)
+        // KMK <--
         val (categories, works) = handler.await(inTransaction = true) {
             val categories = categoriesQueries.getCategories().executeAsList().map { it.name }
-                .filter { it.isNotBlank() && it.length <= 256 }
+                // KMK -->
+                .filter { forBackup || (it.isNotBlank() && it.length <= 256) }
+            // KMK <--
             val works = mangasQueries.getAllManga(::mapManga).executeAsList().mapNotNull { manga ->
+                // KMK -->
+                val skipInvalid = !forBackup &&
+                    (manga.ogTitle.isBlank() || !MiauyomiLibrarySnapshot.isSafeLocator(manga.url))
                 if ((!manga.favorite && manga.favoriteModifiedAt == null) ||
-                    manga.source == 0L || manga.source == MERGED_SOURCE_ID ||
-                    manga.ogTitle.isBlank() || !MiauyomiLibrarySnapshot.isSafeLocator(manga.url)
+                    manga.source == 0L || manga.source == MERGED_SOURCE_ID || skipInvalid
                 ) {
+                    // KMK <--
                     return@mapNotNull null
                 }
                 val chapters = chaptersQueries.getChaptersByMangaId(
@@ -117,25 +142,34 @@ internal class MiauyomiLibrarySync(
                     Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
                     Manga.CHAPTER_SHOW_BOOKMARKED,
                 ).executeAsList().mapNotNull chapterMap@{ chapter ->
-                    if ((!chapter.read && chapter.last_page_read == 0L && chapter.version == 0L) ||
-                        !MiauyomiLibrarySnapshot.isSafeLocator(chapter.url) || !chapter.chapter_number.isFinite()
+                    // KMK -->
+                    val unstarted = !chapter.read && chapter.last_page_read == 0L && chapter.version == 0L
+                    if (!forBackup &&
+                        (unstarted || !MiauyomiLibrarySnapshot.isSafeLocator(chapter.url) || !chapter.chapter_number.isFinite())
                     ) {
+                        // KMK <--
                         return@chapterMap null
                     }
                     MiauyomiLibrarySnapshot.Progress(
                         locator = chapter.url,
-                        title = chapter.name.take(512),
+                        // KMK -->
+                        title = limitText(chapter.name, 512),
+                        // KMK <--
                         read = chapter.read,
                         page = chapter.last_page_read.coerceAtLeast(0),
                         version = chapter.version.coerceAtLeast(0),
                         number = chapter.chapter_number,
                         order = chapter.source_order,
                     )
-                }.distinctBy { it.locator }.sortedBy { it.locator }
+                    // KMK -->
+                }.let { if (forBackup) it else it.distinctBy { chapter -> chapter.locator } }.sortedBy { it.locator }
+                // KMK <--
                 MiauyomiLibrarySnapshot.Work(
                     sourceId = manga.source.toString(),
                     locator = manga.url,
-                    title = manga.ogTitle.take(512),
+                    // KMK -->
+                    title = limitText(manga.ogTitle, 512),
+                    // KMK <--
                     favorite = manga.favorite,
                     favoriteChangedAt = manga.favoriteModifiedAt?.coerceAtLeast(0) ?: 0,
                     addedAt = manga.dateAdded.coerceAtLeast(0),
@@ -144,15 +178,20 @@ internal class MiauyomiLibrarySync(
                     chapters = chapters,
                 )
             }
-            categories.distinct() to works.distinctBy { it.key }
+            // KMK -->
+            val selectedWorks = if (forBackup) works else works.distinctBy { it.key }
+            categories.distinct() to selectedWorks
+            // KMK <--
         }
         val sources = SourcesBackupCreator()(works.map { BackupManga(source = it.sourceId.toLong(), url = it.locator) })
             .map {
                 MiauyomiLibrarySnapshot.Source(
                     id = it.sourceId.toString(),
-                    name = it.name.take(256),
-                    language = it.lang.take(32),
-                    extensionName = it.extensionName?.take(256),
+                    // KMK -->
+                    name = limitText(it.name, 256),
+                    language = limitText(it.lang, 32),
+                    extensionName = it.extensionName?.let { name -> limitText(name, 256) },
+                    // KMK <--
                     extensionPackage = MiauyomiLibrarySnapshot.safeExtensionPackage(it.extensionPackage),
                 )
             }.sortedBy { it.id }
