@@ -56,6 +56,9 @@ def validate_gzip(data, size, digest):
     return payload
 
 
+# Only synthetic identities and fake objects: no AWS or hosted Auth adapter.
+FIXTURE_CLIENT = "fixture-miauyomi"
+
 class PrivateS3:
     """In-memory object store. Only the handler holds this adapter."""
 
@@ -82,6 +85,16 @@ class PrivateS3:
             return current[2]
 
 
+    def drop_staged(self, owner, key):
+        """Fixture only: no versions from another owner may be removed."""
+        with self._lock:
+            current = self._objects.get(key)
+            if current is not None:
+                if current[0] != owner:
+                    raise PermissionError("unknown object")
+                del self._objects[key]
+
+
 class BackupProtocol:
     def __init__(self, connect, storage, validate_snapshot):
         self.connect = connect
@@ -95,14 +108,14 @@ class BackupProtocol:
             with connection, connection.cursor() as cursor:
                 cursor.execute("set local search_path to miauyomi_backup_fixture")
                 cursor.execute(
-                    "select owner, generation from session where token = %s and not revoked",
-                    (token,),
+                    "select owner, generation from session where token = %s and client_id = %s and not revoked",
+                    (token, FIXTURE_CLIENT),
                 )
                 identity = cursor.fetchone()
                 if identity is None:
                     raise PermissionError("invalid session")
                 cursor.execute(
-                    "select revision from account where owner = %s and generation = %s"
+                    "select revision from account where owner = %s and generation = %s and consent"
                     + (" for update" if write else " for share"),
                     identity,
                 )
@@ -111,8 +124,8 @@ class BackupProtocol:
                     raise PermissionError("invalid generation")
                 cursor.execute(
                     """select 1 from session where token = %s and owner = %s and generation = %s
-                       and not revoked for share""",
-                    (token, *identity),
+                       and client_id = %s and not revoked for share""",
+                    (token, *identity, FIXTURE_CLIENT),
                 )
                 if cursor.fetchone() is None:
                     raise PermissionError("invalid session")
@@ -224,3 +237,48 @@ class BackupProtocol:
             if len(data) != manifest.size or sha256(data).hexdigest() != manifest.digest:
                 raise ValueError("restore integrity")
             return data
+
+    def cleanup_expired(self, maximum=32):
+        """Retryable GC for expired, uncommitted fixture reservations only.
+
+        Keep reservation rows as immutable tombstones. Lock in the same order
+        as writers, recheck under lock and record completion only after deletion.
+        Never delete a committed version, including an older manifest.
+        """
+        connection = self.connect()
+        try:
+            with connection, connection.cursor() as cursor:
+                cursor.execute("set local search_path to miauyomi_backup_fixture")
+                cursor.execute(
+                    """select id,owner,generation from snapshot where revision is null
+                       and expires_at <= clock_timestamp() and cleaned_at is null
+                       order by expires_at limit %s""", (maximum,),
+                )
+                candidates = cursor.fetchall()
+        finally:
+            connection.close()
+        cleaned = 0
+        for snapshot, owner, generation in candidates:
+            connection = self.connect()
+            try:
+                with connection, connection.cursor() as cursor:
+                    cursor.execute("set local search_path to miauyomi_backup_fixture")
+                    cursor.execute(
+                        "select 1 from account where owner=%s and generation=%s for update",
+                        (owner, generation),
+                    )
+                    if cursor.fetchone() is None:
+                        continue
+                    cursor.execute(
+                        """select 1 from snapshot where id=%s and owner=%s and generation=%s
+                           and revision is null and expires_at <= clock_timestamp()
+                           and cleaned_at is null for update""", (snapshot, owner, generation),
+                    )
+                    if cursor.fetchone() is None:
+                        continue
+                    self.storage.drop_staged((str(owner), str(generation)), self._key(str(snapshot)))
+                    cursor.execute("update snapshot set cleaned_at=clock_timestamp() where id=%s", (snapshot,))
+                    cleaned += 1
+            finally:
+                connection.close()
+        return cleaned
