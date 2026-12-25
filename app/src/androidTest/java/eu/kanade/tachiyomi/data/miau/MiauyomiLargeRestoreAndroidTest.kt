@@ -160,10 +160,15 @@ class MiauyomiLargeRestoreAndroidTest {
             val reopened = MiauyomiLibrarySync(context, database, account, backupGateway = gateway)
             val zero = restored.manga.last()
             val cacheLocator = "/large-restore/catalog-cache"
-            database.await(inTransaction = true) { insertCacheWork(sourceId, cacheLocator) }
+            database.await(inTransaction = true) {
+                assertEquals("", categoriesQueries.getCategory(0).executeAsOne().name)
+                insertCacheWork(sourceId, cacheLocator)
+            }
             gateway.allowBackup = true
             val manifest = reopened.backupLibrary()
             val roundtrip = gateway.decodeBackup(manifest)
+            assertTrue(roundtrip.categories.none { it.isBlank() })
+            assertTrue(category in roundtrip.categories && localCategory in roundtrip.categories)
             val works = roundtrip.manga.filter { it.sourceId == sourceId.toString() }.associateBy { it.locator }
             assertEquals(211, works.size)
             assertFalse(works.containsKey(cacheLocator))

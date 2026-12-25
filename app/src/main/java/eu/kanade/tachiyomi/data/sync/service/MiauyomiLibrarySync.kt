@@ -130,8 +130,11 @@ internal class MiauyomiLibrarySync(
         fun limitText(value: String, maximum: Int): String = if (forBackup) value else value.take(maximum)
         // KMK <--
         val (categories, works) = handler.await(inTransaction = true) {
-            val categories = categoriesQueries.getCategories().executeAsList().map { it.name }
+            val categories = categoriesQueries.getCategories().executeAsList()
                 // KMK -->
+                // The unnamed system category (id 0) is implicit, not a DTO category.
+                .filter { !forBackup || it.id != 0L }
+                .map { it.name }
                 .filter { forBackup || (it.isNotBlank() && it.length <= 256) }
             // KMK <--
             // Only the large-backup export sees explicitly restored, untracked works.
