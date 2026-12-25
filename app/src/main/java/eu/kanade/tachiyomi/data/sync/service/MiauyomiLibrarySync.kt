@@ -126,7 +126,7 @@ internal class MiauyomiLibrarySync(
     }
 
     // KMK -->
-    private suspend fun readLibrary(forBackup: Boolean = false): MiauyomiLibrarySnapshot {
+    internal suspend fun readLibrary(forBackup: Boolean = false): MiauyomiLibrarySnapshot {
         fun limitText(value: String, maximum: Int): String = if (forBackup) value else value.take(maximum)
         // KMK <--
         val (categories, works) = handler.await(inTransaction = true) {
@@ -134,11 +134,17 @@ internal class MiauyomiLibrarySync(
                 // KMK -->
                 .filter { forBackup || (it.isNotBlank() && it.length <= 256) }
             // KMK <--
+            // Only the large-backup export sees explicitly restored, untracked works.
+            val restoredIds = if (forBackup) {
+                miauyomi_backup_membershipQueries.getMangaIds().executeAsList().toHashSet()
+            } else {
+                emptySet()
+            }
             val works = mangasQueries.getAllManga(::mapManga).executeAsList().mapNotNull { manga ->
                 // KMK -->
                 val skipInvalid = !forBackup &&
                     (manga.ogTitle.isBlank() || !MiauyomiLibrarySnapshot.isSafeLocator(manga.url))
-                if ((!manga.favorite && manga.favoriteModifiedAt == null) ||
+                if ((!manga.favorite && manga.favoriteModifiedAt == null && manga.id !in restoredIds) ||
                     manga.source == 0L || manga.source == MERGED_SOURCE_ID || skipInvalid
                 ) {
                     // KMK <--
@@ -248,6 +254,13 @@ internal class MiauyomiLibrarySync(
                     }
                 }
                 // KMK -->
+                // Keep unknown favorite timestamps null. The backup-only marker is local and
+                // transactional; ordinary catalog rows and V1 sync selection stay unchanged.
+                if (restoring && !(old?.favorite ?: work.favorite) &&
+                    (if (old == null) work.favoriteChangedAt == 0L else old.favorite_modified_at == null)
+                ) {
+                    miauyomi_backup_membershipQueries.markRestored(mangaId)
+                }
                 val mergeFavorite = !restoring && old != null &&
                     work.favoriteChangedAt >= (old.favorite_modified_at ?: 0)
                 if (mergeFavorite && old?.favorite != work.favorite) {

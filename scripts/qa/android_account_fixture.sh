@@ -18,4 +18,4 @@ run_fixture() {
 }
 
 run_fixture MiauAccountAndroidTest 1
-run_fixture MiauyomiLargeRestoreAndroidTest 3
+run_fixture MiauyomiLargeRestoreAndroidTest 4

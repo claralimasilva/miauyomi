@@ -1,8 +1,13 @@
 package eu.kanade.tachiyomi.data.miau
 
 import android.net.Uri
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteConfiguration
+import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteDatabaseType
+import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteDriver
+import com.eygraber.sqldelight.androidx.driver.DefaultAndroidxSqliteConnectionFactory
 import eu.kanade.tachiyomi.data.backup.restore.readBackupExtensionReference
 import eu.kanade.tachiyomi.data.sync.service.BackupHead
 import eu.kanade.tachiyomi.data.sync.service.BackupIntegrity
@@ -12,8 +17,10 @@ import eu.kanade.tachiyomi.data.sync.service.MiauyomiBackupGateway
 import eu.kanade.tachiyomi.data.sync.service.MiauyomiBackupGzip
 import eu.kanade.tachiyomi.data.sync.service.MiauyomiLibrarySnapshot
 import eu.kanade.tachiyomi.data.sync.service.MiauyomiLibrarySync
+import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import exh.source.MERGED_SOURCE_ID
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,7 +28,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import tachiyomi.data.Chapters
+import tachiyomi.data.Database
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.DateColumnAdapter
+import tachiyomi.data.History
+import tachiyomi.data.Mangas
+import tachiyomi.data.MemoColumnAdapter
+import tachiyomi.data.StringListColumnAdapter
+import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.domain.source.repository.StubSourceRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -78,9 +93,15 @@ class MiauyomiLargeRestoreAndroidTest {
                 work("/large-restore/$index", sourceId, category).copy(
                     favorite = index != 0 && index % 2 == 0,
                     favoriteChangedAt = if (index == 209) 0 else 42,
+                    addedAt = if (index == 209) 0 else 7,
+                    categories = if (index == 209) emptyList() else listOf(category),
                     chapters = List(100) { chapterIndex ->
                         val chapter = chapter("/large-restore/$index", chapterIndex)
-                        if (index == 0 && chapterIndex == 0) chapter.copy(read = true, version = 42) else chapter
+                        when {
+                            index == 0 && chapterIndex == 0 -> chapter.copy(read = true, version = 42)
+                            index == 209 -> chapter.copy(read = false, page = 0, version = 0)
+                            else -> chapter
+                        }
                     },
                 )
             },
@@ -110,7 +131,7 @@ class MiauyomiLargeRestoreAndroidTest {
                     assertEquals(favoriteChangedAt, manga.favorite_modified_at)
                     assertEquals(expected.addedAt, manga.date_added)
                     assertEquals(
-                        listOf(if (existing) localCategory else category),
+                        if (existing) listOf(localCategory) else expected.categories,
                         categoriesQueries.getCategoriesByMangaId(manga._id).executeAsList().map { it.name },
                     )
                     val chapters = chaptersQueries.getChaptersByMangaId(manga._id, 0, 0, 0).executeAsList()
@@ -133,6 +154,36 @@ class MiauyomiLargeRestoreAndroidTest {
             val extension = readBackupExtensionReference(context, sourceId)
             assertEquals(source.extensionName, extension.name)
             assertEquals(source.extensionPackage, extension.packageName)
+
+            // Exercise the exact large-backup export, gzip and checksum after reopening the service.
+            val reopened = MiauyomiLibrarySync(context, database, account, backupGateway = gateway)
+            val zero = restored.manga.last()
+            val cacheLocator = "/large-restore/catalog-cache"
+            database.await(inTransaction = true) { insertCacheWork(sourceId, cacheLocator) }
+            gateway.allowBackup = true
+            val manifest = reopened.backupLibrary()
+            val roundtrip = gateway.decodeBackup(manifest)
+            val works = roundtrip.manga.filter { it.sourceId == sourceId.toString() }.associateBy { it.locator }
+            assertEquals(211, works.size)
+            assertFalse(works.containsKey(cacheLocator))
+            assertEquals(zero.copy(chapters = zero.chapters.sortedBy { it.locator }), works.getValue(zero.locator))
+            assertEquals(21_000, restored.manga.sumOf { works.getValue(it.locator).chapters.size })
+            assertEquals(
+                existingWork.chapters.single(),
+                works.getValue(existingWork.locator).chapters.first { it.locator == existingWork.chapters.single().locator },
+            )
+            assertEquals(localOnly, works.getValue(localOnly.locator))
+            assertFalse(reopened.readLibrary().manga.any { it.sourceId == zero.sourceId && it.locator == zero.locator })
+
+            // An ordinary cleanup/delete must clear membership, even if the URL returns to the catalog.
+            database.await(inTransaction = true) {
+                val id = mangasQueries.getMangaByUrlAndSource(zero.locator, sourceId).executeAsOne()._id
+                assertTrue(id in miauyomi_backup_membershipQueries.getMangaIds().executeAsList())
+                mangasQueries.deleteById(id)
+                assertFalse(id in miauyomi_backup_membershipQueries.getMangaIds().executeAsList())
+                insertCacheWork(sourceId, zero.locator)
+            }
+            assertFalse(reopened.readLibrary(forBackup = true).manga.any { it.key == zero.key })
         } finally {
             account.signOut()
         }
@@ -194,6 +245,59 @@ class MiauyomiLargeRestoreAndroidTest {
         }
     }
 
+    @Test
+    fun migrationAddsEmptyMembershipAndCascadesOnDelete() {
+        val name = "miauyomi-membership-migration-fixture.db"
+        context.deleteDatabase(name)
+        val driver = AndroidxSqliteDriver(
+            connectionFactory = DefaultAndroidxSqliteConnectionFactory(BundledSQLiteDriver()),
+            databaseType = AndroidxSqliteDatabaseType.FileProvider(context, name),
+            schema = Database.Schema,
+            configuration = AndroidxSqliteConfiguration(isForeignKeyConstraintsEnabled = true),
+        )
+        try {
+            val db = Database(
+                driver = driver,
+                historyAdapter = History.Adapter(last_readAdapter = DateColumnAdapter),
+                mangasAdapter = Mangas.Adapter(
+                    genreAdapter = StringListColumnAdapter,
+                    update_strategyAdapter = UpdateStrategyColumnAdapter,
+                    memoAdapter = MemoColumnAdapter,
+                ),
+                chaptersAdapter = Chapters.Adapter(memoAdapter = MemoColumnAdapter),
+            )
+            // The preceding schema differs only by this table. Recreate its structure
+            // in the isolated database, then exercise the generated 50 -> 51 migration.
+            db.insertCacheWork(62844709010905L, "/migration/old")
+            val original = db.mangasQueries.getMangaByUrlAndSource("/migration/old", 62844709010905L).executeAsOne()
+            driver.execute(null, "DROP TABLE miauyomi_backup_membership", 0)
+            Database.Schema.migrate(driver, 50, 51)
+            assertTrue(db.miauyomi_backup_membershipQueries.getMangaIds().executeAsList().isEmpty())
+            assertEquals(
+                original,
+                db.mangasQueries.getMangaByUrlAndSource("/migration/old", 62844709010905L).executeAsOne(),
+            )
+            repeat(2) { db.miauyomi_backup_membershipQueries.markRestored(original._id) }
+            assertEquals(listOf(original._id), db.miauyomi_backup_membershipQueries.getMangaIds().executeAsList())
+            db.mangasQueries.deleteById(original._id)
+            assertTrue(db.miauyomi_backup_membershipQueries.getMangaIds().executeAsList().isEmpty())
+        } finally {
+            driver.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun Database.insertCacheWork(sourceId: Long, locator: String) {
+        mangasQueries.insert(
+            source = sourceId, url = locator, artist = null, author = null,
+            description = null, genre = null, title = "Catálogo", status = 0,
+            thumbnailUrl = null, favorite = false, lastUpdate = 0, nextUpdate = 0,
+            initialized = false, viewerFlags = 0, chapterFlags = 0, coverLastModified = 0,
+            dateAdded = 0, updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
+            calculateInterval = 0, version = 0, notes = "", memo = JsonObject(emptyMap()),
+        )
+    }
+
     private suspend fun signIn(nextOwner: String, target: MiauAccount = account) {
         owner = nextOwner
         val authorization = target.prepareSignIn()
@@ -233,6 +337,8 @@ class MiauyomiLargeRestoreAndroidTest {
     private class RestoreGateway(snapshot: MiauyomiLibrarySnapshot) : MiauyomiBackupGateway {
         private var packed = MiauyomiBackupGzip.encode(snapshot)
         var onDownload: suspend () -> Unit = {}
+        var allowBackup = false
+        private var uploaded: ByteArray? = null
 
         fun load(snapshot: MiauyomiLibrarySnapshot) {
             packed = MiauyomiBackupGzip.encode(snapshot)
@@ -251,16 +357,36 @@ class MiauyomiLargeRestoreAndroidTest {
             return packed.inputStream()
         }
 
-        override suspend fun head(session: MiauSession): BackupHead = error("Restore must not write to the gateway")
+        fun decodeBackup(manifest: BackupManifest): MiauyomiLibrarySnapshot =
+            MiauyomiBackupGzip.decode(checkNotNull(uploaded).inputStream(), manifest.integrity)
 
-        override suspend fun reserve(session: MiauSession, head: BackupHead, integrity: BackupIntegrity): BackupUpload =
-            error("Restore must not write to the gateway")
+        override suspend fun head(session: MiauSession): BackupHead {
+            check(allowBackup) { "Restore must not write to the gateway" }
+            return BackupHead("fixture-generation", 1)
+        }
 
-        override suspend fun upload(session: MiauSession, reservation: BackupUpload, packed: ByteArray): String =
-            error("Restore must not write to the gateway")
+        override suspend fun reserve(session: MiauSession, head: BackupHead, integrity: BackupIntegrity): BackupUpload {
+            check(allowBackup)
+            return BackupUpload("roundtrip", head, integrity)
+        }
 
-        override suspend fun commit(session: MiauSession, reservation: BackupUpload, objectVersion: String): BackupManifest =
-            error("Restore must not write to the gateway")
+        override suspend fun upload(session: MiauSession, reservation: BackupUpload, packed: ByteArray): String {
+            check(allowBackup)
+            assertEquals(reservation.integrity.bytes, packed.size)
+            assertEquals(reservation.integrity.sha256, MiauyomiBackupGzip.sha256(packed))
+            uploaded = packed.copyOf()
+            return "fixture-version"
+        }
+
+        override suspend fun commit(session: MiauSession, reservation: BackupUpload, objectVersion: String): BackupManifest {
+            check(allowBackup && uploaded != null)
+            assertEquals("fixture-version", objectVersion)
+            return BackupManifest(
+                reservation.head.copy(revision = reservation.head.revision + 1),
+                reservation.id,
+                reservation.integrity,
+            )
+        }
     }
 
     private companion object {
