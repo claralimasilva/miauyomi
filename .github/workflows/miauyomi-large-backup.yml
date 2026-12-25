@@ -1,0 +1,33 @@
+name: Miauyomi large library backup
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/miauyomi-large-backup.yml'
+      - 'supabase/tests/large_backup/**'
+permissions:
+  contents: read
+jobs:
+  disposable-backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: miauyomi_backup_fixture
+          POSTGRES_PASSWORD: fixture-local-only
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d miauyomi_backup_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL test driver
+        run: sudo apt-get install -y python3-psycopg2
+      - name: Exercise private staging, CAS and restoration
+        run: /usr/bin/python3 -B supabase/tests/large_backup/test_protocol.py -v
