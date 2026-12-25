@@ -8,6 +8,7 @@ import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteConfiguration
 import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteDatabaseType
 import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteDriver
 import com.eygraber.sqldelight.androidx.driver.DefaultAndroidxSqliteConnectionFactory
+import com.eygraber.sqldelight.androidx.driver.FileProvider
 import eu.kanade.tachiyomi.data.backup.restore.readBackupExtensionReference
 import eu.kanade.tachiyomi.data.sync.service.BackupHead
 import eu.kanade.tachiyomi.data.sync.service.BackupIntegrity
