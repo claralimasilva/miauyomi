@@ -37,10 +37,7 @@ import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
 import java.time.Instant
-import java.util.Date
-import java.util.Locale
 
 class BackupCreator(
     private val context: Context,
@@ -73,9 +70,11 @@ class BackupCreator(
                 val dir = UniFile.fromUri(context, uri)
 
                 // Delete older backups
-                dir?.listFiles { _, filename -> FILENAME_REGEX.matches(filename) }
+                dir?.listFiles { _, filename -> backupFilename.timestamp(filename) != null }
                     .orEmpty()
-                    .sortedByDescending { it.name }
+                    .sortedWith(
+                        compareByDescending<UniFile> { backupFilename.timestamp(it.name) }.thenByDescending { it.name },
+                    )
                     .drop(MAX_AUTO_BACKUPS - 1)
                     .forEach { it.delete() }
 
@@ -198,11 +197,8 @@ class BackupCreator(
 
     companion object {
         private const val MAX_AUTO_BACKUPS: Int = 4
-        private val FILENAME_REGEX = """${BuildConfig.APPLICATION_ID}_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}.tachibk""".toRegex()
+        private val backupFilename = LocalBackupFilename(BuildConfig.APPLICATION_ID)
 
-        fun getFilename(): String {
-            val date = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.ENGLISH).format(Date())
-            return "${BuildConfig.APPLICATION_ID}_$date.tachibk"
-        }
+        fun getFilename(): String = backupFilename.create()
     }
 }
