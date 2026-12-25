@@ -1,4 +1,5 @@
 import gzip
+import io
 import json
 import random
 import threading
@@ -14,6 +15,7 @@ import psycopg2
 
 from protocol import BackupProtocol, Conflict, MAX_COMPRESSED, MAX_EXPANDED, MIB, PrivateS3
 from validation import validate_snapshot
+from gateway import application, PREFIX
 
 
 def connect():
@@ -74,8 +76,8 @@ class BackupProtocolTest(unittest.TestCase):
         token, generation = str(uuid4()), str(uuid4())
         owner = owner or str(uuid4())
         sql(
-            """insert into miauyomi_backup_fixture.account (owner, generation) values (%s,%s);
-               insert into miauyomi_backup_fixture.session (token, owner, generation) values (%s,%s,%s)""",
+            """insert into miauyomi_backup_fixture.account (owner, generation, consent) values (%s,%s,true);
+               insert into miauyomi_backup_fixture.session (token, owner, generation, client_id) values (%s,%s,%s,'fixture-miauyomi')""",
             (owner, generation, token, owner, generation),
         )
         return token, owner, generation
@@ -190,6 +192,88 @@ class BackupProtocolTest(unittest.TestCase):
                 self.backup.commit(self.a, snapshot, version)
             self.assertEqual(head, self.backup.head(self.a))
             sql("update miauyomi_backup_fixture.snapshot set expires_at = clock_timestamp() where id = %s", (snapshot,))
+
+    def request(self, method, path, payload=None, token=None, length=None, mime=None):
+        encoded = payload if isinstance(payload, bytes) else json.dumps(payload).encode() if payload is not None else b""
+        env = {"REQUEST_METHOD": method, "PATH_INFO": PREFIX + path, "QUERY_STRING": "",
+               "HTTP_AUTHORIZATION": "Bearer " + (token or self.a), "wsgi.input": io.BytesIO(encoded),
+               "CONTENT_LENGTH": str(len(encoded) if length is None else length),
+               "CONTENT_TYPE": mime or ("application/gzip" if isinstance(payload, bytes) else "application/json")}
+        status = []
+        response = b"".join(application(self.backup)(env, lambda s, h: status.append((s, dict(h)))))
+        self.assertEqual(status[0][1]["Cache-Control"], "no-store")
+        if status[0][1]["Content-Type"] == "application/json":
+            response = json.loads(response)
+        return int(status[0][0].split()[0]), response
+
+    def test_http_backup_restore_consent_and_stale_revision(self):
+        code, head = self.request("GET", "/head")
+        self.assertEqual(200, code)
+        request = {**head, "bytes": len(self.large), "sha256": sha256(self.large).hexdigest()}
+        code, first = self.request("POST", "/reserve", request)
+        self.assertEqual(201, code)
+        path = "/" + first["id"]
+        self.assertEqual(403, self.request("PUT", path + "/upload", self.large, token=self.b)[0])
+        self.assertEqual(413, self.request("PUT", path + "/upload", b"x", length=MAX_COMPRESSED+1)[0])
+        self.assertEqual(400, self.request("PUT", path + "/upload", b"x")[0])
+        code, upload = self.request("PUT", path + "/upload", self.large)
+        self.assertEqual(200, code)
+        self.assertEqual(409, self.request("GET", path)[0])
+        code, manifest = self.request("POST", path + "/commit", upload)
+        self.assertEqual(200, code)
+        self.assertEqual((200, manifest), self.request("POST", path + "/commit", upload))
+        self.assertEqual((200, manifest), self.request("GET", path))
+        download = {k:v for k,v in manifest.items() if k != "id"}
+        self.assertEqual((200, self.large), self.request("POST", path + "/download", download))
+        self.assertEqual(403, self.request("POST", path + "/download", download, token=self.b)[0])
+        self.assertEqual(409, self.request("POST", "/reserve", request)[0])
+        self.assertEqual(400, self.request("POST", "/reserve", {**request, "owner": self.owner})[0])
+        sql("update miauyomi_backup_fixture.account set consent=false where owner=%s", (self.owner,))
+        self.assertEqual(403, self.request("GET", path)[0])
+        sql("update miauyomi_backup_fixture.account set consent=true where owner=%s", (self.owner,))
+        sql("update miauyomi_backup_fixture.session set client_id='fixture-other' where token=%s", (self.a,))
+        self.assertEqual(403, self.request("GET", path)[0])
+        sql("update miauyomi_backup_fixture.session set client_id='fixture-miauyomi', revoked=true where token=%s", (self.a,))
+        self.assertEqual(403, self.request("GET", path)[0])
+
+    def test_consent_revoked_during_validation(self):
+        packed = gzip.compress(b'{"schema":1,"manga":[],"categories":[],"sources":[]}', mtime=0)
+        snapshot, version = self.stage(packed)
+
+        def revoke(payload):
+            validate_snapshot(payload)
+            sql("update miauyomi_backup_fixture.account set consent=false where owner=%s", (self.owner,))
+
+        self.backup.validate_snapshot = revoke
+        self.assertEqual(403, self.request("POST", "/" + snapshot + "/commit", {"version":version})[0])
+        sql("update miauyomi_backup_fixture.account set consent=true where owner=%s", (self.owner,))
+        self.assertEqual((self.generation, 0), self.backup.head(self.a))
+        self.assertEqual(409, self.request("GET", "/" + snapshot)[0])
+
+    def test_cleanup_crash_retry_does_not_delete_committed_objects(self):
+        packed = gzip.compress(b'{"schema":1,"manga":[],"categories":[],"sources":[]}', mtime=0)
+        first = self.backup.commit(self.a, *self.stage(packed))
+        current = self.backup.commit(self.a, *self.stage(packed))
+        orphan, version = self.stage(packed)
+        sql("update miauyomi_backup_fixture.snapshot set expires_at=clock_timestamp()")
+        original = self.backup.storage.drop_staged
+
+        def interrupted(owner, key):
+            original(owner, key)
+            raise RuntimeError("synthetic crash after object deletion")
+
+        self.backup.storage.drop_staged = interrupted
+        with self.assertRaises(RuntimeError):
+            self.backup.cleanup_expired()
+        self.backup.storage.drop_staged = original
+        self.assertEqual(1, self.backup.cleanup_expired())
+        self.assertEqual(0, self.backup.cleanup_expired())
+        self.assertEqual(packed, self.backup.download(self.a, first))
+        self.assertEqual(packed, self.backup.download(self.a, current))
+        with self.assertRaises(Conflict):
+            self.backup.commit(self.a, orphan, version)
+        with self.assertRaises(Conflict):
+            self.backup.upload(self.a, orphan, packed)
 
 
 if __name__ == "__main__":
