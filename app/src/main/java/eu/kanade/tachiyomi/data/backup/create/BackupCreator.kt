@@ -37,10 +37,7 @@ import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
 import java.time.Instant
-import java.util.Date
-import java.util.Locale
 
 class BackupCreator(
     private val context: Context,
@@ -67,17 +64,12 @@ class BackupCreator(
 
     suspend fun backup(uri: Uri, options: BackupOptions): String {
         var file: UniFile? = null
+        var autoDir: UniFile? = null
         try {
             file = if (isAutoBackup) {
                 // Get dir of file and create
                 val dir = UniFile.fromUri(context, uri)
-
-                // Delete older backups
-                dir?.listFiles { _, filename -> FILENAME_REGEX.matches(filename) }
-                    .orEmpty()
-                    .sortedByDescending { it.name }
-                    .drop(MAX_AUTO_BACKUPS - 1)
-                    .forEach { it.delete() }
+                autoDir = dir
 
                 // Create new file to place backup
                 dir?.createFile(getFilename())
@@ -133,6 +125,19 @@ class BackupCreator(
 
             if (isAutoBackup) {
                 backupPreferences.lastAutoBackupTimestamp().set(Instant.now().toEpochMilli())
+
+                // Rotate only after the new backup has been written and validated.
+                // Never delete the new file, even if the device clock moved backwards.
+                val writtenName = file.name
+                runCatching {
+                    val files = autoDir?.listFiles { _, filename -> backupFilename.timestamp(filename) != null }.orEmpty()
+                    backupFilename.olderBackups(
+                        files = files.asIterable(),
+                        keep = MAX_AUTO_BACKUPS - 1,
+                        name = { it.name },
+                        eligible = { it.isFile && it.uri != fileUri && it.name != writtenName },
+                    ).forEach { it.delete() }
+                }.onFailure { logcat(LogPriority.ERROR, it) }
             }
 
             return fileUri.toString()
@@ -198,11 +203,8 @@ class BackupCreator(
 
     companion object {
         private const val MAX_AUTO_BACKUPS: Int = 4
-        private val FILENAME_REGEX = """${BuildConfig.APPLICATION_ID}_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}.tachibk""".toRegex()
+        private val backupFilename = LocalBackupFilename(BuildConfig.APPLICATION_ID)
 
-        fun getFilename(): String {
-            val date = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.ENGLISH).format(Date())
-            return "${BuildConfig.APPLICATION_ID}_$date.tachibk"
-        }
+        fun getFilename(): String = backupFilename.create()
     }
 }
