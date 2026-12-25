@@ -249,6 +249,7 @@ fun MangaActionRow(
     interval: Int,
     // KMK <--
     modifier: Modifier = Modifier,
+    localMiauboxdReference: Boolean = false,
 ) {
     // KMK -->
     val libraryPreferences: LibraryPreferences = Injekt.get()
@@ -318,10 +319,11 @@ fun MangaActionRow(
             onClick = { onEditIntervalClicked?.invoke() },
         )
         MangaActionButton(
-            title = if (trackingCount == 0) {
-                stringResource(MR.strings.manga_tracking_tab)
-            } else {
-                pluralStringResource(MR.plurals.num_trackers, count = trackingCount, trackingCount)
+            title = when {
+                localMiauboxdReference && trackingCount == 0 -> stringResource(KMR.strings.miauboxd_reference_count_only_local)
+                localMiauboxdReference -> stringResource(KMR.strings.miauboxd_reference_count, trackingCount + 1)
+                trackingCount == 0 -> stringResource(MR.strings.manga_tracking_tab)
+                else -> pluralStringResource(MR.plurals.num_trackers, count = trackingCount, trackingCount)
             },
             icon = if (trackingCount == 0) Icons.Outlined.Sync else Icons.Outlined.Done,
             color = if (trackingCount == 0) defaultActionButtonColor else MaterialTheme.colorScheme.primary,

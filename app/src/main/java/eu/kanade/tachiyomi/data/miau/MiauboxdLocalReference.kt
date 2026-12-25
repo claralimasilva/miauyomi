@@ -34,15 +34,28 @@ internal data class MiauboxdLocalReference(
             MiauboxdLocalReference(provider, track.remoteId, track.title.ifBlank { mangaTitle })
         }.distinctBy { it.provider to it.id }
 
-        fun storageKey(ownerId: String, sourceId: Long, sourceUrl: String): String {
-            // Source and original URL survive database ID changes and distinguish homonyms.
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest("$sourceId:$sourceUrl".encodeToByteArray())
-                .toHexString()
-            return "miauboxd-reference-v1-$ownerId-$digest"
+        fun storageKey(
+            ownerId: String,
+            sourceId: Long,
+            sourceUrl: String,
+            project: String,
+            clientId: String,
+            redirect: String,
+        ): String {
+            // Length framing preserves the original URL and scopes every part.
+            require(sourceUrl.isNotBlank())
+            val identity = listOf(project, clientId, redirect, ownerId, sourceId.toString(), sourceUrl)
+                .joinToString("") { "${it.length}:$it" }
+            val digest = MessageDigest.getInstance("SHA-256").digest(identity.encodeToByteArray()).toHexString()
+            return "miauboxd-reference-v1-$digest"
         }
     }
 }
 
-internal data class MiauboxdLocalSelection(val ownerId: String, val reference: MiauboxdLocalReference?)
+internal data class MiauboxdLocalSelection(
+    val ownerId: String,
+    val storageKey: String,
+    val sessionEpoch: Long,
+    val reference: MiauboxdLocalReference?,
+)
 // KMK <--

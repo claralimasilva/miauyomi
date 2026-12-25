@@ -5,6 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import eu.kanade.tachiyomi.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,7 +33,7 @@ class MiauAccount internal constructor(
     context: Context,
     private val fixtureRequest: ((String, Map<String, String>?, String?) -> JSONObject)? = null,
 ) {
-    private val mutex = Mutex()
+    private val mutex = accountMutex
     private val vault by lazy { MiauAccountVault(context) }
     private val url = BuildConfig.MIAUYOMI_SUPABASE_URL
     private val clientId = BuildConfig.MIAUYOMI_SUPABASE_CLIENT_ID
@@ -98,7 +101,7 @@ class MiauAccount internal constructor(
             )
             val identity = identity(token.access)
             save(identity, token.refresh ?: error("Sessão incompleta."))
-            remember(identity, token)
+            remember(identity, token).also { notifyReferenceSessionChanged() }
         }
     }
 
@@ -128,14 +131,33 @@ class MiauAccount internal constructor(
     }
 
     // KMK -->
+    internal val miauboxdSessionChanges: StateFlow<Long> get() = referenceSessionEpoch
+    internal val miauboxdReferenceChanges: StateFlow<Long> get() = referenceRevision
+
+    internal suspend fun hasMiauboxdLocalAccount(): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            verifiedLocalOwner() != null
+        }
+    }
+
+    private fun verifiedLocalOwner(): String? {
+        if (!isConfigured) return null
+        val record = scopedRecord("session") ?: return null
+        val owner = record.optString("owner")
+        if (record.optString("refresh").isBlank()) return null
+        return owner.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }
+    }
+
+    private fun referenceKey(owner: String, sourceId: Long, sourceUrl: String): String =
+        MiauboxdLocalReference.storageKey(owner, sourceId, sourceUrl, url, clientId, redirect)
+
     internal suspend fun readMiauboxdReference(sourceId: Long, sourceUrl: String): MiauboxdLocalSelection? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 // Use the identity previously verified at sign-in, even while offline.
-                if (!isConfigured) return@withLock null
-                val owner = scopedRecord("session")?.getString("owner") ?: return@withLock null
-                val name = MiauboxdLocalReference.storageKey(owner, sourceId, sourceUrl)
-                MiauboxdLocalSelection(owner, readLocalReference(name))
+                val owner = verifiedLocalOwner() ?: return@withLock null
+                val name = referenceKey(owner, sourceId, sourceUrl)
+                MiauboxdLocalSelection(owner, name, referenceSessionEpoch.value, readLocalReference(name))
             }
         }
 
@@ -146,8 +168,10 @@ class MiauAccount internal constructor(
         reference: MiauboxdLocalReference?,
     ) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            check(isConfigured && scopedRecord("session")?.getString("owner") == previous.ownerId)
-            val name = MiauboxdLocalReference.storageKey(previous.ownerId, sourceId, sourceUrl)
+            check(verifiedLocalOwner() == previous.ownerId)
+            val name = referenceKey(previous.ownerId, sourceId, sourceUrl)
+            check(name == previous.storageKey && referenceSessionEpoch.value == previous.sessionEpoch)
+            require(reference == null || reference.id > 0)
             val current = readLocalReference(name)
             if (current == reference) return@withLock
             check(current == previous.reference)
@@ -156,6 +180,7 @@ class MiauAccount internal constructor(
             } else {
                 vault.write(name, JSONObject(Json.encodeToString(reference)))
             }
+            referenceRevision.update { it + 1 }
         }
     }
 
@@ -172,6 +197,12 @@ class MiauAccount internal constructor(
         validUntil = 0
         vault.delete("session")
         vault.delete("pending")
+        notifyReferenceSessionChanged()
+    }
+
+    private fun notifyReferenceSessionChanged() {
+        referenceSessionEpoch.update { it + 1 }
+        referenceRevision.update { it + 1 }
     }
 
     private fun remember(owner: String, token: Tokens): MiauSession {
@@ -260,6 +291,11 @@ class MiauAccount internal constructor(
         Exception("Não foi possível autenticar a Conta Miau.")
 
     companion object {
+        // The same encrypted vault is shared by recreated account instances.
+        private val accountMutex = Mutex()
+        private val referenceSessionEpoch = MutableStateFlow(0L)
+        private val referenceRevision = MutableStateFlow(0L)
+
         @Volatile
         private var instance: MiauAccount? = null
 

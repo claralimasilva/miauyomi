@@ -27,11 +27,23 @@ class MiauboxdLocalReferenceTest {
 
     @Test
     fun `separate accounts and original works even when extension URLs match`() {
-        val key = MiauboxdLocalReference.storageKey("owner-a", 100, "/manga/42")
-        key shouldBe MiauboxdLocalReference.storageKey("owner-a", 100, "/manga/42")
-        key shouldNotBe MiauboxdLocalReference.storageKey("owner-b", 100, "/manga/42")
-        key shouldNotBe MiauboxdLocalReference.storageKey("owner-a", 101, "/manga/42")
-        key shouldNotBe MiauboxdLocalReference.storageKey("owner-a", 100, "/manga/43")
+        fun key(
+            owner: String = "owner-a",
+            source: Long = 100,
+            locator: String = "/manga/42",
+            project: String = "https://project-a.supabase.co",
+            client: String = "client-a",
+            redirect: String = "app://callback",
+        ) = MiauboxdLocalReference.storageKey(owner, source, locator, project, client, redirect)
+
+        val original = key()
+        original shouldBe key()
+        original shouldNotBe key(owner = "owner-b")
+        original shouldNotBe key(source = 101)
+        original shouldNotBe key(locator = "/manga/43")
+        original shouldNotBe key(project = "https://project-b.supabase.co")
+        original shouldNotBe key(client = "client-b")
+        original shouldNotBe key(redirect = "other://callback")
     }
 
     private fun track(trackerId: Long, remoteId: Long) = Track(

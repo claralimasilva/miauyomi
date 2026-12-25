@@ -258,6 +258,16 @@
     <string name="miauboxd_reference_saved">Saved on this device: %1$s (%2$s)</string>
     <string name="miauboxd_reference_remove">Remove local reference</string>
     <string name="miauboxd_reference_error">Could not access the local reference. Close and reopen this dialog to try again.</string>
+    <string name="miauboxd_reference_manage">Manage local reference</string>
+    <string name="miauboxd_reference_linked">Local reference saved</string>
+    <string name="miauboxd_reference_unlinked">No local reference</string>
+    <string name="miauboxd_reference_remote_pending">Awaiting integration. Remote fields are unavailable.</string>
+    <string name="miauboxd_reference_chapters">Chapters</string>
+    <string name="miauboxd_reference_field_unavailable">—</string>
+    <string name="miauboxd_reference_account_saved">Miau Account saved on this device · integration pending</string>
+    <string name="miauboxd_reference_account_missing">Sign in to Miau Account · integration pending</string>
+    <string name="miauboxd_reference_count">%1$d trackers (1 local)</string>
+    <string name="miauboxd_reference_count_only_local">1 local reference</string>
     <string name="miauyomi_cloud_account">Miau Account</string>
     <string name="miauyomi_cloud_unavailable">Miau Account is not available in this build.</string>
     <string name="miauyomi_cloud_sign_in">Sign in to Miau Account</string>

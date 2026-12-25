@@ -16,7 +16,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -48,6 +50,14 @@ import uy.kohesive.injekt.api.get
 internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val account = remember(context) { MiauAccount.get(context) }
+    val sessionEpoch by account.miauboxdSessionChanges.collectAsState()
+    key(mangaId, account, sessionEpoch) {
+        MiauboxdReferenceDialogContent(mangaId, account, onDismiss)
+    }
+}
+
+@Composable
+private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val result by produceState<Result<MiauboxdReferenceOptions?>?>(null, mangaId, account) {
         value = try {
@@ -83,6 +93,10 @@ internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit) {
         failedSave = false
         scope.launch {
             try {
+                withIOContext {
+                    val work = requireNotNull(Injekt.get<GetManga>().await(mangaId))
+                    check(work.favorite && work.source == current.manga.source && work.url == current.manga.url)
+                }
                 account.writeMiauboxdReference(
                     current.manga.source,
                     current.manga.url,
@@ -185,6 +199,52 @@ internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit) {
             }
         },
     )
+}
+
+/** Reads only the encrypted local reference, observing explicit mutations and account changes. */
+@Composable
+internal fun rememberMiauboxdLocalSelection(
+    sourceId: Long,
+    sourceUrl: String,
+    enabled: Boolean,
+): MiauboxdLocalSelection? {
+    val context = LocalContext.current
+    val account = remember(context) { MiauAccount.get(context) }
+    val revision by account.miauboxdReferenceChanges.collectAsState()
+    return key(account, sourceId, sourceUrl, enabled, revision) {
+        val result by produceState<MiauboxdLocalSelection?>(null) {
+            if (enabled && sourceUrl.isNotBlank()) {
+                value = try {
+                    account.readMiauboxdReference(sourceId, sourceUrl)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+        result
+    }
+}
+
+/** A locally verified saved Conta Miau identity, not a remote Miauboxd login. */
+@Composable
+internal fun rememberMiauboxdLocalAccount(): Boolean? {
+    val context = LocalContext.current
+    val account = remember(context) { MiauAccount.get(context) }
+    val epoch by account.miauboxdSessionChanges.collectAsState()
+    return key(account, epoch) {
+        val result by produceState<Boolean?>(null) {
+            value = try {
+                account.hasMiauboxdLocalAccount()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+        }
+        result
+    }
 }
 
 private fun MiauboxdLocalReference.catalogLabel() = "${provider.label} · ID $id"

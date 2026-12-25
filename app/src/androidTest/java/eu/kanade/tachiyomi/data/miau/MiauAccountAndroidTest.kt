@@ -32,7 +32,8 @@ class MiauAccountAndroidTest {
     @Test
     fun callbackAndRefreshSurviveNewAccountInstance() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val owner = "d8463965-b91c-4d1b-a2d0-13b74744ff44"
+        val originalOwner = "d8463965-b91c-4d1b-a2d0-13b74744ff44"
+        var owner = originalOwner
         var authorizationCalls = 0
         var refreshCalls = 0
         var challenge: String? = null
@@ -118,7 +119,29 @@ class MiauAccountAndroidTest {
             assertEquals(2, refreshCalls)
             verifySyncKeepsLocalProgress(account)
             // KMK -->
-            verifyMiauboxdReferencePersists(account, MiauAccount(context, fixtureRequest))
+            val previous = verifyMiauboxdReferencePersists(account, MiauAccount(context, fixtureRequest))
+            suspend fun signInAs(nextOwner: String) {
+                owner = nextOwner
+                val uri = account.prepareSignIn()
+                challenge = uri.getQueryParameter("code_challenge")
+                account.completeSignIn(
+                    Uri.parse(uri.getQueryParameter("redirect_uri")).buildUpon()
+                        .appendQueryParameter("code", "fixture-code")
+                        .appendQueryParameter("state", uri.getQueryParameter("state"))
+                        .build(),
+                )
+            }
+            signInAs("e8463965-b91c-4d1b-a2d0-13b74744ff44")
+            val second = requireNotNull(account.readMiauboxdReference(4488L, "/fixture/work"))
+            assertEquals(owner, second.ownerId)
+            assertNull(second.reference)
+            assertTrue(runCatching { account.writeMiauboxdReference(4488L, "/fixture/work", previous, null) }.isFailure)
+            account.signOut()
+            signInAs(originalOwner)
+            val restored = requireNotNull(account.readMiauboxdReference(4488L, "/fixture/work"))
+            assertEquals(previous.reference, restored.reference)
+            assertTrue(runCatching { account.writeMiauboxdReference(4488L, "/fixture/work", previous, null) }.isFailure)
+            account.writeMiauboxdReference(4488L, "/fixture/work", restored, null)
             assertEquals(2, refreshCalls)
             // KMK <--
         } finally {
@@ -132,17 +155,30 @@ class MiauAccountAndroidTest {
     }
 
     // KMK -->
-    private suspend fun verifyMiauboxdReferencePersists(account: MiauAccount, reopened: MiauAccount) {
+    private suspend fun verifyMiauboxdReferencePersists(
+        account: MiauAccount,
+        reopened: MiauAccount,
+    ): MiauboxdLocalSelection {
         val source = 4488L
         val url = "/fixture/work"
+        assertTrue(account.hasMiauboxdLocalAccount())
+        val sessionEpoch = account.miauboxdSessionChanges.value
+        val initialRevision = account.miauboxdReferenceChanges.value
         val empty = requireNotNull(account.readMiauboxdReference(source, url))
         assertNull(empty.reference)
         val reference = MiauboxdLocalReference(MiauboxdLocalReference.Provider.ANILIST, 42, "Fixture work")
         val chosen = empty.copy(reference = reference)
         account.writeMiauboxdReference(source, url, empty, reference)
+        assertEquals(initialRevision + 1, account.miauboxdReferenceChanges.value)
         account.writeMiauboxdReference(source, url, empty, reference)
+        assertEquals(initialRevision + 1, account.miauboxdReferenceChanges.value)
         assertEquals(chosen, reopened.readMiauboxdReference(source, url))
         assertNull(reopened.readMiauboxdReference(source + 1, url)?.reference)
+        assertTrue(
+            runCatching {
+                reopened.writeMiauboxdReference(source + 1, url, empty, reference)
+            }.isFailure,
+        )
         assertTrue(
             runCatching {
                 reopened.writeMiauboxdReference(source, url, empty, reference.copy(id = 43))
@@ -150,9 +186,15 @@ class MiauAccountAndroidTest {
         )
         reopened.writeMiauboxdReference(source, url, chosen, null)
         assertEquals(empty, account.readMiauboxdReference(source, url))
+        assertEquals(initialRevision + 2, account.miauboxdReferenceChanges.value)
+        assertEquals(sessionEpoch, account.miauboxdSessionChanges.value)
+        account.writeMiauboxdReference(source, url, empty, reference)
         account.signOut()
+        assertEquals(sessionEpoch + 1, account.miauboxdSessionChanges.value)
+        assertTrue(!reopened.hasMiauboxdLocalAccount())
         assertNull(reopened.readMiauboxdReference(source, url))
         assertTrue(runCatching { reopened.writeMiauboxdReference(source, url, empty, reference) }.isFailure)
+        return chosen
     }
     // KMK <--
 

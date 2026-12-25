@@ -47,6 +47,7 @@ import eu.kanade.domain.track.interactor.RefreshTracks
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.presentation.track.MiauboxdMonitorCard
 import eu.kanade.presentation.track.TrackChapterSelector
 import eu.kanade.presentation.track.TrackDateSelector
 import eu.kanade.presentation.track.TrackInfoDialogHome
@@ -111,6 +112,8 @@ data class TrackInfoDialogHomeScreen(
     private val sourceId: Long,
     // KMK -->
     private val inLibrary: Boolean,
+    private val referenceSourceId: Long = sourceId,
+    private val referenceSourceUrl: String = "",
     // KMK <--
 ) : Screen() {
 
@@ -124,6 +127,7 @@ data class TrackInfoDialogHomeScreen(
         val state by screenModel.state.collectAsState()
         // KMK -->
         var showMiauboxdReference by remember { mutableStateOf(false) }
+        val localReference = rememberMiauboxdLocalSelection(referenceSourceId, referenceSourceUrl, inLibrary)?.reference
         // KMK <--
 
         // SY -->
@@ -216,12 +220,11 @@ data class TrackInfoDialogHomeScreen(
                     extraMonitor = if (inLibrary) {
                         {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(
-                                    onClick = { showMiauboxdReference = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(stringResource(KMR.strings.miauboxd_monitor))
-                                }
+                                MiauboxdMonitorCard(
+                                    title = localReference?.title ?: mangaTitle,
+                                    localLinked = localReference != null,
+                                    onManage = { showMiauboxdReference = true },
+                                )
                                 if (state.trackItems.isEmpty() && navigator.parent != null) {
                                     TextButton(
                                         onClick = { navigator.parent?.push(SettingsScreen(SettingsScreen.Destination.Tracking)) },
