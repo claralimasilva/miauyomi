@@ -27,6 +27,9 @@ class MiauSession internal constructor(
     val accessToken: String,
     val supabaseUrl: String,
     val publishableKey: String,
+    // KMK -->
+    internal val localGeneration: Long,
+    // KMK <--
 )
 
 class MiauAccount internal constructor(
@@ -101,14 +104,21 @@ class MiauAccount internal constructor(
             )
             val identity = identity(token.access)
             save(identity, token.refresh ?: error("Sessão incompleta."))
-            remember(identity, token).also { notifyReferenceSessionChanged() }
+            // KMK -->
+            notifyReferenceSessionChanged()
+            remember(identity, token)
+            // KMK <--
         }
     }
 
     suspend fun session(): MiauSession? = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!isConfigured) return@withLock null
-            cache?.takeIf { android.os.SystemClock.elapsedRealtime() < validUntil }?.let { return@withLock it }
+            // KMK -->
+            cache?.takeIf {
+                it.localGeneration == referenceSessionEpoch.value && android.os.SystemClock.elapsedRealtime() < validUntil
+            }?.let { return@withLock it }
+            // KMK <--
             val record = scopedRecord("session") ?: return@withLock null
             val owner = record.getString("owner")
             val previous = record.getString("refresh")
@@ -131,6 +141,17 @@ class MiauAccount internal constructor(
     }
 
     // KMK -->
+    internal suspend fun <T> withCurrentRestoreSession(session: MiauSession, apply: suspend () -> T): T =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                check(session.localGeneration == referenceSessionEpoch.value && session.ownerId == verifiedLocalOwner()) {
+                    "A sessão da Conta Miau mudou durante a restauração."
+                }
+                // Keep sign-out and sign-in serialized with the guarded database transaction.
+                apply()
+            }
+        }
+
     internal val miauboxdSessionChanges: StateFlow<Long> get() = referenceSessionEpoch
     internal val miauboxdReferenceChanges: StateFlow<Long> get() = referenceRevision
 
@@ -227,7 +248,9 @@ class MiauAccount internal constructor(
 
     private fun remember(owner: String, token: Tokens): MiauSession {
         validUntil = android.os.SystemClock.elapsedRealtime() + (token.seconds.coerceIn(1, 86_400) - 30) * 1000
-        return MiauSession(owner, token.access, url, key).also { cache = it }
+        // KMK -->
+        return MiauSession(owner, token.access, url, key, referenceSessionEpoch.value).also { cache = it }
+        // KMK <--
     }
 
     private fun scoped(value: JSONObject): JSONObject = value.put("url", url).put("client", clientId)

@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.data.sync.service
 import eu.kanade.tachiyomi.data.miau.MiauSession
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -52,23 +51,25 @@ class MiauyomiLibraryBackupTest {
         assertTrue(committed.integrity.bytes in 4 * 1024 * 1024..MiauyomiBackupGzip.MAX_COMPRESSED)
         val expandedBytes = GZIPInputStream(gateway.packed.inputStream()).use { it.readBytes().size }
         assertTrue(expandedBytes > MiauyomiBackupGzip.MAX_COMPRESSED)
-        backup.restore(session, committed.id, { assertEquals(snapshot, it) }, {})
+        // KMK -->
+        assertEquals(snapshot, backup.readForRestore(session, committed.id))
+        // KMK <--
         assertEquals(listOf("head", "reserve", "put", "commit", "manifest", "get"), gateway.calls)
     }
 
     @Test
-    fun corruptedOrOversizedRestoreNeverApplies() {
+    fun rejectsCorruptedOrOversizedRestore() {
         val gateway = FixtureGateway()
         val backup = MiauyomiLibraryBackup(gateway)
-        var applied = false
+        // KMK -->
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking {
                 val manifest = backup.save(session, { MiauyomiLibrarySnapshot() }, {})
                 gateway.packed[12] = (gateway.packed[12].toInt() xor 1).toByte()
-                backup.restore(session, manifest.id, { applied = true }, {})
+                backup.readForRestore(session, manifest.id)
             }
         }
-        assertFalse(applied)
+        // KMK <--
 
         val bomb = gzip(ByteArray(MiauyomiBackupGzip.MAX_EXPANDED + 1))
         assertThrows(IllegalArgumentException::class.java) { decode(bomb) }
@@ -81,8 +82,9 @@ class MiauyomiLibraryBackupTest {
         assertThrows(IllegalArgumentException::class.java) { decode(valid.copyOf(valid.size - 1)) }
     }
 
+    // KMK -->
     @Test
-    fun accountChangeAfterUploadPreventsCommitAndRestoreRechecksSession() {
+    fun accountChangeAfterUploadPreventsCommit() {
         val gateway = FixtureGateway()
         val backup = MiauyomiLibraryBackup(gateway)
         assertThrows(IllegalStateException::class.java) {
@@ -93,16 +95,8 @@ class MiauyomiLibraryBackupTest {
             }
         }
         assertEquals(listOf("head", "reserve", "put"), gateway.calls)
-
-        var applied = false
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking {
-                val manifest = backup.save(session, { MiauyomiLibrarySnapshot() }, {})
-                backup.restore(session, manifest.id, { applied = true }, { error("session changed") })
-            }
-        }
-        assertFalse(applied)
     }
+    // KMK <--
 
     private fun decode(packed: ByteArray) = MiauyomiBackupGzip.decode(
         packed.inputStream(),
@@ -148,6 +142,6 @@ class MiauyomiLibraryBackupTest {
     }
 
     private companion object {
-        val session = MiauSession("synthetic", "fake-token", "https://fixture.invalid", "fake-key")
+        val session = MiauSession("synthetic", "fake-token", "https://fixture.invalid", "fake-key", localGeneration = 0)
     }
 }

@@ -55,18 +55,13 @@ internal class MiauyomiLibraryBackup(private val gateway: MiauyomiBackupGateway)
         return committed
     }
 
-    suspend fun restore(
-        session: MiauSession,
-        snapshotId: String,
-        apply: suspend (MiauyomiLibrarySnapshot) -> Unit,
-        checkSession: suspend () -> Unit,
-    ) {
+    // KMK -->
+    suspend fun readForRestore(session: MiauSession, snapshotId: String): MiauyomiLibrarySnapshot {
         val manifest = gateway.manifest(session, snapshotId)
         check(manifest.id == snapshotId && manifest.head.revision > 0)
-        val library = gateway.download(session, manifest).use { MiauyomiBackupGzip.decode(it, manifest.integrity) }
-        checkSession()
-        apply(library)
+        return gateway.download(session, manifest).use { MiauyomiBackupGzip.decode(it, manifest.integrity) }
     }
+    // KMK <--
 }
 
 @OptIn(ExperimentalSerializationApi::class)
