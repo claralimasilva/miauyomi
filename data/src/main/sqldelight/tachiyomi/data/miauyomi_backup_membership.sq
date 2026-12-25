@@ -1,0 +1,12 @@
+-- KMK -->
+-- Only explicit large-backup restoration grants this backup-only membership.
+CREATE TABLE miauyomi_backup_membership (
+    manga_id INTEGER NOT NULL PRIMARY KEY REFERENCES mangas(_id) ON DELETE CASCADE
+);
+
+getMangaIds:
+SELECT manga_id FROM miauyomi_backup_membership;
+
+markRestored:
+INSERT OR IGNORE INTO miauyomi_backup_membership(manga_id) VALUES (:mangaId);
+-- KMK <--

@@ -77,7 +77,15 @@ internal class MiauyomiLibrarySync(
     suspend fun restoreLibrary(snapshotId: String) = syncLock.withLock {
         val backup = MiauyomiLibraryBackup(checkNotNull(backupGateway) { "Backup S3 indisponível." })
         val session = checkNotNull(account.session())
-        backup.restore(session, snapshotId, ::apply, { requireSameAccount(session) })
+        val library = backup.readForRestore(session, snapshotId)
+        // The V1 cloud snapshot has no aggregate membership or chapter ownership mappings.
+        require(
+            library.manga.none { it.sourceId.toLong() == MERGED_SOURCE_ID } &&
+                library.sources.none { it.id.toLong() == MERGED_SOURCE_ID },
+        ) { "Use um backup local do Miauyomi para restaurar fontes agregadas." }
+        account.withCurrentRestoreSession(session) {
+            apply(library, restoring = true)
+        }
     }
     // KMK <--
 
@@ -118,19 +126,28 @@ internal class MiauyomiLibrarySync(
     }
 
     // KMK -->
-    private suspend fun readLibrary(forBackup: Boolean = false): MiauyomiLibrarySnapshot {
+    internal suspend fun readLibrary(forBackup: Boolean = false): MiauyomiLibrarySnapshot {
         fun limitText(value: String, maximum: Int): String = if (forBackup) value else value.take(maximum)
         // KMK <--
         val (categories, works) = handler.await(inTransaction = true) {
-            val categories = categoriesQueries.getCategories().executeAsList().map { it.name }
+            val categories = categoriesQueries.getCategories().executeAsList()
                 // KMK -->
+                // The unnamed system category (id 0) is implicit, not a DTO category.
+                .filter { !forBackup || it.id != 0L }
+                .map { it.name }
                 .filter { forBackup || (it.isNotBlank() && it.length <= 256) }
             // KMK <--
+            // Only the large-backup export sees explicitly restored, untracked works.
+            val restoredIds = if (forBackup) {
+                miauyomi_backup_membershipQueries.getMangaIds().executeAsList().toHashSet()
+            } else {
+                emptySet()
+            }
             val works = mangasQueries.getAllManga(::mapManga).executeAsList().mapNotNull { manga ->
                 // KMK -->
                 val skipInvalid = !forBackup &&
                     (manga.ogTitle.isBlank() || !MiauyomiLibrarySnapshot.isSafeLocator(manga.url))
-                if ((!manga.favorite && manga.favoriteModifiedAt == null) ||
+                if ((!manga.favorite && manga.favoriteModifiedAt == null && manga.id !in restoredIds) ||
                     manga.source == 0L || manga.source == MERGED_SOURCE_ID || skipInvalid
                 ) {
                     // KMK <--
@@ -198,8 +215,11 @@ internal class MiauyomiLibrarySync(
         return MiauyomiLibrarySnapshot(manga = works, categories = categories, sources = sources)
     }
 
-    private suspend fun apply(library: MiauyomiLibrarySnapshot) {
-        library.validate()
+    // KMK -->
+    private suspend fun apply(library: MiauyomiLibrarySnapshot, restoring: Boolean = false) {
+        // The gzip reader has already validated the entire snapshot before taking the account lock.
+        if (!restoring) library.validate()
+        // KMK <--
         handler.await(inTransaction = true) {
             val existing = categoriesQueries.getCategories().executeAsList()
             val categoryIds = existing.associate { it.name to it.id }.toMutableMap()
@@ -214,36 +234,73 @@ internal class MiauyomiLibrarySync(
                 val source = work.sourceId.toLong()
                 if (source == 0L || source == MERGED_SOURCE_ID) return@forEach
                 val old = mangasQueries.getMangaByUrlAndSource(work.locator, source).executeAsOneOrNull()
-                if (old == null && !work.favorite) return@forEach
+                // KMK -->
+                if (!restoring && old == null && !work.favorite) return@forEach
+                // KMK <--
                 val mangaId = old?._id ?: run {
                     mangasQueries.insert(
                         source = source, url = work.locator, artist = null, author = null,
                         description = null, genre = null, title = work.title, status = 0,
-                        thumbnailUrl = null, favorite = true, lastUpdate = 0, nextUpdate = 0,
+                        // KMK -->
+                        thumbnailUrl = null, favorite = work.favorite, lastUpdate = 0, nextUpdate = 0,
+                        // KMK <--
                         initialized = false, viewerFlags = 0, chapterFlags = 0, coverLastModified = 0,
                         dateAdded = work.addedAt, updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                         calculateInterval = 0, version = 0, notes = "", memo = emptyJson,
                     )
                     mangasQueries.selectLastInsertedRowId().executeAsOne().also {
-                        mangasQueries.setFavoriteModifiedAt(work.favoriteChangedAt, it)
+                        // KMK -->
+                        if (!restoring || work.favoriteChangedAt != 0L) {
+                            mangasQueries.setFavoriteModifiedAt(work.favoriteChangedAt, it)
+                        }
+                        // KMK <--
                     }
                 }
-                if (old != null && work.favoriteChangedAt >= (old.favorite_modified_at ?: 0)) {
-                    if (old.favorite != work.favorite) {
-                        mangasQueries.applyMiauFavorite(work.favorite, mangaId)
-                        mangasQueries.setFavoriteModifiedAt(work.favoriteChangedAt, mangaId)
-                    }
+                // KMK -->
+                // Keep unknown favorite timestamps null. The backup-only marker is local and
+                // transactional; ordinary catalog rows and V1 sync selection stay unchanged.
+                if (restoring && !(old?.favorite ?: work.favorite) &&
+                    (if (old == null) work.favoriteChangedAt == 0L else old.favorite_modified_at == null)
+                ) {
+                    miauyomi_backup_membershipQueries.markRestored(mangaId)
                 }
-                if (work.favorite && (old == null || work.favoriteChangedAt >= (old.favorite_modified_at ?: 0))) {
-                    val assigned = categoriesQueries.getCategoriesByMangaId(mangaId).executeAsList().map { it.id }.toSet()
-                    work.categories.mapNotNull(categoryIds::get).filterNot(assigned::contains).forEach {
+                val mergeFavorite = !restoring && old != null &&
+                    work.favoriteChangedAt >= (old.favorite_modified_at ?: 0)
+                if (mergeFavorite && old?.favorite != work.favorite) {
+                    mangasQueries.applyMiauFavorite(work.favorite, mangaId)
+                    mangasQueries.setFavoriteModifiedAt(work.favoriteChangedAt, mangaId)
+                }
+                if (work.categories.isNotEmpty() && (old == null || (work.favorite && mergeFavorite))) {
+                    val assigned = if (old == null) {
+                        emptySet()
+                    } else {
+                        categoriesQueries.getCategoriesByMangaId(mangaId).executeAsList().map { it.id }.toSet()
+                    }
+                    work.categories.distinct().mapNotNull(categoryIds::get).filterNot(assigned::contains).forEach {
                         mangas_categoriesQueries.insert(mangaId, it)
                     }
                 }
-                work.chapters.forEach { progress ->
-                    val chapter = chaptersQueries.getChapterByUrlAndMangaId(progress.locator, mangaId)
-                        .executeAsList().singleOrNull()
+
+                val localChapterUrls = if (restoring && old != null && work.chapters.isNotEmpty()) {
+                    chaptersQueries.getChaptersByMangaId(
+                        mangaId,
+                        0,
+                        Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                        Manga.CHAPTER_SHOW_BOOKMARKED,
+                    ).executeAsList().mapTo(mutableSetOf()) { it.url }
+                } else {
+                    emptySet()
+                }
+                work.chapters.forEach chapterLoop@{ progress ->
+                    if (progress.locator in localChapterUrls) return@chapterLoop
+                    val chapter = if (restoring) {
+                        null
+                    } else {
+                        chaptersQueries.getChapterByUrlAndMangaId(progress.locator, mangaId)
+                            .executeAsList().singleOrNull()
+                    }
                     if (chapter == null) {
+                        // KMK <--
                         chaptersQueries.insert(
                             mangaId = mangaId, url = progress.locator, name = progress.title, scanlator = null,
                             read = progress.read, bookmark = false, lastPageRead = progress.page,
@@ -259,8 +316,12 @@ internal class MiauyomiLibrarySync(
                     }
                 }
             }
-            mangasQueries.resetIsSyncing()
-            chaptersQueries.resetIsSyncing()
+            // KMK -->
+            if (!restoring) {
+                mangasQueries.resetIsSyncing()
+                chaptersQueries.resetIsSyncing()
+            }
+            // KMK <--
         }
         restoreBackupSourceMetadata(
             context,

@@ -1,0 +1,5 @@
+-- KMK -->
+CREATE TABLE miauyomi_backup_membership (
+    manga_id INTEGER NOT NULL PRIMARY KEY REFERENCES mangas(_id) ON DELETE CASCADE
+);
+-- KMK <--
