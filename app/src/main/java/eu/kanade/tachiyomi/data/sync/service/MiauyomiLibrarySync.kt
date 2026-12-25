@@ -125,7 +125,7 @@ internal class MiauyomiLibrarySync(
             val categories = categoriesQueries.getCategories().executeAsList().map { it.name }
                 // KMK -->
                 .filter { forBackup || (it.isNotBlank() && it.length <= 256) }
-                // KMK <--
+            // KMK <--
             val works = mangasQueries.getAllManga(::mapManga).executeAsList().mapNotNull { manga ->
                 // KMK -->
                 val skipInvalid = !forBackup &&
@@ -161,7 +161,7 @@ internal class MiauyomiLibrarySync(
                         number = chapter.chapter_number,
                         order = chapter.source_order,
                     )
-                // KMK -->
+                    // KMK -->
                 }.let { if (forBackup) it else it.distinctBy { chapter -> chapter.locator } }.sortedBy { it.locator }
                 // KMK <--
                 MiauyomiLibrarySnapshot.Work(
