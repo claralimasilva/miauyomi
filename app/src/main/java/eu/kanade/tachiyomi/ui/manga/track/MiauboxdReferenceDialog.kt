@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.ui.manga.track
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,6 +62,7 @@ internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit) {
 @Composable
 private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val result by produceState<Result<MiauboxdReferenceOptions?>?>(null, mangaId, account) {
         value = try {
             Result.success(
@@ -85,6 +89,35 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
     var chosen by remember(mangaId) { mutableStateOf<MiauboxdLocalReference?>(null) }
     var saving by remember(mangaId) { mutableStateOf(false) }
     var failedSave by remember(mangaId) { mutableStateOf(false) }
+    var failedOpen by remember(mangaId) { mutableStateOf(false) }
+
+    fun openInMiauboxd() {
+        val current = options ?: return
+        if (saving) return
+        val selected = chosen ?: current.selection.reference ?: current.candidates.singleOrNull()
+        val title = current.manga.title.trim()
+        if (title.isEmpty() || title.any { it.isISOControl() }) {
+            failedOpen = true
+            return
+        }
+        val boundedTitle = title.substring(0, title.offsetByCodePoints(0, minOf(160, title.codePointCount(0, title.length))))
+        val uri = Uri.Builder()
+            .scheme("miauboxd")
+            .authority("work")
+            .appendQueryParameter("w", selected?.handoffId() ?: "miauyomi:lookup")
+            .appendQueryParameter("k", "book")
+            .appendQueryParameter("t", boundedTitle)
+            .build()
+        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.clara.miauboxd")
+        try {
+            context.startActivity(intent)
+            failedOpen = false
+        } catch (_: ActivityNotFoundException) {
+            failedOpen = true
+        } catch (_: SecurityException) {
+            failedOpen = true
+        }
+    }
 
     fun save(reference: MiauboxdLocalReference?) {
         val current = options ?: return
@@ -175,6 +208,16 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
                                     }
                                 }
                             }
+                        }
+                        TextButton(onClick = ::openInMiauboxd, enabled = !saving) {
+                            Text(stringResource(KMR.strings.miauboxd_reference_open))
+                        }
+                        Text(stringResource(KMR.strings.miauboxd_reference_open_help))
+                        if (failedOpen) {
+                            Text(
+                                stringResource(KMR.strings.miauboxd_reference_open_error),
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         }
                         if (failedSave) {
                             Text(stringResource(KMR.strings.miauboxd_reference_error), color = MaterialTheme.colorScheme.error)

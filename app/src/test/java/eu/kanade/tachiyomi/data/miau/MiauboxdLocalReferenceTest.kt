@@ -26,6 +26,15 @@ class MiauboxdLocalReferenceTest {
     }
 
     @Test
+    fun `handoff contains only a bounded public catalog identity`() {
+        MiauboxdLocalReference(MiauboxdLocalReference.Provider.ANILIST, 42, "Title").handoffId() shouldBe "anilist:manga:42"
+        MiauboxdLocalReference(MiauboxdLocalReference.Provider.MYANIMELIST, 42, "Title").handoffId() shouldBe "mal:manga:42"
+        MiauboxdLocalReference(MiauboxdLocalReference.Provider.KITSU, 42, "Title").handoffId() shouldBe "kitsu:manga:42"
+        MiauboxdLocalReference(MiauboxdLocalReference.Provider.KITSU, 0, "Title").handoffId() shouldBe "miauyomi:lookup"
+        MiauboxdLocalReference(MiauboxdLocalReference.Provider.KITSU, Long.MAX_VALUE, "Title").handoffId() shouldBe "miauyomi:lookup"
+    }
+
+    @Test
     fun `separate accounts and original works even when extension URLs match`() {
         fun key(
             owner: String = "owner-a",

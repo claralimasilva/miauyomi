@@ -19,6 +19,16 @@ internal data class MiauboxdLocalReference(
         KITSU("Kitsu"),
     }
 
+    fun handoffId(): String {
+        if (id !in 1..999_999_999L) return "miauyomi:lookup"
+        val namespace = when (provider) {
+            Provider.ANILIST -> "anilist"
+            Provider.MYANIMELIST -> "mal"
+            Provider.KITSU -> "kitsu"
+        }
+        return "$namespace:manga:$id"
+    }
+
     companion object {
         fun candidates(
             tracks: List<Track>,
