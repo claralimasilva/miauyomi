@@ -215,6 +215,9 @@
     <string name="select_starting_chapter">Selecione o capítulo inicial</string>
     <string name="select_ending_chapter">Selecione o capítulo final</string>
     <string name="pref_download_new_started_only">Somente mangás já iniciados</string>
+    <string name="miauboxd_search_library">Pesquisar na biblioteca</string>
+    <string name="miauboxd_search_error">Não foi possível pesquisar na biblioteca</string>
+    <string name="miauboxd_search_refine">Mais de 50 resultados. Refine a busca para ver outros resultados.</string>
     <string name="miauboxd_monitor">Miauboxd</string>
     <string name="miauboxd_other_monitors">Configurar outros monitoradores</string>
     <string name="miauboxd_reference_pending">A consulta automática à biblioteca Miauboxd ainda está indisponível. Você pode abrir a obra no Miauboxd ou salvar uma referência neste aparelho.</string>
