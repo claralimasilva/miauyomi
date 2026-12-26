@@ -1,5 +1,10 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.7
+- A atualização oficial exibe a porcentagem calculada pelos bytes realmente baixados, quando o tamanho é confiável, e a quantidade baixada quando o total não pode ser confirmado. A verificação do APK continua obrigatória.
+- A notificação de atualização de extensões agora usa o ícone do gatinho do Miauyomi.
+- Procurar no Miauyomi abre diretamente uma obra já salva quando a correspondência local exata é única. Se houver dúvida, mantém a busca editável. Nenhum cadastro, vínculo ou progresso é alterado automaticamente.
+
 ## Miauyomi 2.0.6
 - O download da atualização oficial mostra o progresso quando disponível, sem abrir o navegador.
 - O monitorador Miauboxd destaca uma correspondência individual quando o ID oficial da fonte e a edição são compatíveis; a escolha continua manual em caso de dúvida.

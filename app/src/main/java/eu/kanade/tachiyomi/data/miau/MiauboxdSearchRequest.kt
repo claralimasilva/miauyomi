@@ -96,4 +96,9 @@ internal data class MiauboxdSearchPage<T>(val items: List<T>, val hasMore: Boole
 
 internal fun <T> boundedMiauboxdSearchPage(items: List<T>): MiauboxdSearchPage<T> =
     MiauboxdSearchPage(items.take(MIAUBOXD_SEARCH_RESULT_LIMIT), items.size > MIAUBOXD_SEARCH_RESULT_LIMIT)
+/** Exact local queries return at most two distinct favorite IDs. Never
+ * auto-navigate based on the separate substring search or its first result.
+ */
+internal fun uniqueMiauboxdFavoriteId(matches: List<Long>): Long? =
+    matches.singleOrNull()?.takeIf { it > 0L }
 // KMK <--
