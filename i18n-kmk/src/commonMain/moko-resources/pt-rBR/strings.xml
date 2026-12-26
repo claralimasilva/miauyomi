@@ -219,6 +219,8 @@
     <string name="miauboxd_other_monitors">Configurar outros monitoradores</string>
     <string name="miauboxd_reference_pending">A consulta automática à biblioteca Miauboxd ainda está indisponível. Você pode abrir a obra no Miauboxd ou salvar uma referência neste aparelho.</string>
     <string name="miauboxd_reference_candidates">Escolha um ID dos seus monitoradores existentes.</string>
+    <string name="miauboxd_reference_suggested">Referência de catálogo sugerida</string>
+    <string name="miauboxd_reference_search_manually">Procurar manualmente no Miauboxd</string>
     <string name="miauboxd_reference_empty">Esta obra não tem IDs salvos do AniList, MyAnimeList ou Kitsu.</string>
     <string name="miauboxd_reference_sign_in">Entre na Conta Miau em Ajustes → Dados e armazenamento para salvar uma referência local.</string>
     <string name="miauboxd_reference_open">Abrir no Miauboxd</string>
