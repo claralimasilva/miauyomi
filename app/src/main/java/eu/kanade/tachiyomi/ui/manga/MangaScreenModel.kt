@@ -1914,10 +1914,12 @@ class MangaScreenModel(
                 // SY -->
                 .map { (tracks, supportedTrackers) ->
                     val supportedTrackerTracks = if (!localHandoff &&
-                        (manga.source in mangaDexSourceIds ||
-                            state.mergedData?.manga?.values.orEmpty().any {
-                                it.source in mangaDexSourceIds
-                            })
+                        (
+                            manga.source in mangaDexSourceIds ||
+                                state.mergedData?.manga?.values.orEmpty().any {
+                                    it.source in mangaDexSourceIds
+                                }
+                            )
                     ) {
                         val mdTrack = supportedTrackers.firstOrNull { it is MdList }
                         when {
