@@ -1,0 +1,212 @@
+package eu.kanade.tachiyomi.data.miau
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.Locale
+import java.util.UUID
+
+// KMK -->
+/** Only the exact, bounded, single-work query described by Miauboxd #221. */
+internal sealed interface MiauboxdLookupQuery {
+    data class CatalogId(val value: String) : MiauboxdLookupQuery
+    data class Title(val value: String) : MiauboxdLookupQuery
+
+    companion object {
+        private val qualifiedId = Regex("(anilist|mal|kitsu):manga:[1-9][0-9]{0,11}")
+
+        fun parse(raw: String): MiauboxdLookupQuery? {
+            val value = raw.trim()
+            if (value.any { it.isISOControl() } || value.length !in 3..160) return null
+            if (qualifiedId.matches(value)) return CatalogId(value)
+            if (value.contains(":manga:", ignoreCase = true)) return null
+            return Title(value)
+        }
+
+        fun validId(value: String): Boolean = qualifiedId.matches(value)
+
+        fun normalizedTitle(value: String): String = value.trim()
+            .replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+    }
+}
+
+/** Private candidate projection: no fabricated publishing/personal fields. */
+internal data class MiauboxdWorkCandidate(
+    val recordId: String,
+    val title: String,
+    val author: String? = null,
+    val source: String? = null,
+    val publisher: String? = null,
+    val language: String? = null,
+    val releaseYear: String? = null,
+    val externalIds: List<String> = emptyList(),
+) {
+    fun validFor(query: MiauboxdLookupQuery): Boolean {
+        fun field(value: String?, limit: Int) =
+            value == null || (value.length <= limit && value.none { it.isISOControl() })
+        return recordId.isNotBlank() && field(recordId, 180) &&
+            title.isNotBlank() && field(title, 160) && field(author, 160) &&
+            field(source, 160) && field(publisher, 160) && field(language, 32) &&
+            field(releaseYear, 16) && externalIds.size <= 12 &&
+            externalIds.all { MiauboxdLookupQuery.validId(it) } &&
+            externalIds.distinct().size == externalIds.size &&
+            when (query) {
+                is MiauboxdLookupQuery.CatalogId -> query.value in externalIds
+                is MiauboxdLookupQuery.Title -> MiauboxdLookupQuery.normalizedTitle(title) ==
+                    MiauboxdLookupQuery.normalizedTitle(query.value)
+            }
+    }
+}
+
+/** Local context only; not a wire body or authorization assertion. */
+internal data class MiauboxdSearchScope(
+    val ownerId: String,
+    val storageKey: String,
+    val sessionEpoch: Long,
+    val referenceGeneration: String?,
+    val workKey: String,
+)
+
+internal sealed interface MiauboxdLookupResult {
+    data object Unavailable : MiauboxdLookupResult
+    data class Matches(val candidates: List<MiauboxdWorkCandidate>, val moreCandidates: Boolean) : MiauboxdLookupResult
+}
+
+/** No production implementation until #221/#238 authorization is deployed. */
+internal interface MiauboxdRemoteSearchTransport {
+    suspend fun lookup(scope: MiauboxdSearchScope, query: MiauboxdLookupQuery): MiauboxdLookupResult
+
+    // Synthetic acknowledgement only in this pilot. A future authenticated
+    // client must persist a server receipt under the same work/account scope.
+    suspend fun confirm(
+        scope: MiauboxdSearchScope,
+        selection: MiauboxdWorkCandidate,
+        catalogId: String?,
+    ): UUID?
+}
+
+internal object UnavailableMiauboxdSearchTransport : MiauboxdRemoteSearchTransport {
+    override suspend fun lookup(scope: MiauboxdSearchScope, query: MiauboxdLookupQuery) =
+        MiauboxdLookupResult.Unavailable
+
+    override suspend fun confirm(
+        scope: MiauboxdSearchScope,
+        selection: MiauboxdWorkCandidate,
+        catalogId: String?,
+    ): UUID? = null
+}
+
+internal sealed interface MiauboxdSearchState {
+    data object Ready : MiauboxdSearchState
+    data object Loading : MiauboxdSearchState
+    data object Invalid : MiauboxdSearchState
+    data object Empty : MiauboxdSearchState
+    data object Refine : MiauboxdSearchState
+    data object Unavailable : MiauboxdSearchState
+    data object Failed : MiauboxdSearchState
+    data object Invalidated : MiauboxdSearchState
+    data class Results(
+        val query: MiauboxdLookupQuery,
+        val items: List<MiauboxdWorkCandidate>,
+        val selected: MiauboxdWorkCandidate? = null,
+        val confirming: Boolean = false,
+    ) : MiauboxdSearchState
+
+    // Test transport acknowledgement is not a persisted remote link.
+    data object FixtureAcknowledged : MiauboxdSearchState
+}
+
+/** Main-context coordinator; each UI action replaces the previous generation. */
+internal class MiauboxdSearchCoordinator(
+    private val scope: MiauboxdSearchScope,
+    private val transport: MiauboxdRemoteSearchTransport = UnavailableMiauboxdSearchTransport,
+    private val stillCurrent: suspend () -> Boolean,
+) {
+    private val mutableState = MutableStateFlow<MiauboxdSearchState>(MiauboxdSearchState.Ready)
+    val state = mutableState.asStateFlow()
+    private var generation = 0L
+    private var closed = false
+
+    fun edit() {
+        if (closed) return
+        generation++
+        mutableState.value = MiauboxdSearchState.Ready
+    }
+
+    fun close() {
+        closed = true
+        generation++
+        mutableState.value = MiauboxdSearchState.Invalidated
+    }
+
+    private fun active(token: Long) = !closed && token == generation
+
+    private suspend fun eligible(token: Long): Boolean {
+        if (!active(token)) return false
+        val current = stillCurrent()
+        if (!active(token)) return false
+        if (!current) close()
+        return current
+    }
+
+    suspend fun lookup(raw: String) {
+        if (closed || (mutableState.value as? MiauboxdSearchState.Results)?.confirming == true) return
+        val token = ++generation
+        val query = MiauboxdLookupQuery.parse(raw)
+        if (query == null) {
+            mutableState.value = MiauboxdSearchState.Invalid
+            return
+        }
+        mutableState.value = MiauboxdSearchState.Loading
+        try {
+            if (!eligible(token)) return
+            val result = transport.lookup(scope, query)
+            if (!eligible(token)) return
+            mutableState.value = when (result) {
+                MiauboxdLookupResult.Unavailable -> MiauboxdSearchState.Unavailable
+                is MiauboxdLookupResult.Matches -> when {
+                    result.candidates.size > 5 ||
+                        result.candidates.map { it.recordId }.distinct().size != result.candidates.size ||
+                        result.candidates.any { !it.validFor(query) } -> MiauboxdSearchState.Failed
+                    result.moreCandidates -> MiauboxdSearchState.Refine
+                    result.candidates.isEmpty() -> MiauboxdSearchState.Empty
+                    else -> MiauboxdSearchState.Results(query, result.candidates.map { it.copy(externalIds = it.externalIds.toList()) })
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (active(token)) mutableState.value = MiauboxdSearchState.Failed
+        }
+    }
+
+    fun select(candidate: MiauboxdWorkCandidate) {
+        val results = mutableState.value as? MiauboxdSearchState.Results ?: return
+        if (!closed && !results.confirming && candidate in results.items) {
+            mutableState.value = results.copy(selected = results.items.first { it == candidate })
+        }
+    }
+
+    suspend fun confirm() {
+        val results = mutableState.value as? MiauboxdSearchState.Results ?: return
+        val selected = results.selected ?: return
+        if (closed || results.confirming) return
+        val token = ++generation
+        mutableState.value = results.copy(confirming = true)
+        try {
+            if (!eligible(token)) return
+            val receipt = transport.confirm(scope, selected, (results.query as? MiauboxdLookupQuery.CatalogId)?.value)
+            if (!eligible(token)) return
+            mutableState.value = if (receipt != null) {
+                MiauboxdSearchState.FixtureAcknowledged
+            } else {
+                MiauboxdSearchState.Unavailable
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (active(token)) mutableState.value = MiauboxdSearchState.Failed
+        }
+    }
+}
+// KMK <--

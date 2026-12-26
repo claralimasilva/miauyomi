@@ -244,7 +244,14 @@ data class TrackInfoDialogHomeScreen(
         }
         // KMK -->
         if (showMiauboxdReference) {
-            MiauboxdReferenceDialog(mangaId = mangaId, onDismiss = { showMiauboxdReference = false })
+            MiauboxdReferenceDialog(
+                mangaId = mangaId,
+                onDismiss = { showMiauboxdReference = false },
+                onSearch = {
+                    showMiauboxdReference = false
+                    navigator.push(MiauboxdRemoteSearchScreen(mangaId))
+                },
+            )
         }
         // KMK <--
     }
