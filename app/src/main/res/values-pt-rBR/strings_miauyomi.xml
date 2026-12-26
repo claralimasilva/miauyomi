@@ -16,6 +16,9 @@
     <string name="miauyomi_update_current">Nenhuma versão mais recente disponível.</string>
     <string name="miauyomi_update_download">Baixar APK</string>
     <string name="miauyomi_update_downloading">Baixando e verificando…</string>
+    <string name="miauyomi_update_progress">Baixando APK… %1$d%%</string>
+    <string name="miauyomi_update_verifying">Verificando o APK…</string>
+    <string name="miauyomi_update_cancelled">Download cancelado.</string>
     <string name="miauyomi_update_ready">APK verificado. Na primeira vez, o Android pode pedir permissão para instalar pelo Miauyomi. Depois de permitir, volte aqui e toque em Instalar novamente.</string>
     <string name="miauyomi_update_install">Instalar</string>
     <string name="miauyomi_extension_recheck">Revalidar extensões instaladas</string>
