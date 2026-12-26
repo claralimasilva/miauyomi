@@ -240,7 +240,13 @@ internal object MiauboxdReceiptWire {
         val row = parse(body) as? JsonObject ?: throw IllegalArgumentException("Invalid monitor response")
         require(
             row.keys == setOf(
-                "title", "status", "rating_5", "linked_chapter_reads", "total_chapters", "started_at", "completed_at",
+                "title",
+                "status",
+                "rating_5",
+                "linked_chapter_reads",
+                "total_chapters",
+                "started_at",
+                "completed_at",
             ),
         )
         require(listOf("total_chapters", "started_at", "completed_at").all { row[it] == JsonNull })
@@ -249,12 +255,16 @@ internal object MiauboxdReceiptWire {
         val status = row.optionalString("status")
         require(status == null || status in statuses)
         val rating = row.getValue("rating_5")
-        val rating5 = if (rating == JsonNull) null else {
+        val rating5 = if (rating == JsonNull) {
+            null
+        } else {
             require(rating is JsonPrimitive && !rating.isString)
             requireNotNull(rating.doubleOrNull).also { require(it.isFinite() && it > 0 && it <= 5) }
         }
         val count = row.getValue("linked_chapter_reads")
-        val linkedReads = if (count == JsonNull) null else {
+        val linkedReads = if (count == JsonNull) {
+            null
+        } else {
             require(count is JsonPrimitive && !count.isString)
             requireNotNull(count.intOrNull).also { require(it in 0..100000) }
         }
