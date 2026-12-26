@@ -8,10 +8,12 @@ import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,11 +32,15 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.updater.MiauyomiChangelog
+import eu.kanade.tachiyomi.data.updater.MiauyomiDownloadProgress
 import eu.kanade.tachiyomi.data.updater.MiauyomiPrivateUpdates
 import eu.kanade.tachiyomi.data.updater.MiauyomiVersionFeed
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -54,8 +60,10 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: MiauyomiPrivateUpdates.AccessRequired) {
+                ensureActive()
                 dialog = UpdateDialog.Message(R.string.miauyomi_update_no_access)
             } catch (_: Exception) {
+                ensureActive()
                 dialog = UpdateDialog.Message(R.string.miauyomi_update_error)
             }
         }
@@ -68,7 +76,11 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
 
     fun close() {
         request?.cancel()
-        dialog = null
+        dialog = if (dialog is UpdateDialog.Downloading) {
+            UpdateDialog.Message(R.string.miauyomi_update_cancelled)
+        } else {
+            null
+        }
     }
 
     fun checkNow() {
@@ -149,9 +161,23 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                     when (state) {
                         is UpdateDialog.Available -> stringResource(R.string.miauyomi_update_available, state.asset.tag)
                         is UpdateDialog.Ready -> stringResource(R.string.miauyomi_update_ready)
+                        is UpdateDialog.Downloading -> when (val progress = state.progress) {
+                            is MiauyomiDownloadProgress.Transfer -> progress.percent?.let {
+                                stringResource(R.string.miauyomi_update_progress, it)
+                            } ?: stringResource(R.string.miauyomi_update_downloading)
+                            MiauyomiDownloadProgress.Verifying -> stringResource(R.string.miauyomi_update_verifying)
+                        }
                         is UpdateDialog.Message -> stringResource(state.text)
                     },
                 )
+                if (state is UpdateDialog.Downloading) {
+                    val percent = (state.progress as? MiauyomiDownloadProgress.Transfer)?.percent
+                    if (percent == null) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
                 if (state is UpdateDialog.Available) {
                     Text(stringResource(R.string.miauyomi_changelog_title), style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -165,8 +191,16 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
             when (state) {
                 is UpdateDialog.Available -> TextButton(
                     onClick = {
-                        dialog = UpdateDialog.Message(R.string.miauyomi_update_downloading)
-                        runUpdate { dialog = UpdateDialog.Ready(client.download(state.asset)) }
+                        dialog = UpdateDialog.Downloading(MiauyomiDownloadProgress.Transfer(null))
+                        runUpdate {
+                            dialog = UpdateDialog.Ready(
+                                client.download(state.asset) { progress ->
+                                    withContext(Dispatchers.Main.immediate) {
+                                        dialog = UpdateDialog.Downloading(progress)
+                                    }
+                                },
+                            )
+                        }
                     },
                 ) { Text(stringResource(R.string.miauyomi_update_download)) }
                 is UpdateDialog.Ready -> TextButton(
@@ -187,7 +221,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                         }
                     },
                 ) { Text(stringResource(R.string.miauyomi_update_install)) }
-                is UpdateDialog.Message -> Unit
+                is UpdateDialog.Message, is UpdateDialog.Downloading -> Unit
             }
         },
         dismissButton = {
@@ -199,5 +233,6 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
 private sealed interface UpdateDialog {
     data class Available(val asset: MiauyomiPrivateUpdates.Asset) : UpdateDialog
     data class Ready(val file: File) : UpdateDialog
+    data class Downloading(val progress: MiauyomiDownloadProgress) : UpdateDialog
     data class Message(@param:StringRes val text: Int) : UpdateDialog
 }
