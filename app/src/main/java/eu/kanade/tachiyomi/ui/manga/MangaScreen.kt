@@ -141,6 +141,7 @@ class MangaScreen(
     val fromSource: Boolean = false,
     private val smartSearchConfig: SourcesScreen.SmartSearchConfig? = null,
     private val mangaIds: List<Long> = listOf(mangaId),
+    private val localHandoff: Boolean = false,
 ) : Screen(), AssistContentScreen {
 
     private var assistUrl: String? = null
@@ -189,6 +190,7 @@ class MangaScreen(
                 mangaId = pageMangaId,
                 isFromSource = fromSource,
                 smartSearched = smartSearchConfig != null,
+                localHandoff = localHandoff,
             )
         }
 
