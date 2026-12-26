@@ -1,5 +1,11 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.5
+- Monitorador Miauboxd: selecione uma referência por obra e use Abrir no Miauboxd para localizar ou cadastrar a obra individualmente. A referência fica neste aparelho; a sincronização de capítulos entre os apps ainda não está disponível.
+- Os nomes dos novos backups locais usam Miauyomi, preservando a compatibilidade com arquivos anteriores.
+- Ajustes da identidade visual nas notificações.
+- Preparações internas para backups de bibliotecas grandes; o envio e a restauração pelo S3 ainda não estão habilitados.
+
 ## Miauyomi 2.0.4
 - Os botões de volume passam a usar a mesma rolagem do toque nas zonas de navegação dos webtoons. A animação segue a configuração do leitor e deixa o Android escolher a frequência de atualização da tela.
 
