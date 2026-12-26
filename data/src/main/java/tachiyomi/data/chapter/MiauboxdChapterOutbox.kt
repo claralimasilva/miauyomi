@@ -7,10 +7,21 @@ import java.security.MessageDigest
 import java.util.UUID
 
 // KMK -->
+/** Fixture-only scope; never populated from production auth or stored tokens. */
+internal data class MiauboxdFixtureSession(
+    val ownerId: String,
+    val sessionId: String,
+    val consentEpoch: Long,
+)
+
 /** Called inside the chapter write transaction, before the unread-to-read transition. */
-internal fun Database.enqueueMiauboxdCompletion(chapterId: Long) {
+internal fun Database.enqueueMiauboxdCompletion(chapterId: Long, session: MiauboxdFixtureSession) {
     val outbox = miauboxd_chapter_outboxQueries
-    val completion = outbox.findCompletion(chapterId).executeAsOneOrNull() ?: return
+    val completion = outbox.findCompletion(
+        chapterId = chapterId,
+        ownerId = session.ownerId,
+        consentEpoch = session.consentEpoch,
+    ).executeAsOneOrNull() ?: return
     if (completion.chapter_locator.isBlank()) return
 
     val chapterIdentity = buildJsonArray {
@@ -28,6 +39,7 @@ internal fun Database.enqueueMiauboxdCompletion(chapterId: Long) {
         ownerId = completion.owner_id,
         linkId = completion.link_id,
         editionKey = completion.edition_key,
+        consentEpoch = completion.consent_epoch,
         chapterKey = chapterKey,
         chapterLabel = label.substring(0, label.offsetByCodePoints(0, labelLength)),
     )
@@ -38,6 +50,7 @@ internal data class MiauboxdChapterEvent(
     val ownerId: String,
     val linkId: String,
     val editionKey: String,
+    val consentEpoch: Long,
     val chapterKey: String,
     val chapterLabel: String,
 )
@@ -48,17 +61,24 @@ internal data class MiauboxdChapterEvent(
  * There is no application caller, network transport or scheduler for this candidate.
  */
 internal fun Database.deliverNextSyntheticMiauboxdEvent(
-    ownerId: String,
+    currentSession: () -> MiauboxdFixtureSession?,
     linkId: String,
     editionKey: String,
     receive: (MiauboxdChapterEvent) -> Boolean,
 ): Boolean = transactionWithResult {
+    val session = currentSession() ?: return@transactionWithResult false
     val outbox = miauboxd_chapter_outboxQueries
-    val event = outbox.nextPending(ownerId, linkId, editionKey, ::MiauboxdChapterEvent)
-        .executeAsOneOrNull() ?: return@transactionWithResult false
+    val event = outbox.nextPending(
+        ownerId = session.ownerId,
+        linkId = linkId,
+        editionKey = editionKey,
+        consentEpoch = session.consentEpoch,
+        mapper = ::MiauboxdChapterEvent,
+    ).executeAsOneOrNull() ?: return@transactionWithResult false
+    if (currentSession() != session) return@transactionWithResult false
     // Claim the write before calling the fixture so revocation cannot commit in between.
     outbox.acknowledge(event.eventId)
-    if (!receive(event)) rollback(false)
+    if (!receive(event) || currentSession() != session) rollback(false)
     true
 }
 // KMK <--

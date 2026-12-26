@@ -6,6 +6,7 @@ CREATE TABLE miauboxd_confirmed_link (
     owner_id TEXT NOT NULL,
     link_id TEXT NOT NULL,
     edition_key TEXT NOT NULL,
+    consent_epoch INTEGER NOT NULL CHECK (consent_epoch > 0),
     revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
     UNIQUE(owner_id, link_id)
 );
@@ -16,6 +17,7 @@ CREATE TABLE miauboxd_chapter_event (
     owner_id TEXT NOT NULL,
     link_id TEXT NOT NULL,
     edition_key TEXT NOT NULL,
+    consent_epoch INTEGER NOT NULL CHECK (consent_epoch > 0),
     chapter_key TEXT NOT NULL,
     chapter_label TEXT NOT NULL,
     acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
@@ -23,5 +25,5 @@ CREATE TABLE miauboxd_chapter_event (
 );
 
 CREATE INDEX miauboxd_pending_chapter_events
-ON miauboxd_chapter_event(owner_id, link_id, edition_key, sequence) WHERE acknowledged = 0;
+ON miauboxd_chapter_event(owner_id, link_id, edition_key, consent_epoch, sequence) WHERE acknowledged = 0;
 -- KMK <--
