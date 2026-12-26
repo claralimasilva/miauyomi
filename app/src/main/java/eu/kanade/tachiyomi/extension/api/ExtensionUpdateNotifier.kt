@@ -36,7 +36,7 @@ class ExtensionUpdateNotifier(
                 setContentText(extNames)
                 setStyle(NotificationCompat.BigTextStyle().bigText(extNames))
             }
-            setSmallIcon(R.drawable.ic_extension_24dp)
+            setSmallIcon(R.drawable.ic_miauyomi_notification)
             setColor(ContextCompat.getColor(context, R.color.ic_launcher))
             setLargeIcon(context.miauyomiNotificationArtwork())
             setContentIntent(NotificationReceiver.openExtensionsPendingActivity(context))
