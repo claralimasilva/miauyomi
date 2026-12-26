@@ -48,6 +48,12 @@ internal sealed interface MiauboxdSearchRequest : Serializable {
             return value.trim().takeIf { it.isNotEmpty() }?.let(::Title)
         }
 
+        fun restore(kind: String?, value: String?): MiauboxdSearchRequest? = when (kind) {
+            "title" -> value?.let(::title)
+            "id" -> value?.let(::catalogId)
+            else -> null
+        }
+
         private fun catalogId(value: String): CatalogId? {
             val (namespace, id) = catalogIdPattern.matchEntire(value)?.destructured ?: return null
             val trackerId = when (namespace) {
@@ -60,4 +66,34 @@ internal sealed interface MiauboxdSearchRequest : Serializable {
         }
     }
 }
+
+/** Only one validated, not-yet-consumed request is retained across recreation. */
+internal class MiauboxdSearchInbox {
+    private var pending: MiauboxdSearchRequest? = null
+
+    fun receive(action: String?, data: String?): Boolean {
+        val request = MiauboxdSearchRequest.parse(action, data) ?: return false
+        pending = request
+        return true
+    }
+
+    fun restore(kind: String?, value: String?) {
+        pending = MiauboxdSearchRequest.restore(kind, value)
+    }
+
+    fun savedRequest(): Pair<String, String>? = when (val request = pending) {
+        is MiauboxdSearchRequest.Title -> "title" to request.value
+        is MiauboxdSearchRequest.CatalogId -> "id" to request.value
+        null -> null
+    }
+
+    fun consume(): MiauboxdSearchRequest? = pending.also { pending = null }
+}
+
+internal const val MIAUBOXD_SEARCH_RESULT_LIMIT = 50
+
+internal data class MiauboxdSearchPage<T>(val items: List<T>, val hasMore: Boolean)
+
+internal fun <T> boundedMiauboxdSearchPage(items: List<T>): MiauboxdSearchPage<T> =
+    MiauboxdSearchPage(items.take(MIAUBOXD_SEARCH_RESULT_LIMIT), items.size > MIAUBOXD_SEARCH_RESULT_LIMIT)
 // KMK <--

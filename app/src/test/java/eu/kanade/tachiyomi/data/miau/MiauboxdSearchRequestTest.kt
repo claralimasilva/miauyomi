@@ -74,6 +74,62 @@ class MiauboxdSearchRequestTest {
         ).forEach { id -> parse("id=${id.replace(":", "%3A").replace(" ", "%20")}") shouldBe null }
     }
 
+    @Test
+    fun `cold and warm requests retain only the newest pending search across recreation`() {
+        val inbox = MiauboxdSearchInbox()
+        inbox.receive(MiauboxdSearchRequest.ACTION, "$ROUTE?title=Cold") shouldBe true
+        inbox.receive(MiauboxdSearchRequest.ACTION, "$ROUTE?title=Warm") shouldBe true
+        inbox.receive(MiauboxdSearchRequest.ACTION, "$ROUTE?token=invalid") shouldBe false
+        val saved = requireNotNull(inbox.savedRequest())
+        val recreated = MiauboxdSearchInbox()
+        recreated.restore(saved.first, saved.second)
+        recreated.consume() shouldBe MiauboxdSearchRequest.Title("Warm")
+        recreated.consume() shouldBe null
+        recreated.savedRequest() shouldBe null
+    }
+
+    @Test
+    fun `restored consumed requests cannot be replayed and new warm searches still work`() {
+        val inbox = MiauboxdSearchInbox()
+        inbox.receive(MiauboxdSearchRequest.ACTION, "$ROUTE?id=mal%3Amanga%3A42") shouldBe true
+        val saved = requireNotNull(inbox.savedRequest())
+        val recreated = MiauboxdSearchInbox()
+        recreated.restore(saved.first, saved.second)
+        recreated.consume() shouldBe MiauboxdSearchRequest.CatalogId("mal:manga:42", TrackerManager.MYANIMELIST, 42)
+        val consumed = recreated.savedRequest()
+        val restored = MiauboxdSearchInbox()
+        restored.restore(consumed?.first, consumed?.second)
+        restored.consume() shouldBe null
+        restored.receive(MiauboxdSearchRequest.ACTION, "$ROUTE?title=Next") shouldBe true
+        restored.consume() shouldBe MiauboxdSearchRequest.Title("Next")
+    }
+
+    @Test
+    fun `saved state is revalidated and duplicate pending intents are consumed once`() {
+        val inbox = MiauboxdSearchInbox()
+        inbox.restore("id", "mal:manga:042")
+        inbox.consume() shouldBe null
+        inbox.restore("title", "Invalid\nTitle")
+        inbox.consume() shouldBe null
+        inbox.restore("token", "private")
+        inbox.consume() shouldBe null
+        repeat(2) {
+            inbox.receive(MiauboxdSearchRequest.ACTION, "$ROUTE?title=Same") shouldBe true
+        }
+        inbox.consume() shouldBe MiauboxdSearchRequest.Title("Same")
+        inbox.consume() shouldBe null
+    }
+
+    @Test
+    fun `bounded candidates preserve order and explicitly indicate refinement`() {
+        val exact = boundedMiauboxdSearchPage((1..50).toList())
+        exact.items shouldBe (1..50).toList()
+        exact.hasMore shouldBe false
+        val broad = boundedMiauboxdSearchPage((1..51).toList())
+        broad.items shouldBe (1..50).toList()
+        broad.hasMore shouldBe true
+    }
+
     private fun parse(query: String) = MiauboxdSearchRequest.parse(MiauboxdSearchRequest.ACTION, "$ROUTE?$query")
 
     private companion object {

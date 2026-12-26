@@ -81,6 +81,7 @@ import eu.kanade.tachiyomi.data.coil.MangaCoverMetadata
 import eu.kanade.tachiyomi.data.connections.discord.DiscordRPCService
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
+import eu.kanade.tachiyomi.data.miau.MiauboxdSearchInbox
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchRequest
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.updater.AppUpdateJob
@@ -163,7 +164,10 @@ class MainActivity : BaseActivity() {
     private var navigator: Navigator? = null
 
     // KMK -->
-    private var pendingMiauboxdSearch: MiauboxdSearchRequest? = null
+    private val miauboxdSearchInbox = MiauboxdSearchInbox()
+
+    private val miauboxdSearchKindKey = "miauboxd.search.pending.kind"
+    private val miauboxdSearchValueKey = "miauboxd.search.pending.value"
     // KMK <--
 
     // AM (CONNECTIONS) -->
@@ -202,6 +206,17 @@ class MainActivity : BaseActivity() {
         val splashScreen = if (isLaunch) installSplashScreen() else null
 
         super.onCreate(savedInstanceState)
+
+        // Keep only validated pending fields in the saved Activity state.
+        // Never replay the original Intent when a consumed screen is restored.
+        if (savedInstanceState == null) {
+            miauboxdSearchInbox.receive(intent.action, intent.dataString)
+        } else {
+            miauboxdSearchInbox.restore(
+                savedInstanceState.getString(miauboxdSearchKindKey),
+                savedInstanceState.getString(miauboxdSearchValueKey),
+            )
+        }
 
         val didMigration = if (isLaunch) {
             Migrator.awaitAndRelease()
@@ -271,11 +286,15 @@ class MainActivity : BaseActivity() {
                     this@MainActivity.navigator = navigator
                     // KMK -->
                     // Set start screen
-                    if (isLaunch) handleIntentAction(intent, navigator)
+                    if (isLaunch) {
+                        if (intent.action == MiauboxdSearchRequest.ACTION) {
+                            ready = true
+                        } else {
+                            handleIntentAction(intent, navigator)
+                        }
+                    }
 
-                    val pendingSearch = pendingMiauboxdSearch
-                    pendingMiauboxdSearch = null
-                    pendingSearch?.let { openMiauboxdSearch(navigator, it) }
+                    miauboxdSearchInbox.consume()?.let { openMiauboxdSearch(navigator, it) }
                     // KMK <--
 
                     if (isLaunch) {
@@ -457,13 +476,20 @@ class MainActivity : BaseActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == MiauboxdSearchRequest.ACTION) {
-            val search = MiauboxdSearchRequest.parse(intent.action, intent.dataString) ?: return
-            val currentNavigator = navigator
-            if (currentNavigator == null) {
-                pendingMiauboxdSearch = search
-            } else {
-                openMiauboxdSearch(currentNavigator, search)
+            if (!miauboxdSearchInbox.receive(intent.action, intent.dataString)) return
+            navigator?.let { currentNavigator ->
+                miauboxdSearchInbox.consume()?.let { openMiauboxdSearch(currentNavigator, it) }
             }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.remove(miauboxdSearchKindKey)
+        outState.remove(miauboxdSearchValueKey)
+        miauboxdSearchInbox.savedRequest()?.let { (kind, value) ->
+            outState.putString(miauboxdSearchKindKey, kind)
+            outState.putString(miauboxdSearchValueKey, value)
         }
     }
 
@@ -640,7 +666,9 @@ class MainActivity : BaseActivity() {
     private fun handleIntentAction(intent: Intent, navigator: Navigator): Boolean {
         // KMK -->
         if (intent.action == MiauboxdSearchRequest.ACTION) {
-            MiauboxdSearchRequest.parse(intent.action, intent.dataString)?.let { openMiauboxdSearch(navigator, it) }
+            if (miauboxdSearchInbox.receive(intent.action, intent.dataString)) {
+                miauboxdSearchInbox.consume()?.let { openMiauboxdSearch(navigator, it) }
+            }
             ready = true
             return true
         }

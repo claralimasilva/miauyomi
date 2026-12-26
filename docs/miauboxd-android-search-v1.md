@@ -50,9 +50,14 @@ monitoradores já salvos no dispositivo. Ao editar o texto, a consulta passa
 a buscar por título. Por título, a busca procura trechos literais nos títulos
 salvos, com a comparação de maiúsculas/minúsculas ASCII do SQLite.
 
-A tela mostra obras já salvas na biblioteca. Cada resultado pode ser
+A tela mostra obras já salvas na biblioteca. Cada consulta devolve no máximo
+50 resultados visíveis; a 51ª linha serve apenas para avisar que há mais
+resultados e pedir que a pessoa refine a busca. Cada resultado pode ser
 selecionado para visualizar os detalhes locais em modo de leitura, inclusive
-quando há várias ocorrências do mesmo título ou ID. A busca funciona offline
+quando há várias ocorrências do mesmo título ou ID. Apenas a solicitação
+validada ainda não consumida é retida no estado da Activity para recriação
+(e não em preferências, banco de dados ou rede). Uma solicitação já consumida
+não é reaplicada ao restaurar a Activity. A busca funciona offline
 e não devolve resultados ao Miauboxd. O retorno `true` do canal indica
 apenas que o Android aceitou o envio. Se o Intent não puder ser enviado,
 mantenha o aviso de indisponibilidade do #239. Use apenas o pacote indicado e

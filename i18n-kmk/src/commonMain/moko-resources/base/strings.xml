@@ -250,6 +250,7 @@
     <string name="pref_download_new_started_only">Only started manga</string>
     <string name="miauboxd_search_library">Search your library</string>
     <string name="miauboxd_search_error">Could not search your library</string>
+    <string name="miauboxd_search_refine">More than 50 matches. Refine your search to see more results.</string>
     <string name="miauboxd_monitor">Miauboxd</string>
     <string name="miauboxd_other_monitors">Set up other trackers</string>
     <string name="miauboxd_reference_pending">Automatic Miauboxd library lookup is not connected yet. You can open the work in Miauboxd or save a reference on this device.</string>

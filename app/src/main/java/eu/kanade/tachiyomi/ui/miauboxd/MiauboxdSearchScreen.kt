@@ -29,6 +29,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchRequest
+import eu.kanade.tachiyomi.data.miau.boundedMiauboxdSearchPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import tachiyomi.data.DatabaseHandler
@@ -112,7 +113,16 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
                 text = stringResource(MR.strings.no_results_found),
                 modifier = Modifier.padding(16.dp),
             )
-            else -> CandidateList(candidates)
+            else -> {
+                val page = boundedMiauboxdSearchPage(candidates)
+                if (page.hasMore) {
+                    Text(
+                        text = stringResource(KMR.strings.miauboxd_search_refine),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                CandidateList(page.items)
+            }
         }
     }
 
