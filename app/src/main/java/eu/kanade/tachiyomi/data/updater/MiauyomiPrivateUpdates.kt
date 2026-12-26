@@ -9,13 +9,20 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.FileProvider
 import eu.kanade.tachiyomi.BuildConfig
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicReference
 
 internal const val MIAUYOMI_RELEASES_URL = "https://github.com/claralimasilva/miauyomi-downloads/releases"
 
@@ -88,34 +95,67 @@ internal class MiauyomiPrivateUpdates(
         throw AccessRequired()
     }
 
-    suspend fun download(asset: Asset): File = withContext(Dispatchers.IO) {
-        val file = File.createTempFile("miauyomi-update-", ".apk", context.cacheDir)
-        try {
-            val request = Request.Builder().url(miauyomiPublicAssetUrl(asset.repository, asset.tag)).build()
-            http.newCall(request).execute().use { response ->
-                if (response.isRedirect) {
-                    val url = checkNotNull(response.header("Location"))
-                    val request = Request.Builder().url(url).build()
-                    require(
-                        request.url.isHttps &&
-                            request.url.port == 443 &&
-                            request.url.host in setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com") &&
-                            request.url.username.isEmpty() && request.url.password.isEmpty(),
-                    )
-                    // Never forward GitHub authorization to storage.
-                    http.newCall(request).execute().use { storage ->
-                        check(storage.isSuccessful)
-                        saveVerifiedBytes(checkNotNull(storage.body), file, asset)
+    suspend fun download(
+        asset: Asset,
+        onProgress: suspend (MiauyomiDownloadProgress) -> Unit = {},
+    ): File {
+        var temporary: File? = null
+        return try {
+            coroutineScope {
+                val activeCall = AtomicReference<Call?>()
+                // Cancellation must interrupt a blocked read/execute, not just the next
+                // UI update. The watcher stays alive across the official CDN redirect.
+                val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        activeCall.getAndSet(null)?.cancel()
                     }
-                } else {
-                    check(response.isSuccessful)
-                    saveVerifiedBytes(checkNotNull(response.body), file, asset)
+                }
+                suspend fun execute(request: Request): okhttp3.Response {
+                    currentCoroutineContext().ensureActive()
+                    val call = http.newCall(request)
+                    activeCall.set(call)
+                    currentCoroutineContext().ensureActive()
+                    return call.execute()
+                }
+                try {
+                    withContext(Dispatchers.IO) {
+                        val file = File.createTempFile("miauyomi-update-", ".apk", context.cacheDir)
+                        temporary = file
+                        val request = Request.Builder().url(miauyomiPublicAssetUrl(asset.repository, asset.tag)).build()
+                        execute(request).use { response ->
+                            if (response.isRedirect) {
+                                val url = checkNotNull(response.header("Location"))
+                                val request = Request.Builder().url(url).build()
+                                require(
+                                    request.url.isHttps &&
+                                        request.url.port == 443 &&
+                                        request.url.host in setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com") &&
+                                        request.url.username.isEmpty() && request.url.password.isEmpty(),
+                                )
+                                // Never forward GitHub authorization to storage.
+                                execute(request).use { storage ->
+                                    check(storage.isSuccessful)
+                                    saveVerifiedBytes(checkNotNull(storage.body), file, asset, onProgress)
+                                }
+                            } else {
+                                check(response.isSuccessful)
+                                saveVerifiedBytes(checkNotNull(response.body), file, asset, onProgress)
+                            }
+                        }
+                        currentCoroutineContext().ensureActive()
+                        onProgress(MiauyomiDownloadProgress.Verifying)
+                        checkPackage(file, asset.versionCode)
+                        currentCoroutineContext().ensureActive()
+                        file
+                    }
+                } finally {
+                    watcher.cancel()
                 }
             }
-            checkPackage(file, asset.versionCode)
-            file
         } catch (e: Exception) {
-            file.delete()
+            temporary?.delete()
             throw e
         }
     }
@@ -126,24 +166,17 @@ internal class MiauyomiPrivateUpdates(
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-    private fun saveVerifiedBytes(body: okhttp3.ResponseBody, file: File, asset: Asset) {
-        val digest = MessageDigest.getInstance("SHA-256")
-        var count = 0L
+    private suspend fun saveVerifiedBytes(
+        body: okhttp3.ResponseBody,
+        file: File,
+        asset: Asset,
+        onProgress: suspend (MiauyomiDownloadProgress) -> Unit,
+    ) {
         body.byteStream().use { input ->
             file.outputStream().use { out ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n == -1) break
-                    count += n
-                    require(count <= asset.length)
-                    digest.update(buffer, 0, n)
-                    out.write(buffer, 0, n)
-                }
+                copyMiauyomiVerifiedBytes(input, out, asset.length, asset.digest, body.contentLength(), onProgress)
             }
         }
-        require(count == asset.length)
-        require(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == asset.digest)
     }
 
     @Suppress("DEPRECATION")

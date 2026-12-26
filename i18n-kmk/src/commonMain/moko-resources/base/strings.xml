@@ -255,6 +255,8 @@
     <string name="miauboxd_other_monitors">Set up other trackers</string>
     <string name="miauboxd_reference_pending">Automatic Miauboxd library lookup is not connected yet. You can open the work in Miauboxd or save a reference on this device.</string>
     <string name="miauboxd_reference_candidates">Choose an ID from your existing trackers.</string>
+    <string name="miauboxd_reference_suggested">Suggested catalog reference</string>
+    <string name="miauboxd_reference_search_manually">Search manually in Miauboxd</string>
     <string name="miauboxd_reference_empty">This title has no saved AniList, MyAnimeList or Kitsu IDs.</string>
     <string name="miauboxd_reference_sign_in">Sign in to your Miau Account in Settings → Data and storage to save a local reference.</string>
     <string name="miauboxd_reference_open">Open in Miauboxd</string>
