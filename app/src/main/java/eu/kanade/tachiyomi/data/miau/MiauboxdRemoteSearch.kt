@@ -3,8 +3,8 @@ package eu.kanade.tachiyomi.data.miau
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.time.Instant
 import java.util.Locale
-import java.util.UUID
 
 // KMK -->
 /** Only the exact, bounded, single-work query described by Miauboxd #221. */
@@ -69,20 +69,19 @@ internal data class MiauboxdSearchScope(
 
 internal sealed interface MiauboxdLookupResult {
     data object Unavailable : MiauboxdLookupResult
-    data class Matches(val candidates: List<MiauboxdWorkCandidate>, val moreCandidates: Boolean) : MiauboxdLookupResult
+    data class Matches(val candidates: List<MiauboxdReceiptCandidate>, val moreCandidates: Boolean) : MiauboxdLookupResult
 }
 
-/** No production implementation until #221/#238 authorization is deployed. */
+/** No production implementation until the #240 authority is proved and deployed. */
 internal interface MiauboxdRemoteSearchTransport {
     suspend fun lookup(scope: MiauboxdSearchScope, query: MiauboxdLookupQuery): MiauboxdLookupResult
 
-    // Synthetic acknowledgement only in this pilot. A future authenticated
-    // client must persist a server receipt under the same work/account scope.
+    // #240: the only confirmation proof is the selected short-lived receipt.
+    // No client-assembled record/title fields or v1 fallback.
     suspend fun confirm(
         scope: MiauboxdSearchScope,
-        selection: MiauboxdWorkCandidate,
-        catalogId: String?,
-    ): UUID?
+        receipt: MiauboxdSelectionReceipt,
+    ): MiauboxdConfirmResult
 }
 
 internal object UnavailableMiauboxdSearchTransport : MiauboxdRemoteSearchTransport {
@@ -91,9 +90,8 @@ internal object UnavailableMiauboxdSearchTransport : MiauboxdRemoteSearchTranspo
 
     override suspend fun confirm(
         scope: MiauboxdSearchScope,
-        selection: MiauboxdWorkCandidate,
-        catalogId: String?,
-    ): UUID? = null
+        receipt: MiauboxdSelectionReceipt,
+    ) = MiauboxdConfirmResult.Unavailable
 }
 
 internal sealed interface MiauboxdSearchState {
@@ -120,22 +118,26 @@ internal sealed interface MiauboxdSearchState {
 internal class MiauboxdSearchCoordinator(
     private val scope: MiauboxdSearchScope,
     private val transport: MiauboxdRemoteSearchTransport = UnavailableMiauboxdSearchTransport,
+    private val now: () -> Instant = Instant::now,
     private val stillCurrent: suspend () -> Boolean,
 ) {
     private val mutableState = MutableStateFlow<MiauboxdSearchState>(MiauboxdSearchState.Ready)
     val state = mutableState.asStateFlow()
     private var generation = 0L
     private var closed = false
+    private var receipts = emptyMap<String, MiauboxdSelectionReceipt>()
 
     fun edit() {
         if (closed) return
         generation++
+        receipts = emptyMap()
         mutableState.value = MiauboxdSearchState.Ready
     }
 
     fun close() {
         closed = true
         generation++
+        receipts = emptyMap()
         mutableState.value = MiauboxdSearchState.Invalidated
     }
 
@@ -149,11 +151,17 @@ internal class MiauboxdSearchCoordinator(
         return current
     }
 
+    private fun hasDuplicateReceipts(candidates: List<MiauboxdReceiptCandidate>): Boolean {
+        val proofs = candidates.mapNotNull { it.receipt }
+        return proofs.indices.any { i -> (0 until i).any { j -> proofs[i].sameToken(proofs[j]) } }
+    }
+
     suspend fun lookup(raw: String) {
         if (closed || (mutableState.value as? MiauboxdSearchState.Results)?.confirming == true) return
         val token = ++generation
+        receipts = emptyMap()
         val query = MiauboxdLookupQuery.parse(raw)
-        if (query == null) {
+        if (query == null || !MiauboxdReceiptWire.validScope(scope)) {
             mutableState.value = MiauboxdSearchState.Invalid
             return
         }
@@ -166,17 +174,30 @@ internal class MiauboxdSearchCoordinator(
                 MiauboxdLookupResult.Unavailable -> MiauboxdSearchState.Unavailable
                 is MiauboxdLookupResult.Matches -> when {
                     result.candidates.size > 5 ||
-                        result.candidates.map { it.recordId }.distinct().size != result.candidates.size ||
-                        result.candidates.any { !it.validFor(query) } -> MiauboxdSearchState.Failed
+                        result.candidates.map { it.candidate.recordId }.distinct().size != result.candidates.size ||
+                        result.candidates.any { !it.candidate.validFor(query) } ||
+                        hasDuplicateReceipts(result.candidates) -> MiauboxdSearchState.Failed
                     result.moreCandidates -> MiauboxdSearchState.Refine
                     result.candidates.isEmpty() -> MiauboxdSearchState.Empty
-                    else -> MiauboxdSearchState.Results(query, result.candidates.map { it.copy(externalIds = it.externalIds.toList()) })
+                    result.candidates.any { it.receipt?.validAt(now(), scope) != true } ->
+                        MiauboxdSearchState.Refine
+                    else -> {
+                        receipts = result.candidates.associate { it.candidate.recordId to requireNotNull(it.receipt) }
+                        MiauboxdSearchState.Results(
+                            query,
+                            result.candidates.map { it.candidate.copy(externalIds = it.candidate.externalIds.toList()) },
+                        )
+                    }
                 }
             }
         } catch (e: CancellationException) {
+            if (active(token)) close()
             throw e
         } catch (_: Exception) {
-            if (active(token)) mutableState.value = MiauboxdSearchState.Failed
+            if (active(token)) {
+                receipts = emptyMap()
+                mutableState.value = MiauboxdSearchState.Failed
+            }
         }
     }
 
@@ -191,21 +212,61 @@ internal class MiauboxdSearchCoordinator(
         val results = mutableState.value as? MiauboxdSearchState.Results ?: return
         val selected = results.selected ?: return
         if (closed || results.confirming) return
+        val receipt = receipts[selected.recordId]
+        if (receipt == null || !receipt.validAt(now(), scope)) {
+            receipts = emptyMap()
+            mutableState.value = MiauboxdSearchState.Refine
+            return
+        }
         val token = ++generation
         mutableState.value = results.copy(confirming = true)
         try {
             if (!eligible(token)) return
-            val receipt = transport.confirm(scope, selected, (results.query as? MiauboxdLookupQuery.CatalogId)?.value)
+            if (!receipt.validAt(now(), scope)) {
+                receipts = emptyMap()
+                mutableState.value = MiauboxdSearchState.Refine
+                return
+            }
+            val response = transport.confirm(scope, receipt)
             if (!eligible(token)) return
-            mutableState.value = if (receipt != null) {
-                MiauboxdSearchState.FixtureAcknowledged
-            } else {
-                MiauboxdSearchState.Unavailable
+            mutableState.value = when (response) {
+                is MiauboxdConfirmResult.Acknowledged -> {
+                    receipts = emptyMap()
+                    // Still fixture-only: never persist/display a real link.
+                    MiauboxdSearchState.FixtureAcknowledged
+                }
+                MiauboxdConfirmResult.Retryable -> {
+                    if (receipt.validAt(now(), scope)) {
+                        // An uncertain reply may already have committed. Keep
+                        // only the same candidate/receipt for an explicit retry.
+                        receipts = mapOf(selected.recordId to receipt)
+                        results.copy(items = listOf(selected), confirming = false)
+                    } else {
+                        receipts = emptyMap()
+                        MiauboxdSearchState.Refine
+                    }
+                }
+                MiauboxdConfirmResult.Conflict -> {
+                    receipts = emptyMap()
+                    MiauboxdSearchState.Refine
+                }
+                MiauboxdConfirmResult.Unavailable -> {
+                    receipts = emptyMap()
+                    MiauboxdSearchState.Unavailable
+                }
+                MiauboxdConfirmResult.Invalid -> {
+                    receipts = emptyMap()
+                    MiauboxdSearchState.Failed
+                }
             }
         } catch (e: CancellationException) {
+            if (active(token)) close()
             throw e
         } catch (_: Exception) {
-            if (active(token)) mutableState.value = MiauboxdSearchState.Failed
+            if (active(token)) {
+                receipts = emptyMap()
+                mutableState.value = MiauboxdSearchState.Failed
+            }
         }
     }
 }
