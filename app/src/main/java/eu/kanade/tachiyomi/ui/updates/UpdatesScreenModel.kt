@@ -290,6 +290,9 @@ class UpdatesScreenModel(
                 chapters = updates
                     .mapNotNull { getChapter.await(it.update.chapterId) }
                     .toTypedArray(),
+                // KMK -->
+                recordIndividualCompletions = true,
+                // KMK <--
             )
         }
         toggleAllSelection(false)

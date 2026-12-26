@@ -1,0 +1,63 @@
+-- KMK -->
+CREATE TABLE miauboxd_confirmed_link (
+    manga_id INTEGER NOT NULL PRIMARY KEY REFERENCES mangas(_id) ON DELETE CASCADE,
+    source_id INTEGER NOT NULL,
+    work_locator TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    link_id TEXT NOT NULL,
+    edition_key TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
+    UNIQUE(owner_id, link_id)
+);
+
+CREATE TABLE miauboxd_chapter_event (
+    sequence INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE,
+    owner_id TEXT NOT NULL,
+    link_id TEXT NOT NULL,
+    edition_key TEXT NOT NULL,
+    chapter_key TEXT NOT NULL,
+    chapter_label TEXT NOT NULL,
+    acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+    UNIQUE(owner_id, link_id, edition_key, chapter_key)
+);
+
+CREATE INDEX miauboxd_pending_chapter_events
+ON miauboxd_chapter_event(owner_id, link_id, edition_key, sequence) WHERE acknowledged = 0;
+
+findCompletion:
+SELECT link.owner_id, link.link_id, link.edition_key, link.source_id, link.work_locator,
+       chapter.url AS chapter_locator, chapter.name AS chapter_label
+FROM chapters AS chapter
+JOIN mangas AS manga ON manga._id = chapter.manga_id
+JOIN miauboxd_confirmed_link AS link ON link.manga_id = manga._id
+WHERE chapter._id = :chapterId
+  AND chapter.read = 0
+  AND link.source_id = manga.source AND link.work_locator = manga.url
+  AND link.revoked = 0;
+
+enqueue:
+INSERT INTO miauboxd_chapter_event(event_id, owner_id, link_id, edition_key, chapter_key, chapter_label)
+VALUES (:eventId, :ownerId, :linkId, :editionKey, :chapterKey, :chapterLabel)
+ON CONFLICT(owner_id, link_id, edition_key, chapter_key) DO NOTHING;
+
+nextPending:
+SELECT event.event_id, event.owner_id, event.link_id, event.edition_key,
+       event.chapter_key, event.chapter_label
+FROM miauboxd_chapter_event AS event
+JOIN miauboxd_confirmed_link AS link
+    ON link.owner_id = event.owner_id AND link.link_id = event.link_id AND link.edition_key = event.edition_key
+JOIN mangas AS manga
+    ON manga._id = link.manga_id AND manga.source = link.source_id AND manga.url = link.work_locator
+WHERE event.owner_id = :ownerId AND event.link_id = :linkId AND event.edition_key = :editionKey
+  AND event.acknowledged = 0 AND link.revoked = 0
+ORDER BY event.sequence
+LIMIT 1;
+
+revoke:
+UPDATE miauboxd_confirmed_link SET revoked = 1
+WHERE owner_id = :ownerId AND link_id = :linkId AND edition_key = :editionKey;
+
+acknowledge:
+UPDATE miauboxd_chapter_event SET acknowledged = 1 WHERE event_id = :eventId;
+-- KMK <--

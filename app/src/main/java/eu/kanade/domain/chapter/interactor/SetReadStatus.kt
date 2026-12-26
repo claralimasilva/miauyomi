@@ -28,14 +28,6 @@ class SetReadStatus(
     // SY <--
 ) {
 
-    private val mapper = { chapter: Chapter, read: Boolean ->
-        ChapterUpdate(
-            read = read,
-            lastPageRead = if (!read) 0 else null,
-            id = chapter.id,
-        )
-    }
-
     /**
      * Mark chapters as read/unread, also delete downloaded chapters if 'After manually marked as read' is set.
      *
@@ -54,6 +46,7 @@ class SetReadStatus(
         vararg chapters: Chapter,
         // KMK -->
         manually: Boolean = true,
+        recordIndividualCompletions: Boolean = false,
         // KMK <--
     ): Result = withNonCancellableContext {
         val chaptersToUpdate = chapters.filter {
@@ -68,7 +61,16 @@ class SetReadStatus(
 
         try {
             chapterRepository.updateAll(
-                chaptersToUpdate.map { mapper(it, read) },
+                // KMK -->
+                chaptersToUpdate.map { chapter ->
+                    ChapterUpdate(
+                        read = read,
+                        lastPageRead = if (!read) 0 else null,
+                        id = chapter.id,
+                        userCompletedChapter = manually && read && recordIndividualCompletions,
+                    )
+                },
+                // KMK <--
             )
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)

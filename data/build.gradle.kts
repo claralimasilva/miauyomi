@@ -39,4 +39,9 @@ dependencies {
     implementation(kotlinx.serialization.protobuf)
 
     api(libs.bundles.sqldelight)
+
+    // KMK -->
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.sqldelight.sqlite.driver)
+    // KMK <--
 }

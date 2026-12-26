@@ -67,6 +67,11 @@ class ChapterRepositoryImpl(
     private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
         handler.await(inTransaction = true) {
             chapterUpdates.forEach { chapterUpdate ->
+                // KMK -->
+                if (chapterUpdate.userCompletedChapter && chapterUpdate.read == true) {
+                    enqueueMiauboxdCompletion(chapterUpdate.id)
+                }
+                // KMK <--
                 chaptersQueries.update(
                     mangaId = chapterUpdate.mangaId,
                     url = chapterUpdate.url,
