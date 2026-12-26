@@ -47,7 +47,11 @@ class MiauyomiDownloadProgressTest {
         )) {
             val result = runCatching {
                 copyMiauyomiVerifiedBytes(
-                    ByteArrayInputStream(input), ByteArrayOutputStream(), length, expectedDigest, -1L,
+                    ByteArrayInputStream(input),
+                    ByteArrayOutputStream(),
+                    length,
+                    expectedDigest,
+                    -1L,
                 ) {}
             }
             (result.exceptionOrNull() is IllegalArgumentException) shouldBe true
