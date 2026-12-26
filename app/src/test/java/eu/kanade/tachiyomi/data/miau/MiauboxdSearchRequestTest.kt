@@ -130,6 +130,15 @@ class MiauboxdSearchRequestTest {
         broad.hasMore shouldBe true
     }
 
+    @Test
+    fun `only a single proven local favorite can navigate directly`() {
+        uniqueMiauboxdFavoriteId(emptyList()) shouldBe null
+        uniqueMiauboxdFavoriteId(listOf(42L)) shouldBe 42L
+        uniqueMiauboxdFavoriteId(listOf(42L, 43L)) shouldBe null
+        uniqueMiauboxdFavoriteId(listOf(42L, 42L)) shouldBe null
+        uniqueMiauboxdFavoriteId(listOf(0L)) shouldBe null
+    }
+
     private fun parse(query: String) = MiauboxdSearchRequest.parse(MiauboxdSearchRequest.ACTION, "$ROUTE?$query")
 
     private companion object {

@@ -66,3 +66,30 @@ não monte Intent para navegador, seletor de apps ou lojas.
 A ação `open` de #239 permanece fora deste contrato. IDs de catálogo são
 chaves de busca e não autorizam abrir uma obra específica, criar ou vincular
 registros, nem gravar progresso.
+
+
+## Navegação local direta
+
+A rota v1 continua igual. Uma tentativa local inicial usa somente consulta
+exata e limitada a duas fichas favoritas distintas. Por ID, exige namespace
+e ID confirmados no tracker local e rejeita dados contraditórios no mesmo
+tracker. Por título, usa igualdade de texto após trim e lower ASCII do
+SQLite (sem fuzzy, transliteração de Unicode, remoção de volume/edição,
+inferência de aliases ou correspondência parcial). Ausência, duplicidade,
+erro ou contexto de navegação obsoleto mantêm a busca editável existente.
+A correspondência de título não é prova de identidade/edição e serve
+somente a navegação reversível. Nenhum vínculo é inferido.
+
+Em correspondência única abre MangaScreen da ficha existente, com
+`localHandoff` para impedir atualização automática de capítulos/detalhes,
+sincronização de trackers, auto-registro MangaDex, busca relacionada,
+prévias de páginas e redirecionamento automático de galeria. A imagem da
+ficha continua pelo fluxo normal, e ações explícitas de leitura ou
+atualização continuam disponíveis. Sem criação, favoritação, progresso
+automático, consultas de catálogo ou envio de biblioteca. Nenhuma conta
+real foi consultada.
+
+A regra de unicidade tem teste Kotlin; o SQL real tem fixture descartável
+`python scripts/qa/test_miauboxd_local_match.py`. Validar ainda chegada
+fria/quente, título único/duplicado/ausente, edição distinta e retorno
+ao app no Android físico.

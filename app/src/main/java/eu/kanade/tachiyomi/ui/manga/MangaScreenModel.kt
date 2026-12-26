@@ -179,6 +179,8 @@ class MangaScreenModel(
     /** If it is opened from Source then it will auto expand the manga description */
     private val isFromSource: Boolean,
     private val smartSearched: Boolean,
+    // Local external handoff opens a saved work without automatic source or tracker updates.
+    private val localHandoff: Boolean = false,
     // SY <--
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
     private val trackPreferences: TrackPreferences = Injekt.get(),
@@ -324,7 +326,7 @@ class MangaScreenModel(
                     }
                 }
                 .onEach { (manga, chapters) ->
-                    if (chapters.isNotEmpty() &&
+                    if (!localHandoff && chapters.isNotEmpty() &&
                         manga.isEhBasedManga() &&
                         DebugToggles.ENABLE_EXH_ROOT_REDIRECT.enabled
                     ) {
@@ -452,12 +454,12 @@ class MangaScreenModel(
             val meta = getFlatMetadata.await(mangaId)
             // SY <--
 
-            if (!manga.favorite) {
+            if (!localHandoff && !manga.favorite) {
                 setMangaDefaultChapterFlags.await(manga)
             }
 
-            val needRefreshInfo = !manga.initialized
-            val needRefreshChapter = chapters.isEmpty()
+            val needRefreshInfo = !localHandoff && !manga.initialized
+            val needRefreshChapter = !localHandoff && chapters.isEmpty()
 
             // Show what we have earlier
             mutableState.update {
@@ -486,7 +488,7 @@ class MangaScreenModel(
                     showMergeWithAnother = smartSearched,
                     mergedData = mergedData,
                     meta = raiseMetadata(meta, source),
-                    pagePreviewsState = if (source.getMainSource() is PagePreviewSource) {
+                    pagePreviewsState = if (!localHandoff && source.getMainSource() is PagePreviewSource) {
                         getPagePreviews(manga, source)
                         PagePreviewState.Loading
                     } else {
@@ -514,8 +516,10 @@ class MangaScreenModel(
                     )
                 }
                 // KMK -->
-                launch { syncTrackers() }
-                launch { fetchRelatedMangasFromSource() }
+                if (!localHandoff) {
+                    launch { syncTrackers() }
+                    launch { fetchRelatedMangasFromSource() }
+                }
                 // KMK <--
             }
 
@@ -1909,10 +1913,11 @@ class MangaScreenModel(
             }
                 // SY -->
                 .map { (tracks, supportedTrackers) ->
-                    val supportedTrackerTracks = if (manga.source in mangaDexSourceIds ||
-                        state.mergedData?.manga?.values.orEmpty().any {
-                            it.source in mangaDexSourceIds
-                        }
+                    val supportedTrackerTracks = if (!localHandoff &&
+                        (manga.source in mangaDexSourceIds ||
+                            state.mergedData?.manga?.values.orEmpty().any {
+                                it.source in mangaDexSourceIds
+                            })
                     ) {
                         val mdTrack = supportedTrackers.firstOrNull { it is MdList }
                         when {
