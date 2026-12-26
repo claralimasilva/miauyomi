@@ -26,6 +26,58 @@ class MiauboxdLocalReferenceTest {
     }
 
     @Test
+    fun `suggest one verified catalog ID with the same full title`() {
+        val officialTracks = listOf(
+            track(TrackerManager.ANILIST, 42).copy(remoteUrl = "https://anilist.co/manga/42"),
+            track(TrackerManager.MYANIMELIST, 42).copy(remoteUrl = "https://myanimelist.net/manga/42"),
+            track(TrackerManager.KITSU, 42).copy(remoteUrl = "https://kitsu.app/manga/42"),
+        )
+
+        officialTracks.zip(listOf("anilist", "mal", "kitsu")).forEach { (official, namespace) ->
+            val responses = listOf(official, official.copy(id = 2), track(TrackerManager.KAVITA, 42))
+            MiauboxdLocalReference.suggestedCandidate(responses, " same title ")?.handoffId() shouldBe
+                "$namespace:manga:42"
+        }
+    }
+
+    @Test
+    fun `keep multiple same-title IDs available only for manual choice`() {
+        val aniList = track(TrackerManager.ANILIST, 42).copy(remoteUrl = "https://anilist.co/manga/42")
+        val mal = track(TrackerManager.MYANIMELIST, 42).copy(remoteUrl = "https://myanimelist.net/manga/42")
+        val otherAniList = aniList.copy(remoteId = 43, remoteUrl = "https://anilist.co/manga/43")
+
+        listOf(listOf(aniList, mal), listOf(aniList, otherAniList)).forEach { responses ->
+            MiauboxdLocalReference.suggestedCandidate(responses, aniList.title) shouldBe null
+            MiauboxdLocalReference.candidates(responses, aniList.title).size shouldBe 2
+        }
+    }
+
+    @Test
+    fun `require catalog provenance and keep edition qualifiers in the comparison`() {
+        val official = track(TrackerManager.MYANIMELIST, 42).copy(remoteUrl = "https://myanimelist.net/manga/42")
+        val unverified = listOf(
+            official.copy(title = ""),
+            official.copy(remoteUrl = ""),
+            official.copy(remoteUrl = "https://anilist.co/manga/42"),
+            official.copy(remoteUrl = "https://myanimelist.net/manga/43"),
+            official.copy(remoteId = Long.MAX_VALUE, remoteUrl = "https://myanimelist.net/manga/${Long.MAX_VALUE}"),
+        )
+
+        unverified.forEach { candidate ->
+            MiauboxdLocalReference.suggestedCandidate(listOf(candidate), "Same title") shouldBe null
+            MiauboxdLocalReference.candidates(listOf(candidate), "Same title").size shouldBe 1
+        }
+        MiauboxdLocalReference.suggestedCandidate(emptyList(), "Same title") shouldBe null
+        MiauboxdLocalReference.suggestedCandidate(listOf(official), "") shouldBe null
+        MiauboxdLocalReference.suggestedCandidate(listOf(official), "Same title (Deluxe)") shouldBe null
+        MiauboxdLocalReference.suggestedCandidate(listOf(official), "Same title Vol. 2") shouldBe null
+        MiauboxdLocalReference.suggestedCandidate(
+            listOf(official, official.copy(id = 2, title = "Same title Vol. 2")),
+            "Same title",
+        ) shouldBe null
+    }
+
+    @Test
     fun `handoff contains only a bounded public catalog identity`() {
         MiauboxdLocalReference(MiauboxdLocalReference.Provider.ANILIST, 42, "Title").handoffId() shouldBe "anilist:manga:42"
         MiauboxdLocalReference(MiauboxdLocalReference.Provider.MYANIMELIST, 42, "Title").handoffId() shouldBe "mal:manga:42"

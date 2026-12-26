@@ -13,36 +13,57 @@ internal data class MiauboxdLocalReference(
     val id: Long,
     val title: String,
 ) {
-    enum class Provider(val label: String) {
-        ANILIST("AniList"),
-        MYANIMELIST("MyAnimeList"),
-        KITSU("Kitsu"),
+    enum class Provider(val label: String, val namespace: String, val mangaUrl: String) {
+        ANILIST("AniList", "anilist", "https://anilist.co/manga/"),
+        MYANIMELIST("MyAnimeList", "mal", "https://myanimelist.net/manga/"),
+        KITSU("Kitsu", "kitsu", "https://kitsu.app/manga/"),
     }
 
-    fun handoffId(): String {
-        if (id !in 1..999_999_999L) return "miauyomi:lookup"
-        val namespace = when (provider) {
-            Provider.ANILIST -> "anilist"
-            Provider.MYANIMELIST -> "mal"
-            Provider.KITSU -> "kitsu"
-        }
-        return "$namespace:manga:$id"
-    }
+    fun handoffId(): String =
+        if (id in 1..999_999_999L) "${provider.namespace}:manga:$id" else LOOKUP_ID
 
     companion object {
+        const val LOOKUP_ID = "miauyomi:lookup"
+
         fun candidates(
             tracks: List<Track>,
             mangaTitle: String,
-        ): List<MiauboxdLocalReference> = tracks.mapNotNull { track ->
-            if (track.remoteId <= 0) return@mapNotNull null
-            val provider = when (track.trackerId) {
+        ): List<MiauboxdLocalReference> = tracks.mapNotNull { it.catalogReference(mangaTitle) }
+            .distinctBy { it.provider to it.id }
+
+        /**
+         * Suggest a catalog reference from the saved tracker responses for this work.
+         * Compare full titles so volume, edition and format qualifiers are preserved.
+         */
+        fun suggestedCandidate(tracks: List<Track>, originalTitle: String): MiauboxdLocalReference? {
+            val title = originalTitle.trim()
+            if (title.isEmpty()) return null
+
+            val references = tracks.mapNotNull { track ->
+                track.catalogReference(title)?.let { it to track }
+            }
+            val candidate = references.map { it.first }.distinctBy { it.provider to it.id }.singleOrNull() ?: return null
+            if (candidate.handoffId() == LOOKUP_ID) return null
+
+            val officialUrl = candidate.provider.mangaUrl + candidate.id
+            return candidate.takeIf {
+                references.all { (_, track) ->
+                    track.remoteUrl.removeSuffix("/") == officialUrl &&
+                        track.title.trim().equals(title, ignoreCase = true)
+                }
+            }
+        }
+
+        private fun Track.catalogReference(fallbackTitle: String): MiauboxdLocalReference? {
+            if (remoteId <= 0) return null
+            val provider = when (trackerId) {
                 TrackerManager.ANILIST -> Provider.ANILIST
                 TrackerManager.MYANIMELIST -> Provider.MYANIMELIST
                 TrackerManager.KITSU -> Provider.KITSU
-                else -> return@mapNotNull null
+                else -> return null
             }
-            MiauboxdLocalReference(provider, track.remoteId, track.title.ifBlank { mangaTitle })
-        }.distinctBy { it.provider to it.id }
+            return MiauboxdLocalReference(provider, remoteId, title.ifBlank { fallbackTitle })
+        }
 
         fun storageKey(
             ownerId: String,

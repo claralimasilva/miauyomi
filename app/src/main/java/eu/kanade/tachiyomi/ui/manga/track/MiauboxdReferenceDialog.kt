@@ -70,11 +70,17 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
                     val manga = Injekt.get<GetManga>().await(mangaId)
                         ?.takeIf { it.favorite } ?: error("Library work unavailable")
                     val selection = account.readMiauboxdReference(manga.source, manga.url) ?: return@withIOContext null
+                    val tracks = Injekt.get<GetTracks>().await(mangaId)
                     MiauboxdReferenceOptions(
                         manga = manga,
                         source = Injekt.get<SourceManager>().getOrStub(manga.source).name,
                         selection = selection,
-                        candidates = MiauboxdLocalReference.candidates(Injekt.get<GetTracks>().await(mangaId), manga.title),
+                        candidates = MiauboxdLocalReference.candidates(tracks, manga.title),
+                        suggestion = if (selection.reference == null) {
+                            MiauboxdLocalReference.suggestedCandidate(tracks, manga.ogTitle)
+                        } else {
+                            null
+                        },
                     )
                 },
             )
@@ -91,10 +97,11 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
     var failedSave by remember(mangaId) { mutableStateOf(false) }
     var failedOpen by remember(mangaId) { mutableStateOf(false) }
 
-    fun openInMiauboxd() {
+    val handoffId = (chosen ?: options?.selection?.reference)?.handoffId() ?: MiauboxdLocalReference.LOOKUP_ID
+
+    fun openInMiauboxd(workId: String) {
         val current = options ?: return
         if (saving) return
-        val selected = chosen ?: current.selection.reference ?: current.candidates.singleOrNull()
         val title = current.manga.title.trim()
         if (title.isEmpty() || title.any { it.isISOControl() }) {
             failedOpen = true
@@ -104,7 +111,7 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
         val uri = Uri.Builder()
             .scheme("miauboxd")
             .authority("work")
-            .appendQueryParameter("w", selected?.handoffId() ?: "miauyomi:lookup")
+            .appendQueryParameter("w", workId)
             .appendQueryParameter("k", "book")
             .appendQueryParameter("t", boundedTitle)
             .build()
@@ -204,13 +211,25 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
                                         Column {
                                             Text(candidate.title, style = MaterialTheme.typography.bodyLarge)
                                             Text(candidate.catalogLabel())
+                                            if (candidate == options.suggestion) {
+                                                Text(
+                                                    stringResource(KMR.strings.miauboxd_reference_suggested),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                        TextButton(onClick = ::openInMiauboxd, enabled = !saving) {
+                        TextButton(onClick = { openInMiauboxd(handoffId) }, enabled = !saving) {
                             Text(stringResource(KMR.strings.miauboxd_reference_open))
+                        }
+                        if (handoffId != MiauboxdLocalReference.LOOKUP_ID) {
+                            TextButton(onClick = { openInMiauboxd(MiauboxdLocalReference.LOOKUP_ID) }, enabled = !saving) {
+                                Text(stringResource(KMR.strings.miauboxd_reference_search_manually))
+                            }
                         }
                         Text(stringResource(KMR.strings.miauboxd_reference_open_help))
                         if (failedOpen) {
@@ -297,5 +316,6 @@ private data class MiauboxdReferenceOptions(
     val source: String,
     val selection: MiauboxdLocalSelection,
     val candidates: List<MiauboxdLocalReference>,
+    val suggestion: MiauboxdLocalReference?,
 )
 // KMK <--
