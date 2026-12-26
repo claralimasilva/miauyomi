@@ -22,7 +22,10 @@ class MiauboxdRemoteSearchTest {
     )
 
     private val receipt = MiauboxdSelectionReceipt.parse(
-        "b".repeat(64), now.plusSeconds(300).toString(), scope, now,
+        "b".repeat(64),
+        now.plusSeconds(300).toString(),
+        scope,
+        now,
     )
     private val row = MiauboxdReceiptCandidate(candidate, receipt)
 
@@ -127,7 +130,10 @@ class MiauboxdRemoteSearchTest {
     fun `two different candidates require explicit selection and use only selected receipt`(): Unit = runBlocking {
         val other = candidate.copy(recordId = "mal:manga:43")
         val otherReceipt = MiauboxdSelectionReceipt.parse(
-            "c".repeat(64), now.plusSeconds(300).toString(), scope, now,
+            "c".repeat(64),
+            now.plusSeconds(300).toString(),
+            scope,
+            now,
         )
         val fake = FixtureTransport(
             MiauboxdLookupResult.Matches(listOf(row, MiauboxdReceiptCandidate(other, otherReceipt)), false),
@@ -148,7 +154,10 @@ class MiauboxdRemoteSearchTest {
         coordinator.lookup("Título Teste")
         coordinator.state.value shouldBe MiauboxdSearchState.Refine
         val foreign = MiauboxdSelectionReceipt.parse(
-            "c".repeat(64), now.plusSeconds(300).toString(), scope.copy(sessionEpoch = 2), now,
+            "c".repeat(64),
+            now.plusSeconds(300).toString(),
+            scope.copy(sessionEpoch = 2),
+            now,
         )
         fake.lookupResult = MiauboxdLookupResult.Matches(listOf(row.copy(receipt = foreign)), false)
         coordinator.lookup("Título Teste")
