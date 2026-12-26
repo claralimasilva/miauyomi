@@ -20,7 +20,7 @@ class MiauboxdRemoteSearchTest {
     )
 
     @Test
-    fun `default client is unavailable and cannot confirm any candidate`() = runBlocking {
+    fun `default client is unavailable and cannot confirm any candidate`(): Unit = runBlocking {
         val coordinator = MiauboxdSearchCoordinator(scope) { true }
         coordinator.lookup("Título Teste")
         coordinator.state.value shouldBe MiauboxdSearchState.Unavailable
@@ -30,7 +30,7 @@ class MiauboxdRemoteSearchTest {
     }
 
     @Test
-    fun `one matching ID is not automatically selected and confirmation uses the exact choice`() = runBlocking {
+    fun `one matching ID is not automatically selected and confirmation uses the exact choice`(): Unit = runBlocking {
         val fake = FixtureTransport(
             lookupResult = MiauboxdLookupResult.Matches(listOf(candidate), false),
         )
@@ -50,7 +50,7 @@ class MiauboxdRemoteSearchTest {
     }
 
     @Test
-    fun `bounded exact query never falls back to broad or truncated results`() = runBlocking {
+    fun `bounded exact query never falls back to broad or truncated results`(): Unit = runBlocking {
         val fake = FixtureTransport(
             lookupResult = MiauboxdLookupResult.Matches(listOf(candidate), true),
         )
@@ -72,7 +72,7 @@ class MiauboxdRemoteSearchTest {
     }
 
     @Test
-    fun `editing query invalidates a late response and revocation prevents confirmation`() = runBlocking {
+    fun `editing query invalidates a late response and revocation prevents confirmation`(): Unit = runBlocking {
         val delayed = CompletableDeferred<MiauboxdLookupResult>()
         var current = true
         val fake = FixtureTransport(
@@ -97,7 +97,7 @@ class MiauboxdRemoteSearchTest {
     }
 
     @Test
-    fun `closing screen cannot accept late fixture receipt`() = runBlocking {
+    fun `closing screen cannot accept late fixture receipt`(): Unit = runBlocking {
         val delayed = CompletableDeferred<UUID?>()
         val fake = FixtureTransport(
             lookupResult = MiauboxdLookupResult.Matches(listOf(candidate), false),
