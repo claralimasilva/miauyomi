@@ -84,13 +84,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- KMK: Miauboxd search v1 -->
-            <intent-filter>
-                <action android:name="app.clarals.mangaswipe.action.SEARCH_FROM_MIAUBOXD" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="miauyomi" android:host="miauboxd" android:path="/v1/search" />
-            </intent-filter>
-
             <!-- Legacy deeplink to add extension store -->
             <intent-filter android:label="@string/action_addExtensionStore">
                 <action android:name="android.intent.action.VIEW" />
@@ -145,6 +138,27 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- KMK: dedicated local search, no duplicate MainActivity or reader clearing. -->
+        <activity
+            android:name=".ui.miauboxd.MiauboxdSearchEntryActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="app.clarals.mangaswipe.action.SEARCH_FROM_MIAUBOXD" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="miauyomi" android:host="miauboxd" android:path="/v1/search" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.miauboxd.MiauboxdSearchActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity="${applicationId}.miauboxdSearch" />
 
         <activity
             android:name=".crash.CrashActivity"
