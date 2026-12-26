@@ -307,3 +307,18 @@ DELETE FROM mangas WHERE _id = :id;
 
 applyMiauFavorite:
 UPDATE mangas SET favorite = :favorite, is_syncing = 1 WHERE _id = :mangaId;
+
+-- KMK -->
+searchMiauboxdFavoritesByTitle:
+SELECT _id, source, title, author, description
+FROM mangas
+WHERE favorite = 1 AND instr(lower(title), lower(CAST(:query AS TEXT))) > 0
+ORDER BY lower(title), _id;
+
+searchMiauboxdFavoritesByCatalogId:
+SELECT mangas._id, mangas.source, mangas.title, mangas.author, mangas.description
+FROM manga_sync
+JOIN mangas ON mangas._id = manga_sync.manga_id
+WHERE mangas.favorite = 1 AND manga_sync.sync_id = :trackerId AND manga_sync.remote_id = :remoteId
+ORDER BY lower(mangas.title), mangas._id;
+-- KMK <--

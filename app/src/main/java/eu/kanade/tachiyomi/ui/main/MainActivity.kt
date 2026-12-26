@@ -81,6 +81,7 @@ import eu.kanade.tachiyomi.data.coil.MangaCoverMetadata
 import eu.kanade.tachiyomi.data.connections.discord.DiscordRPCService
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
+import eu.kanade.tachiyomi.data.miau.MiauboxdSearchRequest
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.updater.AppUpdateJob
 import eu.kanade.tachiyomi.data.updater.MiauyomiUpdateNotifications
@@ -92,6 +93,7 @@ import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.deeplink.DeepLinkScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import eu.kanade.tachiyomi.ui.miauboxd.MiauboxdSearchScreen
 import eu.kanade.tachiyomi.ui.more.MiauyomiChangelogScreen
 import eu.kanade.tachiyomi.ui.more.MiauyomiUpdateScreen
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
@@ -159,6 +161,10 @@ class MainActivity : BaseActivity() {
     var ready = false
 
     private var navigator: Navigator? = null
+
+    // KMK -->
+    private var pendingMiauboxdSearch: MiauboxdSearchRequest? = null
+    // KMK <--
 
     // AM (CONNECTIONS) -->
     private val connectionsPreferences: ConnectionsPreferences by injectLazy()
@@ -263,11 +269,16 @@ class MainActivity : BaseActivity() {
             ) { navigator ->
                 LaunchedEffect(navigator) {
                     this@MainActivity.navigator = navigator
+                    // KMK -->
+                    // Set start screen
+                    if (isLaunch) handleIntentAction(intent, navigator)
+
+                    val pendingSearch = pendingMiauboxdSearch
+                    pendingMiauboxdSearch = null
+                    pendingSearch?.let { openMiauboxdSearch(navigator, it) }
+                    // KMK <--
 
                     if (isLaunch) {
-                        // Set start screen
-                        handleIntentAction(intent, navigator)
-
                         // Reset Incognito Mode on relaunch
                         preferences.incognitoMode().set(false)
 
@@ -443,6 +454,26 @@ class MainActivity : BaseActivity() {
     }
 
     // KMK -->
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == MiauboxdSearchRequest.ACTION) {
+            val search = MiauboxdSearchRequest.parse(intent.action, intent.dataString) ?: return
+            val currentNavigator = navigator
+            if (currentNavigator == null) {
+                pendingMiauboxdSearch = search
+            } else {
+                openMiauboxdSearch(currentNavigator, search)
+            }
+        }
+    }
+
+    private fun openMiauboxdSearch(navigator: Navigator, search: MiauboxdSearchRequest) {
+        val screen = MiauboxdSearchScreen(search)
+        if (navigator.lastItem is MiauboxdSearchScreen) navigator.replace(screen) else navigator.push(screen)
+    }
+    // KMK <--
+
+    // KMK -->
     override fun onPause() {
         super.onPause()
         MangaCoverMetadata.savePrefs()
@@ -473,7 +504,12 @@ class MainActivity : BaseActivity() {
         LaunchedEffect(Unit) {
             callbackFlow {
                 val componentActivity = context as ComponentActivity
-                val consumer = Consumer<Intent> { trySend(it) }
+                // KMK -->
+                // onNewIntent handles Miauboxd even before composition registers this listener.
+                val consumer = Consumer<Intent> {
+                    if (it.action != MiauboxdSearchRequest.ACTION) trySend(it)
+                }
+                // KMK <--
                 componentActivity.addOnNewIntentListener(consumer)
                 awaitClose { componentActivity.removeOnNewIntentListener(consumer) }
             }
@@ -602,6 +638,14 @@ class MainActivity : BaseActivity() {
     }
 
     private fun handleIntentAction(intent: Intent, navigator: Navigator): Boolean {
+        // KMK -->
+        if (intent.action == MiauboxdSearchRequest.ACTION) {
+            MiauboxdSearchRequest.parse(intent.action, intent.dataString)?.let { openMiauboxdSearch(navigator, it) }
+            ready = true
+            return true
+        }
+        // KMK <--
+
         val notificationId = intent.getIntExtra("notificationId", -1)
         if (notificationId > -1) {
             NotificationReceiver.dismissNotification(
