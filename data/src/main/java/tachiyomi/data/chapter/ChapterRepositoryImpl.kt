@@ -11,9 +11,16 @@ import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.manga.model.Manga
 
-class ChapterRepositoryImpl(
+class ChapterRepositoryImpl internal constructor(
     private val handler: DatabaseHandler,
+    private val fixtureSession: () -> MiauboxdFixtureSession?,
 ) : ChapterRepository {
+
+    // KMK -->
+    // Normal application construction cannot capture events until a real session
+    // and consent authority are independently implemented.
+    constructor(handler: DatabaseHandler) : this(handler, { null })
+    // KMK <--
 
     override suspend fun addAll(chapters: List<Chapter>): List<Chapter> {
         return try {
@@ -67,6 +74,13 @@ class ChapterRepositoryImpl(
     private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
         handler.await(inTransaction = true) {
             chapterUpdates.forEach { chapterUpdate ->
+                // KMK -->
+                if (chapterUpdate.userCompletedChapter && chapterUpdate.read == true) {
+                    fixtureSession()?.let { session ->
+                        enqueueMiauboxdCompletion(chapterUpdate.id, session)
+                    }
+                }
+                // KMK <--
                 chaptersQueries.update(
                     mangaId = chapterUpdate.mangaId,
                     url = chapterUpdate.url,

@@ -824,11 +824,13 @@ class ReaderViewModel @JvmOverloads constructor(
         if (!incognitoMode && page.status !is Page.State.Error) {
             readerChapter.chapter.last_page_read = pageIndex
 
-            if (readerChapter.pages?.lastIndex == pageIndex ||
+            // KMK -->
+            val completed = readerChapter.pages?.lastIndex == pageIndex ||
                 // SY -->
                 (hasExtraPage && readerChapter.pages?.lastIndex?.minus(1) == page.index)
-                // SY <--
-            ) {
+            // SY <--
+            if (completed) {
+                // KMK <--
                 updateChapterProgressOnComplete(readerChapter)
 
                 // SY -->
@@ -844,6 +846,9 @@ class ReaderViewModel @JvmOverloads constructor(
                     id = readerChapter.chapter.id!!,
                     read = readerChapter.chapter.read,
                     lastPageRead = readerChapter.chapter.last_page_read.toLong(),
+                    // KMK -->
+                    userCompletedChapter = completed,
+                    // KMK <--
                 ),
             )
 
@@ -881,6 +886,9 @@ class ReaderViewModel @JvmOverloads constructor(
         val duplicateUnreadChapters = unfilteredChapterList
             .mapNotNull { chapter ->
                 if (
+                    // KMK -->
+                    chapter.id != readerChapter.chapter.id &&
+                    // KMK <--
                     !chapter.read &&
                     chapter.isRecognizedNumber &&
                     chapter.chapterNumber.toFloat() == readerChapter.chapter.chapter_number

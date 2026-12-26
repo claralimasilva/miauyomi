@@ -18,6 +18,9 @@ data class ChapterUpdate(
     val version: Long? = null,
     val memo: JsonObject? = null,
     val manualOrder: Long? = null,
+    // KMK -->
+    val userCompletedChapter: Boolean = false,
+    // KMK <--
 )
 
 fun Chapter.toChapterUpdate(): ChapterUpdate {
