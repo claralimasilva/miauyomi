@@ -5,6 +5,7 @@ package eu.kanade.presentation.more
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.text.format.Formatter
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +57,9 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     val requestGate = remember { MiauyomiUpdateRequestGate() }
     var latestRelease by remember { mutableStateOf<MiauyomiVersionFeed.Release?>(null) }
     var loading by remember { mutableStateOf(true) }
+    // A destroyed screen cancels its transfer. Restore only the interruption
+    // marker, never a stale percentage or an unverified temporary file.
+    var transferInterrupted by rememberSaveable { mutableStateOf(false) }
 
     suspend fun requireCurrent(token: Any) {
         currentCoroutineContext().ensureActive()
@@ -74,9 +79,11 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                 throw e
             } catch (_: MiauyomiPrivateUpdates.AccessRequired) {
                 requireCurrent(token)
+                transferInterrupted = false
                 dialog = UpdateDialog.Message(R.string.miauyomi_update_no_access)
             } catch (_: Exception) {
                 requireCurrent(token)
+                transferInterrupted = false
                 dialog = UpdateDialog.Message(R.string.miauyomi_update_error)
             }
         }
@@ -95,6 +102,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
         request?.cancel()
         request = null
         loading = false
+        transferInterrupted = false
         dialog = if (dialog is UpdateDialog.Downloading) {
             UpdateDialog.Message(R.string.miauyomi_update_cancelled)
         } else {
@@ -129,7 +137,11 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     }
 
     LaunchedEffect(openUpdateDialog) {
-        if (openUpdateDialog) {
+        if (transferInterrupted && request == null) {
+            transferInterrupted = false
+            loading = false
+            dialog = UpdateDialog.Message(R.string.miauyomi_update_cancelled)
+        } else if (openUpdateDialog) {
             checkNow()
         } else {
             loading = true
@@ -193,9 +205,21 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                         is UpdateDialog.Available -> stringResource(R.string.miauyomi_update_available, state.asset.tag)
                         is UpdateDialog.Ready -> stringResource(R.string.miauyomi_update_ready)
                         is UpdateDialog.Downloading -> when (val progress = state.progress) {
-                            is MiauyomiDownloadProgress.Transfer -> progress.percent?.let {
-                                stringResource(R.string.miauyomi_update_progress, it)
-                            } ?: stringResource(R.string.miauyomi_update_downloading)
+                            is MiauyomiDownloadProgress.Transfer -> {
+                                val downloaded = Formatter.formatFileSize(context, progress.downloadedBytes)
+                                val total = progress.totalBytes
+                                val percent = progress.percent
+                                if (total != null && percent != null) {
+                                    stringResource(
+                                        R.string.miauyomi_update_progress,
+                                        percent,
+                                        downloaded,
+                                        Formatter.formatFileSize(context, total),
+                                    )
+                                } else {
+                                    stringResource(R.string.miauyomi_update_progress_bytes, downloaded)
+                                }
+                            }
                             MiauyomiDownloadProgress.Verifying -> stringResource(R.string.miauyomi_update_verifying)
                         }
                         is UpdateDialog.Message -> stringResource(state.text)
@@ -225,7 +249,8 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                         // A second tap on the old Available button can arrive
                         // before Compose removes it. Claim the exact displayed state.
                         if (dialog !== state) return@TextButton
-                        dialog = UpdateDialog.Downloading(MiauyomiDownloadProgress.Transfer(null))
+                        transferInterrupted = true
+                        dialog = UpdateDialog.Downloading(MiauyomiDownloadProgress.Transfer(0, state.asset.length))
                         runUpdate { token ->
                             val file = client.download(state.asset) { progress ->
                                 withContext(Dispatchers.Main.immediate) {
@@ -235,6 +260,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                             }
                             try {
                                 requireCurrent(token)
+                                transferInterrupted = false
                                 dialog = UpdateDialog.Ready(file)
                             } catch (e: CancellationException) {
                                 file.delete()
