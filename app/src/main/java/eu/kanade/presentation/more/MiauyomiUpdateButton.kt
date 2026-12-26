@@ -38,7 +38,9 @@ import eu.kanade.tachiyomi.data.updater.MiauyomiVersionFeed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -50,32 +52,49 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<UpdateDialog?>(null) }
     var request by remember { mutableStateOf<Job?>(null) }
+    val requestGate = remember { MiauyomiUpdateRequestGate() }
     var latestRelease by remember { mutableStateOf<MiauyomiVersionFeed.Release?>(null) }
     var loading by remember { mutableStateOf(true) }
 
-    fun runUpdate(block: suspend () -> Unit) {
+    suspend fun requireCurrent(token: Any) {
+        currentCoroutineContext().ensureActive()
+        if (!requestGate.isCurrent(token)) throw CancellationException("Stale update request")
+    }
+
+    fun runUpdate(block: suspend (Any) -> Unit) {
+        // Invalidate synchronously before cancellation/launch. The previous job
+        // may still be unwinding a network read while the new one starts.
+        val token = requestGate.begin()
+        request?.cancel()
         request = scope.launch {
             try {
-                block()
+                requireCurrent(token)
+                block(token)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: MiauyomiPrivateUpdates.AccessRequired) {
-                ensureActive()
+                requireCurrent(token)
                 dialog = UpdateDialog.Message(R.string.miauyomi_update_no_access)
             } catch (_: Exception) {
-                ensureActive()
+                requireCurrent(token)
                 dialog = UpdateDialog.Message(R.string.miauyomi_update_error)
             }
         }
     }
 
-    suspend fun loadDownload(release: MiauyomiVersionFeed.Release) {
+    suspend fun loadDownload(release: MiauyomiVersionFeed.Release, token: Any) {
+        requireCurrent(token)
         dialog = UpdateDialog.Message(R.string.miauyomi_update_checking)
-        dialog = UpdateDialog.Available(client.assetFor(release))
+        val asset = client.assetFor(release)
+        requireCurrent(token)
+        dialog = UpdateDialog.Available(asset)
     }
 
     fun close() {
+        requestGate.invalidate()
         request?.cancel()
+        request = null
+        loading = false
         dialog = if (dialog is UpdateDialog.Downloading) {
             UpdateDialog.Message(R.string.miauyomi_update_cancelled)
         } else {
@@ -85,12 +104,16 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
 
     fun checkNow() {
         loading = true
-        runUpdate {
+        runUpdate { token ->
             val release = try {
-                MiauyomiVersionFeed.latest(forceRefresh = true).also { latestRelease = it }
+                MiauyomiVersionFeed.latest(forceRefresh = true).also {
+                    requireCurrent(token)
+                    latestRelease = it
+                }
             } finally {
-                loading = false
+                if (currentCoroutineContext().isActive && requestGate.isCurrent(token)) loading = false
             }
+            requireCurrent(token)
             when {
                 release == null -> dialog = UpdateDialog.Message(R.string.miauyomi_update_error)
                 release.isOlderThan(BuildConfig.VERSION_CODE) -> {
@@ -100,7 +123,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                     dialog = UpdateDialog.Message(R.string.miauyomi_update_current)
                 }
                 !MiauyomiPrivateUpdates.enabled -> dialog = UpdateDialog.Message(R.string.miauyomi_update_error)
-                else -> loadDownload(release)
+                else -> loadDownload(release, token)
             }
         }
     }
@@ -109,8 +132,16 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
         if (openUpdateDialog) {
             checkNow()
         } else {
-            latestRelease = MiauyomiVersionFeed.latest()
-            loading = false
+            loading = true
+            runUpdate { token ->
+                try {
+                    val release = MiauyomiVersionFeed.latest()
+                    requireCurrent(token)
+                    latestRelease = release
+                } finally {
+                    if (currentCoroutineContext().isActive && requestGate.isCurrent(token)) loading = false
+                }
+            }
         }
     }
 
@@ -120,7 +151,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     ) {
         Button(
             enabled = !loading,
-            onClick = ::checkNow,
+            onClick = { if (!loading && dialog == null) checkNow() },
         ) {
             Text(stringResource(R.string.miauyomi_update))
         }
@@ -191,20 +222,30 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
             when (state) {
                 is UpdateDialog.Available -> TextButton(
                     onClick = {
+                        // A second tap on the old Available button can arrive
+                        // before Compose removes it. Claim the exact displayed state.
+                        if (dialog !== state) return@TextButton
                         dialog = UpdateDialog.Downloading(MiauyomiDownloadProgress.Transfer(null))
-                        runUpdate {
-                            dialog = UpdateDialog.Ready(
-                                client.download(state.asset) { progress ->
-                                    withContext(Dispatchers.Main.immediate) {
-                                        dialog = UpdateDialog.Downloading(progress)
-                                    }
-                                },
-                            )
+                        runUpdate { token ->
+                            val file = client.download(state.asset) { progress ->
+                                withContext(Dispatchers.Main.immediate) {
+                                    requireCurrent(token)
+                                    dialog = UpdateDialog.Downloading(progress)
+                                }
+                            }
+                            try {
+                                requireCurrent(token)
+                                dialog = UpdateDialog.Ready(file)
+                            } catch (e: CancellationException) {
+                                file.delete()
+                                throw e
+                            }
                         }
                     },
                 ) { Text(stringResource(R.string.miauyomi_update_download)) }
                 is UpdateDialog.Ready -> TextButton(
                     onClick = {
+                        if (dialog !== state) return@TextButton
                         try {
                             if (context.packageManager.canRequestPackageInstalls()) {
                                 context.startActivity(client.installer(state.file))
@@ -235,4 +276,17 @@ private sealed interface UpdateDialog {
     data class Ready(val file: File) : UpdateDialog
     data class Downloading(val progress: MiauyomiDownloadProgress) : UpdateDialog
     data class Message(@param:StringRes val text: Int) : UpdateDialog
+}
+
+/** Identity-based epoch; confined to the UI dispatcher, never persisted. */
+internal class MiauyomiUpdateRequestGate {
+    private var current: Any? = null
+
+    fun begin(): Any = Any().also { current = it }
+
+    fun invalidate() {
+        current = null
+    }
+
+    fun isCurrent(token: Any): Boolean = current === token
 }
