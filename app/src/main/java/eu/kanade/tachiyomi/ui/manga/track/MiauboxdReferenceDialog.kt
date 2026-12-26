@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.manga.track
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -50,17 +51,22 @@ import uy.kohesive.injekt.api.get
 
 // KMK -->
 @Composable
-internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit) {
+internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit, onSearch: () -> Unit) {
     val context = LocalContext.current
     val account = remember(context) { MiauAccount.get(context) }
     val sessionEpoch by account.miauboxdSessionChanges.collectAsState()
     key(mangaId, account, sessionEpoch) {
-        MiauboxdReferenceDialogContent(mangaId, account, onDismiss)
+        MiauboxdReferenceDialogContent(mangaId, account, onDismiss, onSearch)
     }
 }
 
 @Composable
-private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, onDismiss: () -> Unit) {
+private fun MiauboxdReferenceDialogContent(
+    mangaId: Long,
+    account: MiauAccount,
+    onDismiss: () -> Unit,
+    onSearch: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val result by produceState<Result<MiauboxdReferenceOptions?>?>(null, mangaId, account) {
@@ -102,28 +108,7 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
     fun openInMiauboxd(workId: String) {
         val current = options ?: return
         if (saving) return
-        val title = current.manga.title.trim()
-        if (title.isEmpty() || title.any { it.isISOControl() }) {
-            failedOpen = true
-            return
-        }
-        val boundedTitle = title.substring(0, title.offsetByCodePoints(0, minOf(160, title.codePointCount(0, title.length))))
-        val uri = Uri.Builder()
-            .scheme("miauboxd")
-            .authority("work")
-            .appendQueryParameter("w", workId)
-            .appendQueryParameter("k", "book")
-            .appendQueryParameter("t", boundedTitle)
-            .build()
-        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.clara.miauboxd")
-        try {
-            context.startActivity(intent)
-            failedOpen = false
-        } catch (_: ActivityNotFoundException) {
-            failedOpen = true
-        } catch (_: SecurityException) {
-            failedOpen = true
-        }
+        failedOpen = !openMiauboxdHandoff(context, current.manga.title, workId)
     }
 
     fun save(reference: MiauboxdLocalReference?) {
@@ -223,6 +208,9 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
                                 }
                             }
                         }
+                        TextButton(onClick = onSearch, enabled = !saving) {
+                            Text(stringResource(KMR.strings.miauboxd_remote_search_open))
+                        }
                         TextButton(onClick = { openInMiauboxd(handoffId) }, enabled = !saving) {
                             Text(stringResource(KMR.strings.miauboxd_reference_open))
                         }
@@ -318,4 +306,26 @@ private data class MiauboxdReferenceOptions(
     val candidates: List<MiauboxdLocalReference>,
     val suggestion: MiauboxdLocalReference?,
 )
+/** Existing #235 explicit Android search/open handoff, shared with the search screen. */
+internal fun openMiauboxdHandoff(context: Context, rawTitle: String, workId: String): Boolean {
+    val title = rawTitle.trim()
+    if (title.isEmpty() || title.any { it.isISOControl() }) return false
+    val boundedTitle = title.substring(0, title.offsetByCodePoints(0, minOf(160, title.codePointCount(0, title.length))))
+    val uri = Uri.Builder()
+        .scheme("miauboxd")
+        .authority("work")
+        .appendQueryParameter("w", workId)
+        .appendQueryParameter("k", "book")
+        .appendQueryParameter("t", boundedTitle)
+        .build()
+    val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.clara.miauboxd")
+    return try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+}
 // KMK <--

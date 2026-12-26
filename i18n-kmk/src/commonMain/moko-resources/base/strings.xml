@@ -284,4 +284,15 @@
     <string name="miauyomi_cloud_sync_subtitle">Merges favorites, categories and reading progress. Does not upload downloads or covers.</string>
     <string name="miauyomi_cloud_sign_out">Sign out of Miau Account</string>
     <string name="miauyomi_cloud_signed_out">Signed out. Your local library was kept.</string>
+    <string name="miauboxd_remote_search_open">Search my Miauboxd library</string>
+    <string name="miauboxd_remote_search_query">Title or qualified manga ID</string>
+    <string name="miauboxd_remote_search_hint">Search one work by its full title or an official AniList, MAL or Kitsu ID.</string>
+    <string name="miauboxd_remote_search_invalid">Enter an exact title or valid qualified ID.</string>
+    <string name="miauboxd_remote_search_empty">No match in this search. Search in Miauboxd or create a custom work there.</string>
+    <string name="miauboxd_remote_search_refine">Too many matches. Refine the search.</string>
+    <string name="miauboxd_remote_search_unavailable">Private lookup is not yet available. You can search and create the work in Miauboxd.</string>
+    <string name="miauboxd_remote_search_failed">Could not verify the search or selection. Try again.</string>
+    <string name="miauboxd_remote_search_invalidated">Account or work changed. Reopen this screen.</string>
+    <string name="miauboxd_remote_search_not_linked">Test acknowledgement only. No remote link was saved.</string>
+    <string name="miauboxd_remote_search_fallback">Search or create in Miauboxd</string>
 </resources>

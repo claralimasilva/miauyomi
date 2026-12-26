@@ -251,4 +251,15 @@
     <string name="miauyomi_cloud_sync_subtitle">Combina favoritos, categorias e progresso. Não envia downloads nem capas.</string>
     <string name="miauyomi_cloud_sign_out">Sair da Conta Miau</string>
     <string name="miauyomi_cloud_signed_out">Você saiu. Sua biblioteca continua no celular.</string>
+    <string name="miauboxd_remote_search_open">Buscar na minha biblioteca do Miauboxd</string>
+    <string name="miauboxd_remote_search_query">Título ou ID qualificado de quadrinho</string>
+    <string name="miauboxd_remote_search_hint">Busque uma obra pelo título completo ou ID oficial AniList, MAL ou Kitsu.</string>
+    <string name="miauboxd_remote_search_invalid">Informe um título exato ou um ID qualificado válido.</string>
+    <string name="miauboxd_remote_search_empty">Nenhuma correspondência nesta busca. Procure no Miauboxd ou crie uma obra personalizada lá.</string>
+    <string name="miauboxd_remote_search_refine">Muitas correspondências. Refine a busca.</string>
+    <string name="miauboxd_remote_search_unavailable">A consulta privada ainda não está disponível. Você pode buscar e criar a obra no Miauboxd.</string>
+    <string name="miauboxd_remote_search_failed">Não foi possível verificar a busca ou seleção. Tente novamente.</string>
+    <string name="miauboxd_remote_search_invalidated">A conta ou obra mudou. Reabra esta tela.</string>
+    <string name="miauboxd_remote_search_not_linked">Confirmação apenas de teste. Nenhum vínculo remoto salvo.</string>
+    <string name="miauboxd_remote_search_fallback">Buscar ou criar no Miauboxd</string>
 </resources>
