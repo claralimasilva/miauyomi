@@ -1,5 +1,10 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.6
+- O download da atualização oficial mostra o progresso quando disponível, sem abrir o navegador.
+- O monitorador Miauboxd destaca uma correspondência individual quando o ID oficial da fonte e a edição são compatíveis; a escolha continua manual em caso de dúvida.
+- A ação Procurar no Miauyomi abre uma busca local editável de obras já salvas, por título ou ID público. Não cadastra obras nem altera vínculos ou progresso automaticamente.
+
 ## Miauyomi 2.0.5
 - Monitorador Miauboxd: selecione uma referência por obra e use Abrir no Miauboxd para localizar ou cadastrar a obra individualmente. A referência fica neste aparelho; a sincronização de capítulos entre os apps ainda não está disponível.
 - Os nomes dos novos backups locais usam Miauyomi, preservando a compatibilidade com arquivos anteriores.
