@@ -73,9 +73,9 @@ internal data class MiauboxdLinkProjection(
 
 /** Pure codecs only. No HTTP client, authorization material, logging or storage. */
 internal object MiauboxdReceiptWire {
-    const val matchRpc = "miauboxd_miauyomi_match_v2"
-    const val confirmRpc = "miauboxd_miauyomi_confirm_link_v2"
-    const val readRpc = "miauboxd_miauyomi_read_link_v1"
+    const val MATCH_RPC = "miauboxd_miauyomi_match_v2"
+    const val CONFIRM_RPC = "miauboxd_miauyomi_confirm_link_v2"
+    const val READ_RPC = "miauboxd_miauyomi_read_link_v1"
     private val uuidPattern = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val workKey = Regex("[0-9a-f]{64}")
     private val statuses = setOf("planned", "active", "completed", "paused", "dropped")

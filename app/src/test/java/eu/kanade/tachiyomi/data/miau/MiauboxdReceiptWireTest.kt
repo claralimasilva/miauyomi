@@ -102,12 +102,12 @@ class MiauboxdReceiptWireTest {
         var reply = 503
         val fixture = object : MiauboxdRemoteSearchTransport {
             override suspend fun lookup(scope: MiauboxdSearchScope, query: MiauboxdLookupQuery): MiauboxdLookupResult {
-                requests.add(MiauboxdReceiptWire.matchRpc to MiauboxdReceiptWire.matchBody(scope, query))
+                requests.add(MiauboxdReceiptWire.MATCH_RPC to MiauboxdReceiptWire.matchBody(scope, query))
                 return MiauboxdReceiptWire.decodeLookup(200, body, scope, query, now)
             }
 
             override suspend fun confirm(scope: MiauboxdSearchScope, receipt: MiauboxdSelectionReceipt): MiauboxdConfirmResult {
-                requests.add(MiauboxdReceiptWire.confirmRpc to receipt.confirmationBody(scope, now))
+                requests.add(MiauboxdReceiptWire.CONFIRM_RPC to receipt.confirmationBody(scope, now))
                 return MiauboxdReceiptWire.decodeConfirmation(reply, "\"$uuid\"")
             }
         }
