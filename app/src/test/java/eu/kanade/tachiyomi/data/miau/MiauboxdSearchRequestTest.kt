@@ -139,6 +139,38 @@ class MiauboxdSearchRequestTest {
         uniqueMiauboxdFavoriteId(listOf(0L)) shouldBe null
     }
 
+    @Test
+    fun `manual global search forwards only an editable validated title`() {
+        val title = requireNotNull(parse("title=%E6%BC%AB%E7%95%AB%20A"))
+        miauboxdSourceSearchTitle(title, true, true) shouldBe "漫畫 A"
+        miauboxdSourceSearchTitle(title, false, true) shouldBe null
+        miauboxdSourceSearchTitle(title, true, false) shouldBe null
+        val id = requireNotNull(parse("id=mal%3Amanga%3A42"))
+        miauboxdSourceSearchTitle(id, true, true) shouldBe null
+        val edited = requireNotNull(MiauboxdSearchRequest.title("  Outra obra  "))
+        miauboxdSourceSearchTitle(edited, true, true) shouldBe "Outra obra"
+        miauboxdSourceSearchTitle(MiauboxdSearchRequest.Title("Invalid\nTitle"), true, true) shouldBe null
+    }
+
+    @Test
+    fun `ambiguous or missing favorite remains a manual choice`() {
+        val title = requireNotNull(parse("title=Example"))
+        uniqueMiauboxdFavoriteId(emptyList()) shouldBe null
+        uniqueMiauboxdFavoriteId(listOf(42L, 43L)) shouldBe null
+        miauboxdSourceSearchTitle(title, true, true) shouldBe "Example"
+        // A direct favorite is handled first by the private local navigator.
+        uniqueMiauboxdFavoriteId(listOf(42L)) shouldBe 42L
+    }
+
+    @Test
+    fun `source search keeps the current onboarding and lock policy`() {
+        miauboxdSearchAccessAllowed(false, false, false) { error("Not onboarded") } shouldBe false
+        miauboxdSearchAccessAllowed(true, false, true) { error("No authenticator") } shouldBe true
+        miauboxdSearchAccessAllowed(true, true, true) { error("Locked") } shouldBe false
+        miauboxdSearchAccessAllowed(true, true, false) { false } shouldBe false
+        miauboxdSearchAccessAllowed(true, true, false) { true } shouldBe true
+    }
+
     private fun parse(query: String) = MiauboxdSearchRequest.parse(MiauboxdSearchRequest.ACTION, "$ROUTE?$query")
 
     private companion object {

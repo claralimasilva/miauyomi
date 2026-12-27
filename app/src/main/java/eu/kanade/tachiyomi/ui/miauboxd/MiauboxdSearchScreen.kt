@@ -24,16 +24,20 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.library.components.GlobalSearchItem
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchRequest
 import eu.kanade.tachiyomi.data.miau.boundedMiauboxdSearchPage
+import eu.kanade.tachiyomi.data.miau.miauboxdSourceSearchTitle
 import eu.kanade.tachiyomi.data.miau.uniqueMiauboxdFavoriteId
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -57,6 +61,7 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
         var query by rememberSaveable { mutableStateOf(request.value) }
         var directAttempted by rememberSaveable { mutableStateOf(false) }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val context = LocalContext.current
 
         LaunchedEffect(request, lifecycle) {
             // Each incoming screen may try once; restored manual search never
@@ -120,6 +125,23 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
 
                 val search = if (query == request.value) request else MiauboxdSearchRequest.title(query)
                 if (search != null) {
+                    // The exported entry handles untrusted Intents. Never
+                    // query external sources merely for receiving one. Use
+                    // the existing native, explicit global-search action.
+                    if (search is MiauboxdSearchRequest.Title) {
+                        GlobalSearchItem(
+                            searchQuery = search.value,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            onClick = {
+                                val allowed = lifecycle.currentState == Lifecycle.State.RESUMED &&
+                                    navigator.lastItem === this@MiauboxdSearchScreen &&
+                                    context.hasMiauboxdSearchAccess()
+                                miauboxdSourceSearchTitle(search, directAttempted, allowed)?.let { title ->
+                                    navigator.push(GlobalSearchScreen(title))
+                                }
+                            },
+                        )
+                    }
                     key(search) {
                         SearchResults(search)
                     }

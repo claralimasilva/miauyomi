@@ -1,5 +1,9 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.8
+- A ação Procurar no Miauyomi abre uma tela de busca dedicada, sem encerrar o leitor que já estiver aberto. Voltar da busca preserva a tela anterior e a posição de leitura.
+- Uma obra favorita com correspondência local exata continua abrindo diretamente; em caso de dúvida, a busca fica editável. A abertura externa respeita o bloqueio do app e a configuração inicial, sem cadastrar obras, vincular contas ou alterar o progresso automaticamente.
+
 ## Miauyomi 2.0.7
 - A atualização oficial exibe a porcentagem calculada pelos bytes realmente baixados, quando o tamanho é confiável, e a quantidade baixada quando o total não pode ser confirmado. A verificação do APK continua obrigatória.
 - A notificação de atualização de extensões agora usa o ícone do gatinho do Miauyomi.
