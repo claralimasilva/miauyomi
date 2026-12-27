@@ -241,9 +241,11 @@ class MiauyomiBackupV2ClientTest {
 
     private class Fixture {
         val start = Instant.parse("2026-12-26T00:00:00Z")
+
         @Volatile
         var clock = start
         val session = newSession()
+
         @Volatile
         var current: MiauSession? = session
         val generation = UUID.randomUUID().toString()
@@ -318,7 +320,13 @@ class MiauyomiBackupV2ClientTest {
                         expected = body.integrity()
                         val committed = manifest
                         if (committed != null) {
-                            json(request, buildJsonObject { put("state", "committed"); put("manifest", committed) })
+                            json(
+                                request,
+                                buildJsonObject {
+                                    put("state", "committed")
+                                    put("manifest", committed)
+                                },
+                            )
                         } else {
                             json(
                                 request,

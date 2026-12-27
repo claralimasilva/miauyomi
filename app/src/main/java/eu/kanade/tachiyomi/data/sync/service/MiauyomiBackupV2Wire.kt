@@ -196,9 +196,11 @@ internal class BackupV2Grant private constructor(
                 "X-Amz-SignedHeaders", "X-Amz-Signature", "X-Amz-Security-Token", "x-id",
                 "X-Amz-Content-Sha256", "versionId",
             )
-            backupV2Require(url.queryParameterNames.all {
-                it in permitted && url.queryParameterValues(it).size == 1
-            })
+            backupV2Require(
+                url.queryParameterNames.all {
+                    it in permitted && url.queryParameterValues(it).size == 1
+                },
+            )
             backupV2Require(
                 url.queryParameter("X-Amz-Algorithm") == "AWS4-HMAC-SHA256" &&
                     url.queryParameter("X-Amz-Expires") == ttl.toString() &&
