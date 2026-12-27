@@ -67,6 +67,28 @@ internal sealed interface MiauboxdSearchRequest : Serializable {
     }
 }
 
+/** The private handoff must not yield an unlocked UI or source query before the app permits access. */
+internal fun miauboxdSearchAccessAllowed(
+    onboarded: Boolean,
+    authenticatorEnabled: Boolean,
+    requiresUnlock: Boolean,
+    authenticationSupported: () -> Boolean,
+): Boolean = onboarded && (!authenticatorEnabled || (!requiresUnlock && authenticationSupported()))
+
+/**
+ * A source search is allowed only on the manual title screen, after the local
+ * lookup. This function has no side effects: the actual source search must
+ * be launched by a user click, not by an externally supplied Intent.
+ */
+internal fun miauboxdSourceSearchTitle(
+    request: MiauboxdSearchRequest,
+    localLookupFinished: Boolean,
+    interactionAllowed: Boolean,
+): String? {
+    if (!localLookupFinished || !interactionAllowed || request !is MiauboxdSearchRequest.Title) return null
+    return MiauboxdSearchRequest.title(request.value)?.value
+}
+
 /** Only one validated, not-yet-consumed request is retained across recreation. */
 internal class MiauboxdSearchInbox {
     private var pending: MiauboxdSearchRequest? = null

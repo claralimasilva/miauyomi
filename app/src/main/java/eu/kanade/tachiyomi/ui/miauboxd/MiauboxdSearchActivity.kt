@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.miauboxd
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -18,6 +19,7 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchRequest
+import eu.kanade.tachiyomi.data.miau.miauboxdSearchAccessAllowed
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupported
@@ -28,6 +30,8 @@ import kotlinx.coroutines.launch
 import mihon.core.migration.Migrator
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.kmk.KMR
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 
 /** Private, local-only screen overlay above an existing reader, or cold search task. */
@@ -158,11 +162,7 @@ class MiauboxdSearchActivity : BaseActivity() {
         taskId == expectedTask && !isTaskRoot
     }
 
-    private fun accessAllowed(): Boolean {
-        if (!preferences.shownOnboardingFlow().get()) return false
-        if (!securityPreferences.useAuthenticator().get()) return true
-        return !SecureActivityDelegate.requireUnlock && isAuthenticationSupported()
-    }
+    private fun accessAllowed(): Boolean = hasMiauboxdSearchAccess(preferences, securityPreferences)
 
     private fun refuse() {
         if (isFinishing) return
@@ -173,6 +173,16 @@ class MiauboxdSearchActivity : BaseActivity() {
         finish()
     }
 }
+
+/** The same policy gates both Activity visibility and an explicit global-search click. */
+internal fun Context.hasMiauboxdSearchAccess(
+    preferences: BasePreferences = Injekt.get(),
+    securityPreferences: SecurityPreferences = Injekt.get(),
+): Boolean = miauboxdSearchAccessAllowed(
+    preferences.shownOnboardingFlow().get(),
+    securityPreferences.useAuthenticator().get(),
+    SecureActivityDelegate.requireUnlock,
+) { isAuthenticationSupported() }
 
 /** Non-data screen, reached only when the user pops the private search stack. */
 private class MiauboxdSearchExitScreen : Screen() {
