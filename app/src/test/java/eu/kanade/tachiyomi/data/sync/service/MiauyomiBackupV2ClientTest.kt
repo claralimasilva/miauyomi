@@ -14,6 +14,7 @@ import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
@@ -204,6 +205,37 @@ class MiauyomiBackupV2ClientTest {
         }
     }
 
+    @Test
+    fun singleExchangeGateRejectsRewrittenAndRepeatedRequests() {
+        val url = HttpUrl.Builder().scheme("https").host("control.invalid")
+            .addPathSegments("v2/miauyomi/backups/head").build()
+        val request = Request.Builder().url(url).get().build()
+        val gate = BackupV2SingleExchange(url, "GET")
+        val changed = request.newBuilder().url(url.newBuilder().addPathSegment("other").build()).build()
+        assertThrows(IOException::class.java) { gate.enter(changed) }
+        val wrongMethod = request.newBuilder().post(ByteArray(0).toRequestBody()).build()
+        assertThrows(IOException::class.java) { gate.enter(wrongMethod) }
+        gate.enter(request)
+        assertThrows(IOException::class.java) { gate.enter(request) }
+        // An independently authorized protocol operation starts with a new gate.
+        BackupV2SingleExchange(url, "GET").enter(request)
+    }
+
+    @Test
+    fun oneShotBodyPreservesMediaAndLengthButCannotWriteTwice() {
+        val payload = "{}".toRequestBody("application/json".toMediaType())
+        val oneShot = BackupV2OneShotBody(payload)
+        assertTrue(oneShot.isOneShot())
+        assertEquals(payload.contentType(), oneShot.contentType())
+        assertEquals(payload.contentLength(), oneShot.contentLength())
+        val first = Buffer()
+        oneShot.writeTo(first)
+        assertEquals("{}", first.readUtf8())
+        val second = Buffer()
+        assertThrows(IOException::class.java) { oneShot.writeTo(second) }
+        assertEquals(0L, second.size)
+    }
+
     private fun BackupV2ReserveResult.reserved(): BackupV2Reservation =
         (this as BackupV2ReserveResult.Reserved).reservation
 
@@ -258,12 +290,15 @@ class MiauyomiBackupV2ClientTest {
 
         private fun requestBody(request: Request): JsonObject {
             val buffer = Buffer()
-            requireNotNull(request.body).writeTo(buffer)
+            val body = requireNotNull(request.body)
+            assertTrue(body.isOneShot())
+            body.writeTo(buffer)
             return backupV2Object(buffer.readUtf8())
         }
 
         private fun handle(chain: Interceptor.Chain): Response {
             val request = chain.request()
+            assertTrue(request.tag(BackupV2SingleExchange::class.java) != null)
             if (request.url.host == "control.invalid") {
                 assertEquals("Bearer fake-token", request.header("Authorization"))
                 assertNull(request.header("apikey"))
@@ -353,7 +388,9 @@ class MiauyomiBackupV2ClientTest {
                     throw IOException("fixture")
                 }
                 val buffer = Buffer()
-                requireNotNull(request.body).writeTo(buffer)
+                val body = requireNotNull(request.body)
+                assertTrue(body.isOneShot())
+                body.writeTo(buffer)
                 packed = buffer.readByteArray()
                 assertEquals(expected.bytes, packed.size)
                 assertEquals(expected.sha256, MiauyomiBackupGzip.sha256(packed))

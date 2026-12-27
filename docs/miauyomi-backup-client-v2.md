@@ -31,7 +31,10 @@ real da Conta Miau.
   expiração assinada e expiração atual. URLs assinadas são autorização
   temporária sensível, nunca logadas; o Bearer Conta Miau vai somente ao
   controle, não ao S3. Proibir cookie, apikey, redirect, fallback de origem,
-  autenticação e retry automático pelo cliente HTTP.
+  autenticação e retry automático pelo cliente HTTP. Corpos POST/PUT são
+  one-shot e rejeitam uma segunda escrita. O tag por Call e interceptor
+  de rede recusam método/URL alterados, ausência do tag ou uma segunda
+  passagem de rede antes de enviar a requisição.
 - Se o PUT se torna incerto (inclusive cancelamento), não repetir
   automaticamente nem gerar uma nova reserva. Segundo PUT sobre o mesmo
   prepared é bloqueado. recoverUpload chama o endpoint próprio apenas após
@@ -67,7 +70,15 @@ Double. VersionId é opaco, não UUID nem ETag; rejeitar vazio/null,
 controles ou >1024 bytes. No data plane, aceitar somente origem/path
 estritos de configuração aprovada e não seguir redirecionamentos. O
 transporte fixture não permite proxy, cookies, retry ou autenticação
-automática. A leitura/cancelamento estão conectados ao Call até fechar a
+automática. O OkHttp 5.3.2 ainda pode propor follow-ups HTTP (503 com
+Retry-After: 0 ou HTTP/2 421) mesmo com retryOnConnectionFailure(false).
+Por isso há corpo one-shot e gate de rede de uma passagem por Call. O
+interceptor fixture de aplicação não exercita o RetryAndFollowUpInterceptor
+real: testes unitários do gate e do corpo provam apenas suas regras locais.
+Uma segunda conexão pode ser preparada antes do gate de rede; a prova real
+de que nenhum segundo envio de bytes ocorre permanece um requisito de
+staging para GET/POST/PUT, incluindo 503/421. Não habilitar produção antes
+dessa prova. A leitura/cancelamento estão conectados ao Call até fechar a
 resposta. Exceções de rede/armazenamento não são reproduzidas com URLs.
 Vínculo local confere proprietário, localGeneration e origem da sessão
 antes/depois de I/O; não é prova criptográfica de sessão remota. O contrato
@@ -84,7 +95,8 @@ Testes em MiauyomiBackupV2ClientTest usam OkHttp Interceptor e hosts
 Cobrem snapshot sintético 500×100, replay reserva/commit, upload cuja
 resposta foi perdida e recuperação explícita, troca de sessão mesmo com
 mesmo owner antes/depois de PUT, expiração do PUT/GET, URLs/headers/query,
-versão errada/corrupção, cancelamento e duplicatas JSON. Escrevemos testes,
+versão errada/corrupção, cancelamento, duplicatas JSON, gate por Call e
+corpo one-shot. Escrevemos testes,
 mas Gradle/Spotless/Android não foram executados no ambiente local.
 Rodar os testes focados e os existentes de backup grande no Actions
 autorizado, antes da revisão integrada.

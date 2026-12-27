@@ -15,11 +15,14 @@ import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
@@ -27,6 +30,7 @@ import java.net.UnknownHostException
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -68,7 +72,15 @@ internal class MiauyomiBackupV2Client private constructor(
     // exceptions (they can contain signed URLs or credential material).
     private suspend fun <T> exchange(request: Request, consume: (Response) -> T): T =
         suspendCancellableCoroutine { continuation ->
-            val call = calls.newCall(request)
+            // retryOnConnectionFailure(false) alone does not forbid all HTTP
+            // protocol follow-ups (e.g. 503 Retry-After: 0 or HTTP/2 421).
+            val guarded = request.newBuilder()
+                .apply {
+                    request.body?.let { method(request.method, BackupV2OneShotBody(it)) }
+                    tag(BackupV2SingleExchange::class.java, BackupV2SingleExchange(request.url, request.method))
+                }
+                .build()
+            val call = calls.newCall(guarded)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -402,8 +414,50 @@ internal class MiauyomiBackupV2Client private constructor(
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .callTimeout(90, TimeUnit.SECONDS)
                 .addInterceptor(interceptor)
+                .addNetworkInterceptor { chain ->
+                    val request = chain.request()
+                    val gate = request.tag(BackupV2SingleExchange::class.java)
+                        ?: throw IOException("Backup exchange blocked")
+                    gate.enter(request)
+                    chain.proceed(request)
+                }
                 .build()
             return MiauyomiBackupV2Client(controlOrigin, storageOrigin, currentSession, client, now)
+        }
+    }
+}
+
+/** One HTTP request body per explicit protocol operation. */
+internal class BackupV2OneShotBody(private val delegate: RequestBody) : RequestBody() {
+    private val written = AtomicBoolean()
+
+    override fun contentType(): MediaType? = delegate.contentType()
+    override fun contentLength(): Long = delegate.contentLength()
+    override fun isOneShot(): Boolean = true
+
+    override fun writeTo(sink: BufferedSink) {
+        if (!written.compareAndSet(false, true)) throw IOException("Backup body replay blocked")
+        delegate.writeTo(sink)
+    }
+}
+
+/**
+ * Tag shared by every network exchange of a single Call. A missing tag,
+ * method/URL rewrite or second send is refused before chain.proceed().
+ * A new explicit protocol call receives a fresh tag; never reuse this gate.
+ */
+internal class BackupV2SingleExchange(
+    private val url: HttpUrl,
+    private val method: String,
+) {
+    private val entered = AtomicBoolean()
+
+    fun enter(request: Request) {
+        if (
+            request.url != url || request.method != method ||
+            !entered.compareAndSet(false, true)
+        ) {
+            throw IOException("Backup exchange blocked")
         }
     }
 }
