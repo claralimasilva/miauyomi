@@ -4,12 +4,14 @@ on:
     paths:
       - '.github/workflows/miauyomi-large-backup.yml'
       - 'supabase/tests/large_backup/**'
+      - 'server/miauyomi_backup/**'
+      - 'docs/miauyomi-backup-metadata-v2.md'
 permissions:
   contents: read
 jobs:
   disposable-backup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     services:
       postgres:
         image: postgres:17
@@ -26,10 +28,85 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 3
           persist-credentials: false
-      - name: Install PostgreSQL test driver
-        run: sudo apt-get install -y python3-psycopg2
-      - name: Exercise private staging, CAS and restoration
+      - name: Verify reviewed candidate and fixture-only schema
+        shell: bash
+        env:
+          REVIEWED_BASE: a6b76816e34328d40aaaac324d499ec2fc6ffd9c
+          REVIEWED_CANDIDATE: 2103a69ce4bfdc547a8be9a126f751641515961e
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          /usr/bin/python3 -B supabase/tests/large_backup/test_gateway.py -v
-          /usr/bin/python3 -B supabase/tests/large_backup/test_protocol.py -v
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^)" = "$REVIEWED_CANDIDATE"
+          test "$(git rev-parse HEAD^^)" = "$REVIEWED_BASE"
+          test "$(git diff --name-only "$REVIEWED_CANDIDATE" HEAD)" = \
+            ".github/workflows/miauyomi-large-backup.yml"
+          git diff --exit-code "$REVIEWED_BASE" HEAD -- app/ supabase/migrations/
+          git ls-files --error-unmatch server/miauyomi_backup/schema.sql >/dev/null
+          # No candidate namespace may appear in hosted migrations.
+          set +e
+          git grep -q -F 'miauyomi_backup_v2' HEAD -- supabase/migrations/
+          grep_status=$?
+          set -e
+          test "$grep_status" -eq 1
+          printf 'Reviewed checkout: %s\nReviewed tree: %s\nFixture schema: %s\n' \
+            "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" \
+            "$(git rev-parse HEAD:server/miauyomi_backup/schema.sql)"
+          echo 'Metadata v2 schema is outside migrations; no app/migration changes.'
+      - name: Install PostgreSQL test driver
+        # Same Ubuntu 24.04 driver and PG17 service as the approved #24 job.
+        # Distro package/image versions are not locked; record resolved versions.
+        run: sudo apt-get install -y python3-psycopg2
+      - name: Record actual disposable toolchain
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 --version
+          dpkg-query -W python3-psycopg2
+          docker image inspect postgres:17 --format '{{.Id}} {{json .RepoDigests}}'
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONNOUSERSITE=1 \
+            /usr/bin/python3 -B - <<'PY'
+          import psycopg2
+          print("psycopg2:", psycopg2.__version__)
+          conn = psycopg2.connect(host="127.0.0.1", port=55432,
+                                  dbname="miauyomi_backup_fixture", user="postgres",
+                                  password="fixture-local-only", connect_timeout=3)
+          try:
+              with conn, conn.cursor() as cursor:
+                  cursor.execute("show server_version")
+                  print("PostgreSQL:", cursor.fetchone()[0])
+          finally:
+              conn.close()
+          PY
+      - name: Exercise legacy private staging and metadata v2
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/miauyomi-backup-v2.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          mkdir "$scratch/home"
+          run_test() {
+            local name="$1" code=0
+            shift
+            echo "=== $name ==="
+            # Never inherit credentials, tokens, proxy settings or user package
+            # paths. All DB calls use the existing hardcoded loopback fixture;
+            # no AWS/PyJWT dependency, credential discovery or hosted Auth.
+            if timeout --signal=TERM --kill-after=5s 180s \
+              env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$scratch/home" \
+              PYTHONNOUSERSITE=1 AWS_EC2_METADATA_DISABLED=true \
+              /usr/bin/python3 -B "$@" >"$scratch/$name.log" 2>&1; then
+              code=0
+            else
+              code=$?
+            fi
+            tail -c 12000 "$scratch/$name.log"
+            echo "$name exit=$code"
+            return "$code"
+          }
+          run_test legacy-http supabase/tests/large_backup/test_gateway.py -v
+          run_test legacy-pg supabase/tests/large_backup/test_protocol.py -v
+          run_test v2-ports -m unittest discover -s server/miauyomi_backup/tests -p test_ports.py -v
+          run_test v2-pg -m unittest discover -s server/miauyomi_backup/tests -p test_pg.py -v
