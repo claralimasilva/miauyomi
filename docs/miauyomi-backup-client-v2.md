@@ -2,16 +2,12 @@
 
 Base oficial a6b76816. Contrato do candidato de metadata plane:
 [docs/miauyomi-backup-metadata-v2.md no 2103a69](https://github.com/claralimasilva/miauyomi/blob/2103a69ce4bfdc547a8be9a126f751641515961e/docs/miauyomi-backup-metadata-v2.md).
-O cliente v2 é separado da sincronização V1 de 2 MiB e do gateway sintético
-V1 de backup #22/#23. **Não existe factory de produção, endpoint escolhido,
-chave real, tela ou DI.** A única construção é forFixture, com dois hosts
-HTTPS distintos .invalid, porta 443 e DNS que recusa resolução. Um
-interceptor injetado responde localmente; nenhum socket de teste vai à
-internet. Nenhuma alteração nas versões oficiais, no bucket, no gateway
-padrão null ou no banco local. A sessão sintética não comprova a autorização
-real da Conta Miau.
+O cliente V2 usa o contrato de backup versionado para a sincronização
+manual da Conta Miau. A composição de rede exige origens explícitas e
+build debug. Os testes continuam com dois hosts HTTPS distintos .invalid
+e um interceptor local sem acesso à rede.
 
-## Caminho manual futuro
+## Protocolo manual
 
 - Obter sessão verificada e confirmação explícita da pessoa. Ler o snapshot
   completo de biblioteca representável com readLibrary(forBackup=true) no
@@ -109,3 +105,20 @@ isolada com o cliente HTTP restrito sem logs, com o host não configurado
 por padrão; não usar caminhos derivados de dados externos. Não substituir
 a sincronização V1 pela restauração automática nem anunciar que o login
 resolveu o limite de 2 MiB.
+
+## Entrada manual no Android
+
+O job de **Sincronizar agora** seleciona o cliente V2 somente em build debug
+com as duas origens HTTPS explícitas `MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN` e
+`MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN`, além da configuração vigente da Conta
+Miau. Release e builds sem as duas origens fazem a sincronização V1.
+O cliente usa a sessão atual da Conta Miau e restringe o bearer à origem
+de controle. A transferência direta usa somente o destino S3 configurado.
+
+A primeira sincronização V2 tem como referência o snapshot V1, lido
+sem escrever nele. As seguintes mesclam a biblioteca com o manifesto V2
+ativo. A reserva usa a revisão lida antes da mescla e o resultado só é
+aplicado localmente após confirmação da revisão e do vínculo da sessão.
+Um 409, a revogação ou falha do gateway interrompem a operação. Não há
+fallback para gravação V1 após erro de V2. A leitura de V1 na inicialização
+não estabelece sincronização bidirecional com aparelhos ainda em V1.

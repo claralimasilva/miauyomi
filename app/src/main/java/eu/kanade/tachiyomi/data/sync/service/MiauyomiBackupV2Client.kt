@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.data.sync.service
 
+import eu.kanade.tachiyomi.BuildConfig
+import eu.kanade.tachiyomi.data.miau.MiauAccount
 import eu.kanade.tachiyomi.data.miau.MiauSession
+import exh.source.MERGED_SOURCE_ID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -35,9 +38,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Disabled v2 manual-backup candidate. There is no production factory or DI.
- * The host must provide the reviewed control/S3 origins and authoritative
- * session gate before any real activation. No calls into legacy sync.
+ * V2 transport for manual library sync. Network composition is restricted to
+ * explicitly configured debug builds until release activation is reviewed.
  */
 internal class MiauyomiBackupV2Client private constructor(
     private val controlOrigin: HttpUrl,
@@ -164,8 +166,19 @@ internal class MiauyomiBackupV2Client private constructor(
         backupV2Head(control(binding, endpoint("head")))
 
     suspend fun prepare(session: MiauSession, snapshot: MiauyomiLibrarySnapshot): BackupV2Prepared {
+        // KMK -->
+        return prepare(session, snapshot, readHead(session))
+    }
+
+    suspend fun readHead(session: MiauSession): BackupV2Head = head(BackupV2Binding.from(session))
+
+    suspend fun prepare(
+        session: MiauSession,
+        snapshot: MiauyomiLibrarySnapshot,
+        head: BackupV2Head,
+    ): BackupV2Prepared {
         val binding = BackupV2Binding.from(session)
-        val head = head(binding)
+        // KMK <--
         val packed = try {
             withContext(Dispatchers.Default) { MiauyomiBackupGzip.encode(snapshot) }
         } catch (cancelled: CancellationException) {
@@ -183,6 +196,61 @@ internal class MiauyomiBackupV2Client private constructor(
         current(binding)
         return BackupV2Prepared(binding, head, UUID.randomUUID().toString(), packed)
     }
+
+    // KMK -->
+    suspend fun syncLibrary(
+        session: MiauSession,
+        local: MiauyomiLibrarySnapshot,
+        readLegacy: suspend () -> MiauyomiLibrarySnapshot,
+    ): MiauyomiLibrarySnapshot {
+        val base = readHead(session)
+        val remote = base.activeId?.let { id ->
+            val restored = readForRestore(session, id)
+            backupV2Require(
+                restored.manifest.generation == base.generation && restored.manifest.revision == base.revision,
+                BackupV2Error.CONFLICT,
+            )
+            restored.snapshot
+        } ?: readLegacy()
+
+        val merged = MiauyomiLibrarySnapshot.merge(local, remote)
+        val unsupportedSources = setOf("0", MERGED_SOURCE_ID.toString())
+        backupV2Require(
+            merged.manga.none { it.sourceId in unsupportedSources } && merged.sources.none { it.id in unsupportedSources },
+        )
+
+        val expected = if (base.activeId != null && merged == remote) {
+            base
+        } else {
+            // Bind CAS to the revision actually merged, even if another writer commits during encoding.
+            val prepared = prepare(session, merged, base)
+            val committed = when (val result = retryControl { reserve(prepared) }) {
+                is BackupV2ReserveResult.Committed -> result.manifest
+                is BackupV2ReserveResult.Reserved -> {
+                    val reservation = result.reservation
+                    val uploaded = try {
+                        upload(reservation)
+                    } catch (failure: BackupV2Failure) {
+                        if (failure.reason != BackupV2Error.TRANSPORT) throw failure
+                        recoverUpload(reservation)
+                    }
+                    retryControl { commit(uploaded) }
+                }
+            }
+            base.copy(revision = committed.revision, activeId = committed.id)
+        }
+        backupV2Require(readHead(session) == expected, BackupV2Error.CONFLICT)
+        return merged
+    }
+
+    private suspend fun <T> retryControl(request: suspend () -> T): T =
+        try {
+            request()
+        } catch (failure: BackupV2Failure) {
+            if (failure.reason != BackupV2Error.TRANSPORT) throw failure
+            request()
+        }
+    // KMK <--
 
     private fun compareManifest(
         prepared: BackupV2Prepared,
@@ -381,8 +449,18 @@ internal class MiauyomiBackupV2Client private constructor(
     }
 
     companion object {
-        // Only fixture origins and a no-DNS transport can construct this
-        // candidate. A production factory needs a separate reviewed activation.
+        // KMK -->
+        internal fun forManualSync(account: MiauAccount): MiauyomiBackupV2Client? {
+            val control = BuildConfig.MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN
+            val storage = BuildConfig.MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN
+            if (!BuildConfig.DEBUG || control.isEmpty() || storage.isEmpty()) return null
+            val controlOrigin = backupV2Origin(control)
+            val storageOrigin = backupV2Origin(storage)
+            backupV2Require(controlOrigin.host != storageOrigin.host)
+            return MiauyomiBackupV2Client(controlOrigin, storageOrigin, account::session, httpClient().build(), Instant::now)
+        }
+        // KMK <--
+
         internal fun forFixture(
             control: String,
             storage: String,
@@ -397,7 +475,19 @@ internal class MiauyomiBackupV2Client private constructor(
                     storageOrigin.host.endsWith(".invalid") &&
                     controlOrigin.host != storageOrigin.host,
             )
-            val client = OkHttpClient.Builder()
+            val client = httpClient()
+                .dns(object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> =
+                        throw UnknownHostException("Fixture only")
+                })
+                .addInterceptor(interceptor)
+                .build()
+            return MiauyomiBackupV2Client(controlOrigin, storageOrigin, currentSession, client, now)
+        }
+
+        // KMK -->
+        private fun httpClient(): OkHttpClient.Builder =
+            OkHttpClient.Builder()
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .retryOnConnectionFailure(false)
@@ -405,15 +495,10 @@ internal class MiauyomiBackupV2Client private constructor(
                 .proxyAuthenticator(Authenticator.NONE)
                 .cookieJar(CookieJar.NO_COOKIES)
                 .proxy(Proxy.NO_PROXY)
-                .dns(object : Dns {
-                    override fun lookup(hostname: String): List<InetAddress> =
-                        throw UnknownHostException("Fixture only")
-                })
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .callTimeout(90, TimeUnit.SECONDS)
-                .addInterceptor(interceptor)
                 .addNetworkInterceptor { chain ->
                     val request = chain.request()
                     val gate = request.tag(BackupV2SingleExchange::class.java)
@@ -421,9 +506,7 @@ internal class MiauyomiBackupV2Client private constructor(
                     gate.enter(request)
                     chain.proceed(request)
                 }
-                .build()
-            return MiauyomiBackupV2Client(controlOrigin, storageOrigin, currentSession, client, now)
-        }
+        // KMK <--
     }
 }
 

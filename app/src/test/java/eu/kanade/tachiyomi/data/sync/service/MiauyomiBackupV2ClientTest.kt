@@ -36,6 +36,37 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class MiauyomiBackupV2ClientTest {
+    // KMK -->
+    @Test
+    fun manualSyncImportsLegacyOnceAndAvoidsReuploadingUnchangedLibrary() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val local = MiauyomiLibrarySnapshot(categories = listOf("Local"))
+        val legacy = MiauyomiLibrarySnapshot(categories = listOf("Cloud"))
+        val initial = client.syncLibrary(fixture.session, local) { legacy }
+        assertEquals(listOf("Cloud", "Local"), initial.categories)
+        val repeated = client.syncLibrary(fixture.session, initial) { error("Unexpected legacy fetch") }
+        assertEquals(initial, repeated)
+        assertEquals(1, fixture.putCalls)
+        assertEquals(1, fixture.reserveBodies.size)
+    }
+
+    @Test
+    fun manualSyncUsesRevisionBeforeLegacyImportAndDoesNotTransferAfterConflict() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val failure = runCatching {
+            client.syncLibrary(fixture.session, MiauyomiLibrarySnapshot()) {
+                fixture.rejectReserve = true
+                MiauyomiLibrarySnapshot(categories = listOf("Cloud"))
+            }
+        }.exceptionOrNull() as BackupV2Failure
+        assertEquals(BackupV2Error.CONFLICT, failure.reason)
+        assertEquals("0", fixture.reserveBodies.single().text("expectedRevision"))
+        assertEquals(0, fixture.putCalls)
+    }
+    // KMK <--
+
     @Test
     fun largeBackupReplaysExactRequestAndRestoresExactVersion() = runBlocking {
         val fixture = Fixture()
@@ -258,6 +289,9 @@ class MiauyomiBackupV2ClientTest {
         val downloadVersions = mutableListOf<String>()
         var putCalls = 0
         var getCalls = 0
+        // KMK -->
+        var rejectReserve = false
+        // KMK <--
         var losePutResponse = false
         var changeAfterPut = false
         var changeUrl: (String) -> String = { it }
@@ -317,6 +351,9 @@ class MiauyomiBackupV2ClientTest {
                     "/v2/miauyomi/backups/reserve" -> {
                         val body = requestBody(request)
                         reserveBodies += body
+                        // KMK -->
+                        if (rejectReserve) return response(request, 409).body(ByteArray(0).toResponseBody()).build()
+                        // KMK <--
                         expected = body.integrity()
                         val committed = manifest
                         if (committed != null) {

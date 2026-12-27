@@ -31,11 +31,22 @@ val miauAccountBuildConfig = mapOf(
     "MIAUYOMI_SUPABASE_URL" to Regex("https://[a-z0-9-]+\\.supabase\\.co"),
     "MIAUYOMI_SUPABASE_PUBLISHABLE_KEY" to Regex("sb_publishable_[A-Za-z0-9_-]{16,200}"),
     "MIAUYOMI_SUPABASE_CLIENT_ID" to Regex("[A-Za-z0-9_-]{12,100}"),
+    // KMK -->
+    "MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN" to Regex("https://[a-z0-9.-]{1,253}"),
+    "MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN" to Regex("https://[a-z0-9-]+\\.s3\\.[a-z0-9-]+\\.amazonaws\\.com"),
+    // KMK <--
 ).mapValues { (key, allowed) ->
     providers.environmentVariable(key).orElse("").get().also { value ->
         require(value.isEmpty() || allowed.matches(value)) { "Invalid $key configuration" }
     }
 }
+
+// KMK -->
+require(
+    miauAccountBuildConfig.getValue("MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN").isEmpty() ==
+        miauAccountBuildConfig.getValue("MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN").isEmpty(),
+) { "Configure both Miauyomi backup origins or leave them unset" }
+// KMK <--
 
 shortcutHelper.setFilePath("./shortcuts.xml")
 
