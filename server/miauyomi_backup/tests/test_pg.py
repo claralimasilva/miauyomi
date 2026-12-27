@@ -1,0 +1,249 @@
+"""Only the fixed disposable #24 PostgreSQL service; no external DSN."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import gzip
+import json
+import random
+import threading
+from pathlib import Path
+import unittest
+from uuid import uuid4
+
+import psycopg2
+
+from server.miauyomi_backup.plane import MetadataPlane
+from server.miauyomi_backup.security import Denied, Conflict, VerifiedSession
+
+
+def connect():
+    return psycopg2.connect(
+        host="127.0.0.1", port=55432, dbname="miauyomi_backup_fixture",
+        user="postgres", password="fixture-local-only", connect_timeout=3,
+    )
+
+
+def sql(statement, args=()):
+    connection = connect()
+    try:
+        with connection, connection.cursor() as cursor:
+            cursor.execute(statement, args)
+            return cursor.fetchall() if cursor.description else None
+    finally:
+        connection.close()
+
+
+class Verifier:
+    def __init__(self):
+        self.sessions = {}
+
+    def verify(self, token):
+        if token not in self.sessions:
+            raise Denied()
+        return self.sessions[token]
+
+
+def lock_live(cursor, who):
+    # Fixture only: same transaction lock used by synthetic revocation.
+    cursor.execute(
+        """select 1 from miauyomi_backup_v2.fixture_session
+           where id=%s and owner=%s and client_id=%s and not revoked for share""",
+        (who.session_id, who.owner, who.client_id),
+    )
+    return cursor.fetchone() is not None
+
+
+class Storage:
+    def __init__(self):
+        self.grants = {}
+        self.objects = {}
+        self.lock = threading.Lock()
+        self.on_read = None
+
+    def put_grant(self, key, size, digest, ttl, deadline):
+        self.grants[key] = (size, digest)
+        return {"key": key, "expiresAt": deadline.isoformat(), "method": "PUT"}
+
+    def upload_fixture(self, grant, data):
+        key = grant["key"]
+        with self.lock:
+            if self.grants[key] != (len(data), sha256(data).hexdigest()) or key in self.objects:
+                raise Conflict("immutable fixture key")
+            version = "opaque/+" + str(uuid4()) + "=="
+            self.objects[key] = (version, data)
+            return version
+
+    def read_version(self, key, version, size, digest):
+        actual, data = self.objects[key]
+        if (actual, len(data), sha256(data).hexdigest()) != (version, size, digest):
+            raise Conflict("fixture checksum/version")
+        if self.on_read:
+            self.on_read()
+        return data
+
+    def recover_version(self, key, size, digest):
+        actual, data = self.objects[key]
+        if (len(data), sha256(data).hexdigest()) != (size, digest):
+            raise Conflict("fixture recovery mismatch")
+        return actual
+
+    def get_grant(self, key, version, ttl, deadline):
+        if self.objects[key][0] != version:
+            raise Conflict("fixture version")
+        return {"key": key, "versionId": version, "expiresAt": deadline.isoformat(), "method": "GET"}
+
+
+def packed_large():
+    # Reuse #24 synthetic shape: deterministic 500 works × 100 chapters.
+    rng = random.Random(104729)
+    payload = {
+        "schema": 1, "categories": ["Fixture"], "sources": [{"id": "123", "name": "Synthetic"}],
+        "manga": [
+            {
+                "sourceId": "123", "locator": f"/obra/{work}", "title": f"Obra fictícia {work}",
+                "favorite": True, "favoriteChangedAt": 100 + work, "addedAt": 10 + work,
+                "categories": ["Fixture"],
+                "chapters": [
+                    {"locator": f"/obra/{work}/cap/{chapter}/" + rng.randbytes(80).hex(),
+                     "title": f"Capítulo {chapter}", "read": chapter % 2 == 0,
+                     "page": chapter % 3, "version": chapter, "number": chapter, "order": chapter}
+                    for chapter in range(100)
+                ],
+            }
+            for work in range(500)
+        ],
+    }
+    return gzip.compress(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(), mtime=0)
+
+
+EMPTY = gzip.compress(b'{"schema":1,"manga":[],"categories":[],"sources":[]}', mtime=0)
+
+
+class TestMetadataPg(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sql(Path(__file__).parents[1].joinpath("schema.sql").read_text())
+        sql("""create table miauyomi_backup_v2.fixture_session (
+            id uuid primary key, owner uuid not null, client_id text not null,
+            revoked boolean not null default false
+        )""")
+
+    def setUp(self):
+        sql("truncate miauyomi_backup_v2.scope, miauyomi_backup_v2.ledger, miauyomi_backup_v2.fixture_session")
+        self.verify = Verifier()
+        self.storage = Storage()
+        self.service = MetadataPlane(connect, self.verify, lock_live, self.storage, "fixture-yomi", max_committed=8)
+        self.a = self.add_owner()
+        self.b = self.add_owner()
+
+    def add_owner(self):
+        owner, generation, session_id, token = map(str, (uuid4(), uuid4(), uuid4(), uuid4()))
+        sql("""insert into miauyomi_backup_v2.scope(owner,generation,consent_epoch,consent) values(%s,%s,1,true);
+               insert into miauyomi_backup_v2.fixture_session(id,owner,client_id) values(%s,%s,'fixture-yomi')""",
+            (owner, generation, session_id, owner))
+        expiry = int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp())
+        self.verify.sessions[token] = VerifiedSession(owner, session_id, "fixture-yomi", expiry)
+        return token
+
+    def reserve(self, token, data, request=None):
+        head = self.service.head(token)
+        item = {
+            "generation": head["generation"], "consentEpoch": head["consentEpoch"],
+            "expectedRevision": head["revision"], "requestId": request or str(uuid4()),
+            "bytes": len(data), "sha256": sha256(data).hexdigest(),
+        }
+        reservation = self.service.reserve(token, item)
+        return reservation, item
+
+    def stage(self, token, data):
+        reservation, _ = self.reserve(token, data)
+        version = self.storage.upload_fixture(reservation["upload"], data)
+        return reservation["id"], version
+
+    def test_large_round_trip_exact_version_and_owner(self):
+        data = packed_large()
+        self.assertGreater(len(data), 4 * 1024 * 1024)
+        self.assertLessEqual(len(data), 6 * 1024 * 1024)
+        identifier, version = self.stage(self.a, data)
+        result = self.service.commit(self.a, identifier, version)
+        self.assertEqual(result, self.service.commit(self.a, identifier, version))
+        self.assertEqual(result, self.service.get_manifest(self.a, identifier))
+        request = {key: value for key, value in result.items() if key != "id"}
+        grant = self.service.download(self.a, identifier, request)["download"]
+        self.assertEqual(self.storage.objects[grant["key"]], (version, data))
+        with self.assertRaises(Conflict):
+            self.service.download(self.a, identifier, {**request, "versionId": "wrong"})
+        with self.assertRaises(Denied):
+            self.service.get_manifest(self.b, identifier)
+
+    def test_reserve_replay_binding_and_immutable_version(self):
+        reservation, item = self.reserve(self.a, EMPTY)
+        replay = self.service.reserve(self.a, item)
+        self.assertEqual(reservation["id"], replay["id"])
+        with self.assertRaises(Conflict):
+            self.service.reserve(self.a, {**item, "sha256": "1" * 64})
+        version = self.storage.upload_fixture(reservation["upload"], EMPTY)
+        with self.assertRaises(Conflict):
+            self.storage.upload_fixture(replay["upload"], EMPTY)
+        self.assertEqual(self.service.recover_upload(self.a, reservation["id"]), {"versionId": version})
+        with self.assertRaises(Conflict):
+            self.service.commit(self.a, reservation["id"], "wrong")
+        self.assertEqual("0", self.service.head(self.a)["revision"])
+        manifest = self.service.commit(self.a, reservation["id"], version)
+        self.assertEqual(self.service.reserve(self.a, item), {"state": "committed", "manifest": manifest})
+
+    def test_cas_two_writers_and_prior_manifest(self):
+        previous = self.service.commit(self.a, *self.stage(self.a, EMPTY))
+        first = self.stage(self.a, EMPTY)
+        second = self.stage(self.a, EMPTY)
+        barrier = threading.Barrier(2, timeout=10)
+        self.storage.on_read = lambda: barrier.wait()
+
+        def commit(stage):
+            try:
+                return self.service.commit(self.a, *stage)["revision"]
+            except Conflict:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(list(pool.map(commit, [first, second])), ["2", None])
+        self.assertEqual(self.service.get_manifest(self.a, previous["id"]), previous)
+
+    def test_revocation_after_object_read_prevents_commit_and_preserves_ledger(self):
+        identifier, version = self.stage(self.a, EMPTY)
+        user = self.verify.sessions[self.a]
+        self.storage.on_read = lambda: sql(
+            "update miauyomi_backup_v2.fixture_session set revoked=true where id=%s",
+            (user.session_id,),
+        )
+        with self.assertRaises(Denied):
+            self.service.commit(self.a, identifier, version)
+        self.assertEqual(sql("select committed_revision from miauyomi_backup_v2.ledger where id=%s", (identifier,)), [(None,)])
+        self.assertEqual(sql("select revision from miauyomi_backup_v2.scope where owner=%s", (user.owner,)), [(0,)])
+        # Simulated account scope removal does not cascade to staging ledger.
+        sql("delete from miauyomi_backup_v2.scope where owner=%s", (user.owner,))
+        self.assertEqual(sql("select count(*) from miauyomi_backup_v2.ledger where id=%s", (identifier,)), [(1,)])
+
+    def test_published_quota_never_deletes_prior_manifest(self):
+        self.service.max_committed = 1
+        manifest = self.service.commit(self.a, *self.stage(self.a, EMPTY))
+        with self.assertRaises(Conflict):
+            self.reserve(self.a, EMPTY)
+        self.assertEqual(self.service.get_manifest(self.a, manifest["id"]), manifest)
+
+    def test_consent_change_and_expired_grants_do_not_reuse_staging(self):
+        identifier, version = self.stage(self.a, EMPTY)
+        user = self.verify.sessions[self.a]
+        sql("update miauyomi_backup_v2.scope set consent_epoch=2 where owner=%s", (user.owner,))
+        with self.assertRaises(Denied):
+            self.service.commit(self.a, identifier, version)
+        second, _ = self.reserve(self.a, EMPTY)
+        sql("""update miauyomi_backup_v2.ledger set upload_until=null,
+               expires_at=clock_timestamp() - interval '1 minute' where id=%s""", (second["id"],))
+        with self.assertRaises(Conflict):
+            self.reserve(self.a, EMPTY)
+        self.assertEqual(sql("select count(*) from miauyomi_backup_v2.ledger where owner=%s", (user.owner,)), [(2,)])
+
+
+if __name__ == "__main__":
+    unittest.main()

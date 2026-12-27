@@ -1,0 +1,7 @@
+# Candidate dependency families only. No installer, lock or host configured.
+# Review exact versions, vulnerability/provenance and reproducible lock before staging.
+# Actual boto3/botocore must support signed ContentLength, IfNoneMatch,
+# ChecksumSHA256, HeadObject/GetObject ChecksumMode and VersionId.
+boto3>=1.34,<2
+PyJWT[crypto]>=2.9,<3
+psycopg2>=2.9,<3
