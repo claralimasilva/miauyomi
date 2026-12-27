@@ -1,22 +1,35 @@
 # Backup grande Miauyomi: candidato de metadata plane v2 (OFF)
 
-Base: main a6b76816, PRs #22/#23/#24. Este módulo novo prepara uma fronteira
-HTTP de controle e um ledger PostgreSQL. **Não está implantado.** O WSGI
-app padrão retorna 503 disabled antes de ler autenticação ou payload. Não
-há composição de produção, variáveis reais, criação de bucket, migração
-hospedada, novo cliente Kotlin, chamada real de AWS/Conta Miau ou mudança
-na sincronização V1. O schema aqui não é uma migration. As fixtures
-anteriores continuam intactas.
+O gateway padrão retorna 503 antes de ler autenticação ou payload. O schema
+continua fora das migrations hospedadas. A composição explícita
+`server.miauyomi_backup.runtime.create_gateway` recebe a conexão PostgreSQL,
+as chaves **públicas** de assinatura da Conta Miau e um cliente boto3 já
+configurado pelo servidor com credenciais temporárias. Com `enabled=False`
+(default) não abre conexões nem consulta o S3. Em um ambiente autorizado,
+use SigV4, região explícita e endereçamento virtual-hosted. Na inicialização,
+o cliente confirma `Enabled` no bucket e o ID esperado da conta AWS. As
+operações usam o prefixo `miauyomi-v2/` no bucket existente.
+
+O JWT usa issuer `<URL Supabase>/auth/v1`, audience `authenticated` e o ID
+OAuth dedicado ao Miauyomi. O gateway confere `auth.sessions.id`, titular,
+`oauth_client_id` e validade, com lock no mesmo PostgreSQL do ledger. A
+origem do token e as chaves aceitas são fixadas pelo servidor. O papel do
+gateway precisa de acesso ao schema privado e de permissão para checar e
+travar a sessão com o menor privilégio possível. A linha privada de escopo
+continua exigindo consentimento explícito do titular para o app, com época
+incrementada na revogação. A ausência de uma linha consentida resulta em 403.
+Configuração do host, acesso ao Auth e autorização de staging não são
+modificados por este PR.
 
 O erro físico "A biblioteca excede o limite da Conta Miau" vem do fluxo V1
-JSONB de 2 MiB, não deste gateway. Backup gzip manual é outra operação; não
-fazer fallback/mescla automática nem prometer sincronização. O DTO, o codec
+JSONB de 2 MiB, não deste gateway. O cliente Android opt-in usa o backup gzip como transporte da mescla manual;
+o gateway não implementa fallback nem sincronização automática. O DTO, o codec
 gzip de #22 e a allowlist de #24 são reutilizados. O teto é 6 MiB
 (6.291.456 bytes) comprimidos e 24 MiB (25.165.824 bytes) expandidos,
 validado inteiro antes da publicação. Arquivos/downloads/agregações e
 backups locais permanecem no caminho anterior.
 
-## Contrato para o futuro cliente Kotlin
+## Contrato do cliente Kotlin
 
 Origem HTTPS de controle ainda não registrada. Prefixo versionado:
 `/v2/miauyomi/backups`. Authorization: Bearer exclusivamente nessa origem;

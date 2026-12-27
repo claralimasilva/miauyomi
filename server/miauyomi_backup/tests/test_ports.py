@@ -30,8 +30,8 @@ class FakeJwt:
         assert token == "a.b.c"
         assert options["algorithms"] == ["RS256"]
         assert options["key"] == "fixture-public-key"
-        assert options["audience"] == "fixture"
-        assert options["issuer"] == "https://auth.invalid"
+        assert options["audience"] == self.claims["aud"]
+        assert options["issuer"] == self.claims["iss"]
         assert "session_id" in options["options"]["require"]
         return self.claims
 

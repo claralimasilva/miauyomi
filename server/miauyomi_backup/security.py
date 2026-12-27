@@ -83,7 +83,10 @@ class JwtVerifier:
                 issuer=self.issuer, audience=self.audience,
                 options={"require": ["exp", "iat", "iss", "aud", "sub", "session_id", "client_id"]},
             )
-            if claims.get("client_id") != self.client_id or type(claims.get("exp")) is not int:
+            if (
+                claims.get("client_id") != self.client_id or type(claims.get("exp")) is not int
+                or claims.get("is_anonymous", False) is not False
+            ):
                 raise Denied()
             return VerifiedSession(
                 canonical_uuid(claims["sub"]),
@@ -103,7 +106,7 @@ class DirectS3:
     require an approved disposable staging proof before enabling.
     """
 
-    def __init__(self, client, bucket, origin):
+    def __init__(self, client, bucket, origin, *, expected_owner=None):
         parsed = urlsplit(origin)
         if (
             parsed.scheme != "https" or not parsed.hostname
@@ -114,6 +117,7 @@ class DirectS3:
         self.client = client
         self.bucket = bucket
         self.origin = origin
+        self.owner_parameters = {"ExpectedBucketOwner": expected_owner} if expected_owner else {}
 
     @staticmethod
     def digest_header(digest):
@@ -182,7 +186,9 @@ class DirectS3:
     def recover_version(self, key, size, digest):
         # Lost PUT response: only inspect this authorized unique staging key.
         # Commit still reads and validates the recovered exact immutable version.
-        response = self.client.head_object(Bucket=self.bucket, Key=key, ChecksumMode="ENABLED")
+        response = self.client.head_object(
+            Bucket=self.bucket, Key=key, ChecksumMode="ENABLED", **self.owner_parameters,
+        )
         if (response.get("ContentLength") != size
                 or response.get("ChecksumSHA256") != self.digest_header(digest)):
             raise Conflict("staged metadata mismatch")
@@ -192,6 +198,7 @@ class DirectS3:
         opaque_version(version)
         response = self.client.get_object(
             Bucket=self.bucket, Key=key, VersionId=version, ChecksumMode="ENABLED",
+            **self.owner_parameters,
         )
         stream = response["Body"]
         try:

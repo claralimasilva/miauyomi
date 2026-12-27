@@ -12,7 +12,10 @@ from uuid import uuid4
 
 import psycopg2
 
+from server.miauyomi_backup.http import PREFIX
 from server.miauyomi_backup.plane import MetadataPlane
+from server.miauyomi_backup.runtime import create_gateway
+from test_ports import FakeJwt, wsgi
 from server.miauyomi_backup.security import Denied, Conflict, VerifiedSession
 
 
@@ -131,6 +134,12 @@ class TestMetadataPg(unittest.TestCase):
             revoked boolean not null default false
         )""")
 
+        sql("""create schema auth;
+               create table auth.sessions (
+                   id uuid primary key, user_id uuid not null,
+                   oauth_client_id uuid not null, not_after timestamptz
+               )""")
+
     def setUp(self):
         sql("truncate miauyomi_backup_v2.scope, miauyomi_backup_v2.ledger, miauyomi_backup_v2.fixture_session")
         self.verify = Verifier()
@@ -138,6 +147,44 @@ class TestMetadataPg(unittest.TestCase):
         self.service = MetadataPlane(connect, self.verify, lock_live, self.storage, "fixture-yomi", max_committed=8)
         self.a = self.add_owner()
         self.b = self.add_owner()
+
+    def test_composed_gateway_fences_authoritative_oauth_session(self):
+        class VersionedBucket:
+            def get_bucket_versioning(self, **params):
+                if params != {"Bucket": "fixture", "ExpectedBucketOwner": "000000000000"}:
+                    raise AssertionError(params)
+                return {"Status": "Enabled"}
+
+        session = self.verify.sessions[self.a]
+        client_id = str(uuid4())
+        jwt = FakeJwt()
+        jwt.claims.update(sub=session.owner, session_id=session.session_id, client_id=client_id)
+        jwt.claims.update(aud="authenticated", iss="https://fixture.supabase.co/auth/v1")
+        sql("insert into auth.sessions(id,user_id,oauth_client_id) values(%s,%s,%s)",
+            (session.session_id, session.owner, str(uuid4())))
+
+        config = dict(
+            enabled=True, connect=connect, jwt_module=jwt,
+            signing_keys={"fixture": ("RS256", "fixture-public-key")},
+            supabase_url="https://fixture.supabase.co", oauth_client_id=client_id,
+            s3=VersionedBucket(), bucket="fixture", region="us-east-2",
+            expected_bucket_owner="000000000000", max_committed=8,
+        )
+        gateway = create_gateway(**config)
+
+        def head():
+            return wsgi(gateway, "GET", PREFIX + "/head", token="a.b.c")
+
+        self.assertEqual(head()[0][0], "403 Forbidden")
+        sql("update auth.sessions set oauth_client_id=%s where id=%s", (client_id, session.session_id))
+        self.assertEqual(head()[0][0], "200 OK")
+        sql("update auth.sessions set not_after=clock_timestamp() where id=%s", (session.session_id,))
+        self.assertEqual(head()[0][0], "403 Forbidden")
+        sql("delete from auth.sessions where id=%s", (session.session_id,))
+        self.assertEqual(head()[0][0], "403 Forbidden")
+        self.assertEqual(
+            wsgi(create_gateway(), "GET", PREFIX + "/head")[1], {"error": "disabled"},
+        )
 
     def add_owner(self):
         owner, generation, session_id, token = map(str, (uuid4(), uuid4(), uuid4(), uuid4()))
