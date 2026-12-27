@@ -2,8 +2,15 @@ package tachiyomi.data.chapter
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -19,6 +26,7 @@ import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import java.nio.file.Path
 import java.sql.DriverManager
+import java.time.Instant
 import java.util.UUID
 
 // KMK -->
@@ -268,6 +276,158 @@ class MiauboxdChapterOutboxTest {
         }
     }
 
+    @Test
+    fun `wire fixture uses explicit receipt selection and exact chapter replay`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            val db = driver.database()
+            val scope = WireFixtureScope(SESSION, EDITION, 11, 12, 13)
+            var current: WireFixtureScope? = scope
+            val workKey = "a".repeat(64)
+            val receipt = "b".repeat(64)
+            val calls = mutableListOf<String>()
+            val applied = linkedMapOf<Pair<String, String>, String>()
+            var loseReceipt = true
+            var mutateAfterCommit: WireFixtureScope? = null
+            val adapter = WireFixtureAdapter(scope, { current }) { route, body ->
+                calls.add(route)
+                when (route) {
+                    "miauboxd_miauyomi_match_v2" -> {
+                        assertEquals(
+                            wire(
+                                "p_work_key" to JsonPrimitive(workKey),
+                                "p_title" to JsonPrimitive("Fixture"),
+                                "p_limit" to JsonPrimitive(5),
+                            ),
+                            body,
+                        )
+                        JsonArray(
+                            listOf(
+                                wire(
+                                    "record_id" to JsonPrimitive("record"),
+                                    "more_candidates" to JsonPrimitive(false),
+                                    "selection_receipt" to JsonPrimitive(receipt),
+                                    "receipt_expires_at" to JsonPrimitive("1970-01-01T00:05:00Z"),
+                                ),
+                            ),
+                        )
+                    }
+                    "miauboxd_miauyomi_confirm_link_v2" -> {
+                        assertEquals(
+                            wire("p_receipt" to JsonPrimitive(receipt), "p_work_key" to JsonPrimitive(workKey)),
+                            body,
+                        )
+                        JsonPrimitive(LINK)
+                    }
+                    "miauboxd_miauyomi_record_chapter_v1" -> {
+                        assertEquals(setOf("p_link_id", "p_chapter_key", "p_chapter_label"), body.keys)
+                        val key = body.string("p_chapter_key")!!
+                        assertTrue(key.matches(Regex("[0-9a-f]{64}")))
+                        val label = body.string("p_chapter_label")!!
+                        val linkId = body.string("p_link_id")!!
+                        assertEquals(LINK, linkId)
+                        applied.putIfAbsent(linkId to key, label)
+                        if (loseReceipt) {
+                            loseReceipt = false
+                            null
+                        } else {
+                            mutateAfterCommit?.let { current = it }
+                            JsonPrimitive(true)
+                        }
+                    }
+                    "miauboxd_miauyomi_read_link_v1" -> {
+                        assertEquals(wire("p_link_id" to JsonPrimitive(LINK)), body)
+                        wire("linked_chapter_reads" to JsonPrimitive(applied.size))
+                    }
+                    else -> error("Unexpected synthetic route")
+                }
+            }
+
+            assertFalse(adapter.confirm("record", 0))
+            assertEquals(emptyList<String>(), calls)
+            assertEquals(listOf("record"), adapter.match(workKey, "Fixture", 0))
+            assertFalse(adapter.confirm("wrong record", 0))
+            assertTrue(adapter.confirm("record", 0))
+            assertEquals(
+                listOf("miauboxd_miauyomi_match_v2", "miauboxd_miauyomi_confirm_link_v2"),
+                calls,
+            )
+            runBlocking {
+                fixtureRepository(db, driver).update(ChapterUpdate(1, read = true, userCompletedChapter = true))
+            }
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, adapter::receive))
+            assertEquals(listOf(1L to 0L), retainedEvents())
+            assertEquals(1, applied.size)
+            assertTrue(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, adapter::receive))
+            assertEquals(listOf(1L to 1L), retainedEvents())
+            assertEquals(1, applied.size)
+            assertEquals(1, checkNotNull(adapter.readLinkedCount()))
+
+            runBlocking {
+                fixtureRepository(db, driver).update(ChapterUpdate(2, read = true, userCompletedChapter = true))
+            }
+            val before = calls.size
+            for (changed in listOf(
+                scope.copy(session = SESSION.copy(ownerId = "another-owner")),
+                scope.copy(session = SESSION.copy(sessionId = "another-session")),
+                scope.copy(matchEpoch = 14),
+                scope.copy(progressEpoch = 15),
+                scope.copy(editionGeneration = 16),
+                scope.copy(editionKey = "another-edition"),
+                null,
+            )) {
+                current = changed
+                assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, adapter::receive))
+                assertNull(adapter.readLinkedCount())
+            }
+            assertEquals(before, calls.size)
+            // Only this in-memory fixture restores its original authority. A real
+            // revoked epoch cannot be restored. A late reply must still be ignored.
+            current = scope
+            mutateAfterCommit = scope.copy(progressEpoch = 17)
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, adapter::receive))
+            assertEquals(listOf(1L to 1L, 1L to 0L), retainedEvents())
+            assertEquals(2, applied.size)
+            assertNull(adapter.readLinkedCount())
+        }
+    }
+
+    @Test
+    fun `selection fixture fails closed on missing authority, truncation and expired receipt`() {
+        val scope = WireFixtureScope(SESSION, EDITION, 11, 12, 13)
+        var current: WireFixtureScope? = null
+        var truncated = false
+        var calls = 0
+        val adapter = WireFixtureAdapter(scope, { current }) { route, _ ->
+            calls++
+            check(route == "miauboxd_miauyomi_match_v2")
+            JsonArray(
+                listOf(
+                    wire(
+                        "record_id" to JsonPrimitive("record"),
+                        "more_candidates" to JsonPrimitive(truncated),
+                        "selection_receipt" to JsonPrimitive("b".repeat(64)),
+                        "receipt_expires_at" to JsonPrimitive("1970-01-01T00:05:00Z"),
+                    ),
+                ),
+            )
+        }
+        val key = "a".repeat(64)
+        assertTrue(adapter.match(key, "Fixture", 0).isEmpty())
+        assertEquals(0, calls)
+        current = scope
+        truncated = true
+        assertTrue(adapter.match(key, "Fixture", 0).isEmpty())
+        assertFalse(adapter.confirm("record", 0))
+        truncated = false
+        assertTrue(adapter.match(key, "Fixture", 300).isEmpty())
+        assertEquals(listOf("record"), adapter.match(key, "Fixture", 0))
+        assertFalse(adapter.confirm("record", 300))
+        current = scope.copy(matchEpoch = 14)
+        assertFalse(adapter.confirm("record", 0))
+        assertEquals(3, calls)
+    }
+
     private fun fixtureRepository(
         db: Database,
         driver: JdbcSqliteDriver,
@@ -345,3 +505,114 @@ class MiauboxdChapterOutboxTest {
     }
 }
 // KMK <--
+
+/**
+ * Out-of-band authority supplied ONLY by this fixture. The real #240 wire
+ * returns a receipt, UUID, Boolean and projection, not both consent epochs
+ * or an edition generation. Never derive these fields from a receipt, title,
+ * chapter count or account token. No production instance or persisted proof.
+ */
+private data class WireFixtureScope(
+    val session: MiauboxdFixtureSession,
+    val editionKey: String,
+    val matchEpoch: Long,
+    val progressEpoch: Long,
+    val editionGeneration: Long,
+)
+
+private fun wire(vararg fields: Pair<String, JsonElement>): JsonObject = JsonObject(mapOf(*fields))
+
+private fun JsonObject.string(key: String): String? =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+private class WireFixtureAdapter(
+    private val scope: WireFixtureScope,
+    private val current: () -> WireFixtureScope?,
+    private val rpc: (String, JsonObject) -> JsonElement?,
+) {
+    private data class Selection(val recordId: String, val receipt: String, val expiry: Long)
+
+    private var selection = emptyList<Selection>()
+    private var workKey: String? = null
+    private var linkId: String? = null
+
+    private fun valid() =
+        current() == scope && scope.matchEpoch > 0 && scope.progressEpoch > 0 &&
+            scope.editionGeneration > 0 && scope.session.consentEpoch > 0
+
+    private fun call(route: String, body: JsonObject): JsonElement? {
+        if (!valid()) return null
+        val reply = rpc(route, body)
+        return reply.takeIf { valid() }
+    }
+
+    fun match(key: String, title: String, now: Long): List<String> {
+        selection = emptyList()
+        workKey = null
+        linkId = null
+        if (!key.matches(Regex("[0-9a-f]{64}")) || title.length !in 3..256) return emptyList()
+        val rows = call(
+            "miauboxd_miauyomi_match_v2",
+            wire("p_work_key" to JsonPrimitive(key), "p_title" to JsonPrimitive(title), "p_limit" to JsonPrimitive(5)),
+        ) as? JsonArray ?: return emptyList()
+        if (rows.size > 5) return emptyList()
+        val candidates = rows.map { row ->
+            val candidate = row as? JsonObject ?: return emptyList()
+            if ((candidate["more_candidates"] as? JsonPrimitive)?.booleanOrNull != false) return emptyList()
+            val recordId = candidate.string("record_id")?.takeIf { it.isNotBlank() } ?: return emptyList()
+            val receipt = candidate.string("selection_receipt")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                ?: return emptyList()
+            val expiresAt = candidate.string("receipt_expires_at") ?: return emptyList()
+            val expiry = runCatching { Instant.parse(expiresAt).epochSecond }.getOrNull() ?: return emptyList()
+            if (expiry <= now || expiry - now > 300) return emptyList()
+            Selection(recordId, receipt, expiry)
+        }
+        if (candidates.map { it.recordId }.toSet().size != candidates.size) return emptyList()
+        workKey = key
+        selection = candidates
+        return candidates.map { it.recordId }
+    }
+
+    fun confirm(recordId: String, now: Long): Boolean {
+        val chosen = selection.singleOrNull { it.recordId == recordId && it.expiry > now } ?: return false
+        val key = workKey ?: return false
+        val reply = call(
+            "miauboxd_miauyomi_confirm_link_v2",
+            wire("p_receipt" to JsonPrimitive(chosen.receipt), "p_work_key" to JsonPrimitive(key)),
+        ) as? JsonPrimitive ?: return false
+        val confirmed = reply.takeIf { it.isString }?.contentOrNull ?: return false
+        if (runCatching { UUID.fromString(confirmed).toString() }.getOrNull() != confirmed) return false
+        linkId = confirmed
+        selection = emptyList()
+        workKey = null
+        return true
+    }
+
+    fun receive(event: MiauboxdChapterEvent): Boolean {
+        if (event.ownerId != scope.session.ownerId || event.consentEpoch != scope.session.consentEpoch ||
+            event.linkId != linkId || event.editionKey != scope.editionKey ||
+            !event.chapterKey.matches(Regex("[0-9a-f]{64}"))
+        ) {
+            return false
+        }
+        val reply = call(
+            "miauboxd_miauyomi_record_chapter_v1",
+            wire(
+                "p_link_id" to JsonPrimitive(event.linkId),
+                "p_chapter_key" to JsonPrimitive(event.chapterKey),
+                "p_chapter_label" to JsonPrimitive(event.chapterLabel),
+            ),
+        ) as? JsonPrimitive
+        return reply != null && !reply.isString && reply.booleanOrNull == true
+    }
+
+    fun readLinkedCount(): Int? {
+        val confirmed = linkId ?: return null
+        val reply = call(
+            "miauboxd_miauyomi_read_link_v1",
+            wire("p_link_id" to JsonPrimitive(confirmed)),
+        ) as? JsonObject ?: return null
+        val count = reply["linked_chapter_reads"] as? JsonPrimitive ?: return null
+        return count.takeUnless { it.isString }?.contentOrNull?.toIntOrNull()?.takeIf { it in 0..100000 }
+    }
+}
