@@ -27,7 +27,10 @@ def sql(statement, args=()):
     connection = connect()
     try:
         with connection, connection.cursor() as cursor:
-            cursor.execute(statement, args)
+            if args:
+                cursor.execute(statement, args)
+            else:
+                cursor.execute(statement)
             return cursor.fetchall() if cursor.description else None
     finally:
         connection.close()

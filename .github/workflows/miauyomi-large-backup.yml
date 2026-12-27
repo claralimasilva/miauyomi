@@ -29,21 +29,26 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify reviewed candidate and fixture-only schema
         shell: bash
         env:
           REVIEWED_BASE: a6b76816e34328d40aaaac324d499ec2fc6ffd9c
           REVIEWED_CANDIDATE: 2103a69ce4bfdc547a8be9a126f751641515961e
+          REVIEWED_WORKFLOW: 12869d0571c1c77dccc257d8069986429ecde3b8
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git rev-parse HEAD^)" = "$REVIEWED_CANDIDATE"
-          test "$(git rev-parse HEAD^^)" = "$REVIEWED_BASE"
-          test "$(git diff --name-only "$REVIEWED_CANDIDATE" HEAD)" = \
+          test "$(git rev-parse HEAD^)" = "$REVIEWED_WORKFLOW"
+          test "$(git rev-parse HEAD^^)" = "$REVIEWED_CANDIDATE"
+          test "$(git rev-parse HEAD^^^)" = "$REVIEWED_BASE"
+          test "$(git diff --name-only "$REVIEWED_CANDIDATE" "$REVIEWED_WORKFLOW")" = \
             ".github/workflows/miauyomi-large-backup.yml"
+          test "$(git diff --name-only "$REVIEWED_WORKFLOW" HEAD)" = \
+            "$(printf '%s\n' .github/workflows/miauyomi-large-backup.yml server/miauyomi_backup/tests/test_pg.py)"
+          git diff --exit-code "$REVIEWED_WORKFLOW" HEAD -- server/miauyomi_backup/schema.sql
           git diff --exit-code "$REVIEWED_BASE" HEAD -- app/ supabase/migrations/
           git ls-files --error-unmatch server/miauyomi_backup/schema.sql >/dev/null
           # No candidate namespace may appear in hosted migrations.
