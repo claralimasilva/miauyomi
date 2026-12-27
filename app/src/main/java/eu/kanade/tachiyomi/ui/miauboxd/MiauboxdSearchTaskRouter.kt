@@ -74,12 +74,16 @@ internal object MiauboxdSearchTaskRouter {
                     if (active.any { (_, info, _) ->
                             info.baseActivity == reader || info.topActivity == reader
                         }
-                    ) return false
+                    ) {
+                        return false
+                    }
                     val searches = active.filter { (_, info, _) -> info.baseActivity == search }
                     if (searches.size > 1 || searches.any { (_, info, _) ->
                             info.baseIntent.component != search || info.topActivity != search
                         }
-                    ) return false
+                    ) {
+                        return false
+                    }
                     activity.startActivity(request.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     true
                 }
@@ -94,7 +98,10 @@ internal object MiauboxdSearchTaskRouter {
 
     fun matchesTask(activity: Activity, intent: Intent): Boolean {
         val expected = intent.getIntExtra(EXPECTED_TASK, -1)
-        return if (expected < 0) activity.isTaskRoot
-        else activity.taskId == expected && !activity.isTaskRoot
+        return if (expected < 0) {
+            activity.isTaskRoot
+        } else {
+            activity.taskId == expected && !activity.isTaskRoot
+        }
     }
 }
