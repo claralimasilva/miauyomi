@@ -36,6 +36,7 @@ internal object MiauboxdMonitorRpc {
             put("p_link_id", event.linkId)
             put("p_chapter_key", event.chapterKey)
             put("p_chapter_label", event.chapterLabel)
+            event.chapterNumber?.takeIf { it.isFinite() && it >= 0.0 }?.let { put("p_chapter_number", it) }
         }
     }
 

@@ -45,6 +45,7 @@ internal fun Database.enqueueMiauboxdCompletion(chapterId: Long, ownerId: String
         consentEpoch = completion.consent_epoch,
         chapterKey = chapterKey,
         chapterLabel = label.substring(0, label.offsetByCodePoints(0, labelLength)),
+        chapterNumber = completion.chapter_number.takeIf { it.isFinite() && it >= 0.0 },
     )
 }
 
@@ -56,6 +57,7 @@ data class MiauboxdChapterEvent(
     val consentEpoch: Long,
     val chapterKey: String,
     val chapterLabel: String,
+    val chapterNumber: Double? = null,
 )
 
 /**

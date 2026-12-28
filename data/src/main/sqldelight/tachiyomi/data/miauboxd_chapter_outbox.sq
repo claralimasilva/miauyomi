@@ -21,6 +21,7 @@ CREATE TABLE miauboxd_chapter_event (
     chapter_key TEXT NOT NULL,
     chapter_label TEXT NOT NULL,
     acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+    chapter_number REAL,
     UNIQUE(owner_id, link_id, edition_key, chapter_key)
 );
 
@@ -29,7 +30,7 @@ ON miauboxd_chapter_event(owner_id, link_id, edition_key, consent_epoch, sequenc
 
 findCompletion:
 SELECT link.owner_id, link.link_id, link.edition_key, link.consent_epoch, link.source_id, link.work_locator,
-       chapter.url AS chapter_locator, chapter.name AS chapter_label
+       chapter.url AS chapter_locator, chapter.name AS chapter_label, chapter.chapter_number AS chapter_number
 FROM chapters AS chapter
 JOIN mangas AS manga ON manga._id = chapter.manga_id
 JOIN miauboxd_confirmed_link AS link ON link.manga_id = manga._id
@@ -40,13 +41,13 @@ WHERE chapter._id = :chapterId
   AND link.revoked = 0;
 
 enqueue:
-INSERT INTO miauboxd_chapter_event(event_id, owner_id, link_id, edition_key, consent_epoch, chapter_key, chapter_label)
-VALUES (:eventId, :ownerId, :linkId, :editionKey, :consentEpoch, :chapterKey, :chapterLabel)
+INSERT INTO miauboxd_chapter_event(event_id, owner_id, link_id, edition_key, consent_epoch, chapter_key, chapter_label, chapter_number)
+VALUES (:eventId, :ownerId, :linkId, :editionKey, :consentEpoch, :chapterKey, :chapterLabel, :chapterNumber)
 ON CONFLICT(owner_id, link_id, edition_key, chapter_key) DO NOTHING;
 
 nextPending:
 SELECT event.event_id, event.owner_id, event.link_id, event.edition_key,
-       event.consent_epoch, event.chapter_key, event.chapter_label
+       event.consent_epoch, event.chapter_key, event.chapter_label, event.chapter_number
 FROM miauboxd_chapter_event AS event
 JOIN miauboxd_confirmed_link AS link
     ON link.owner_id = event.owner_id AND link.link_id = event.link_id AND link.edition_key = event.edition_key
@@ -94,7 +95,7 @@ WHERE chapter._id = :chapterId AND chapter.read = 0 AND manga.favorite = 1
 
 nextPendingForOwner:
 SELECT event.event_id, event.owner_id, event.link_id, event.edition_key,
-       event.consent_epoch, event.chapter_key, event.chapter_label
+       event.consent_epoch, event.chapter_key, event.chapter_label, event.chapter_number
 FROM miauboxd_chapter_event AS event
 JOIN miauboxd_confirmed_link AS link
     ON link.owner_id = event.owner_id AND link.link_id = event.link_id AND link.edition_key = event.edition_key

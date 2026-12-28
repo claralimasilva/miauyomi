@@ -37,6 +37,14 @@ class MiauboxdReceiptWireTest {
         MiauboxdMonitorRpc.chapterBody(event) shouldBe Json.parseToJsonElement(
             """{"p_link_id":"$uuid","p_chapter_key":"${event.chapterKey}","p_chapter_label":"Capítulo 12"}""",
         )
+        for (number in listOf(0.0, 12.5)) {
+            MiauboxdMonitorRpc.chapterBody(event.copy(chapterNumber = number)) shouldBe Json.parseToJsonElement(
+                """{"p_link_id":"$uuid","p_chapter_key":"${event.chapterKey}","p_chapter_label":"Capítulo 12","p_chapter_number":$number}""",
+            )
+        }
+        for (unknown in listOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            MiauboxdMonitorRpc.chapterBody(event.copy(chapterNumber = unknown)) shouldBe MiauboxdMonitorRpc.chapterBody(event)
+        }
         runCatching { MiauboxdMonitorRpc.chapterBody(event.copy(chapterKey = "invalid")) }.isFailure shouldBe true
     }
 

@@ -71,6 +71,7 @@ class MiauboxdChapterOutboxTest {
                 assertEquals(1L, event.consentEpoch)
                 assertEquals(workKey, event.editionKey)
                 assertEquals("Capítulo 3", event.chapterLabel)
+                assertEquals(3.0, event.chapterNumber)
                 val expected = java.security.MessageDigest.getInstance("SHA-256")
                     .digest("""["8","/work","/three"]""".encodeToByteArray()).toHexString()
                 assertEquals(expected, event.chapterKey)
@@ -121,6 +122,7 @@ class MiauboxdChapterOutboxTest {
             assertTrue(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, receive))
             assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, receive))
             assertEquals(listOf("Capítulo 12.5", "Capítulo 3"), sent.map { it.chapterLabel })
+            assertEquals(listOf(12.5, 3.0), sent.map { it.chapterNumber })
             assertEquals(2, sent.map { UUID.fromString(it.eventId) }.toSet().size)
             assertTrue(sent.all { it.ownerId == OWNER && it.linkId == LINK && it.editionKey == EDITION })
             assertTrue(sent.all { it.chapterKey.matches(Regex("[0-9a-f]{64}")) })
@@ -130,6 +132,36 @@ class MiauboxdChapterOutboxTest {
                 assertTrue(advanced.read)
                 assertEquals(40L, advanced.lastPageRead)
             }
+        }
+    }
+
+    @Test
+    fun `captured chapter number is immutable and unknown or legacy numbers remain absent`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("UPDATE chapters SET chapter_number = -1, name = 'Capítulo 999' WHERE _id = 3")
+            val db = driver.database()
+            runBlocking {
+                val chapters = fixtureRepository(db, driver)
+                chapters.update(ChapterUpdate(2, read = true, userCompletedChapter = true))
+                chapters.update(ChapterUpdate(3, read = true, userCompletedChapter = true))
+                // A changed catalog number must not mutate the already queued event.
+                driver.exec("UPDATE chapters SET chapter_number = 99 WHERE _id IN (2, 3)")
+                // The pre-migration insert omitted the column entirely.
+                driver.exec(
+                    "INSERT INTO miauboxd_chapter_event(event_id, owner_id, link_id, edition_key, consent_epoch, chapter_key, chapter_label) " +
+                        "VALUES ('legacy', '$OWNER', '$LINK', '$EDITION', 1, 'legacy-key', 'Capítulo 777')",
+                )
+            }
+        }
+        open().use { driver ->
+            val db = driver.database()
+            val events = mutableListOf<MiauboxdChapterEvent>()
+            repeat(3) {
+                assertTrue(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION) { events.add(it) })
+            }
+            assertEquals(listOf(12.5, null, null), events.map { it.chapterNumber })
+            assertEquals(listOf("Capítulo 12.5", "Capítulo 999", "Capítulo 777"), events.map { it.chapterLabel })
         }
     }
 
@@ -384,7 +416,9 @@ class MiauboxdChapterOutboxTest {
                         JsonPrimitive(LINK)
                     }
                     "miauboxd_miauyomi_record_chapter_v1" -> {
-                        assertEquals(setOf("p_link_id", "p_chapter_key", "p_chapter_label"), body.keys)
+                        assertEquals(setOf("p_link_id", "p_chapter_key", "p_chapter_label", "p_chapter_number"), body.keys)
+                        val expectedNumber = if (body.string("p_chapter_label") == "Capítulo 3") 3.0 else 12.5
+                        assertEquals(JsonPrimitive(expectedNumber), body["p_chapter_number"])
                         val key = body.string("p_chapter_key")!!
                         assertTrue(key.matches(Regex("[0-9a-f]{64}")))
                         val label = body.string("p_chapter_label")!!
@@ -661,10 +695,13 @@ private class WireFixtureAdapter(
         }
         val reply = call(
             "miauboxd_miauyomi_record_chapter_v1",
-            wire(
-                "p_link_id" to JsonPrimitive(event.linkId),
-                "p_chapter_key" to JsonPrimitive(event.chapterKey),
-                "p_chapter_label" to JsonPrimitive(event.chapterLabel),
+            JsonObject(
+                buildMap {
+                    put("p_link_id", JsonPrimitive(event.linkId))
+                    put("p_chapter_key", JsonPrimitive(event.chapterKey))
+                    put("p_chapter_label", JsonPrimitive(event.chapterLabel))
+                    event.chapterNumber?.let { put("p_chapter_number", JsonPrimitive(it)) }
+                },
             ),
         ) as? JsonPrimitive
         return reply != null && !reply.isString && reply.booleanOrNull == true
