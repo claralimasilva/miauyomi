@@ -22,6 +22,15 @@ import java.util.Base64
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
+internal fun monitorSelectionCurrent(
+    expected: MiauboxdLocalSelection,
+    owner: String?,
+    epoch: Long,
+    key: String,
+    generation: String?,
+): Boolean = expected.ownerId == owner && expected.sessionEpoch == epoch &&
+    expected.storageKey == key && expected.generation == generation
+
 class MiauSession internal constructor(
     val ownerId: String,
     val accessToken: String,
@@ -208,6 +217,23 @@ class MiauAccount internal constructor(
                 MiauboxdLocalSelection(owner, name, referenceSessionEpoch.value, current.generation, current.reference)
             }
         }
+
+    internal suspend fun <T> withCurrentMonitorSelection(
+        previous: MiauboxdLocalSelection,
+        sourceId: Long,
+        sourceUrl: String,
+        apply: suspend () -> T,
+    ): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val owner = verifiedLocalOwner()
+            check(owner == previous.ownerId && referenceSessionEpoch.value == previous.sessionEpoch)
+            val key = referenceKey(previous.ownerId, sourceId, sourceUrl)
+            check(key == previous.storageKey)
+            val current = readLocalReference(key)
+            check(monitorSelectionCurrent(previous, owner, referenceSessionEpoch.value, key, current.generation))
+            apply()
+        }
+    }
 
     internal suspend fun writeMiauboxdReference(
         sourceId: Long,

@@ -66,6 +66,11 @@ WHERE owner_id = :ownerId AND link_id = :linkId AND edition_key = :editionKey
 
 acknowledge:
 UPDATE miauboxd_chapter_event SET acknowledged = 1 WHERE event_id = :eventId;
+canConfirmWork:
+SELECT COUNT(*) FROM mangas
+WHERE _id = :mangaId AND source = :sourceId AND url = :workLocator AND favorite = 1
+  AND NOT EXISTS (SELECT 1 FROM miauboxd_confirmed_link WHERE manga_id = :mangaId);
+
 -- Only locally scoped confirmation; server edition/consent epochs are held by the UUID.
 bindConfirmed:
 INSERT OR IGNORE INTO miauboxd_confirmed_link(manga_id, source_id, work_locator, owner_id, link_id, edition_key, consent_epoch)

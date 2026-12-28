@@ -22,6 +22,16 @@ class MiauboxdReceiptWireTest {
     private val body = "[$row]"
 
     @Test
+    fun `local stop scope rejects stale owner session reference and work key`() {
+        val expected = MiauboxdLocalSelection("owner", "work-key", 7, "generation", null)
+        monitorSelectionCurrent(expected, "owner", 7, "work-key", "generation") shouldBe true
+        monitorSelectionCurrent(expected, "account-changed", 7, "work-key", "generation") shouldBe false
+        monitorSelectionCurrent(expected, "owner", 8, "work-key", "generation") shouldBe false
+        monitorSelectionCurrent(expected, "owner", 7, "other-work", "generation") shouldBe false
+        monitorSelectionCurrent(expected, "owner", 7, "work-key", "new-generation") shouldBe false
+    }
+
+    @Test
     fun `production chapter payload contains only the server documented fields`() {
         val event = MiauboxdChapterEvent("event", "owner", uuid.toString(), "a".repeat(64), 1, "c".repeat(64), "Capítulo 12")
         MiauboxdMonitorRpc.chapterBody(event) shouldBe Json.parseToJsonElement(

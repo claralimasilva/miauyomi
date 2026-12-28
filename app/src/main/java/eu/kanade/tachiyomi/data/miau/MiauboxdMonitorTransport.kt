@@ -106,29 +106,31 @@ internal class AuthenticatedMiauboxdMonitorTransport(
     override suspend fun confirm(scope: MiauboxdSearchScope, receipt: MiauboxdSelectionReceipt): MiauboxdConfirmResult {
         val session = session(scope) ?: return MiauboxdConfirmResult.Unavailable
         return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
-            val reply = try {
-                MiauboxdMonitorRpc.post(session, MiauboxdReceiptWire.CONFIRM_RPC, receipt.confirmationBody(scope, Instant.now()))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: java.io.IOException) {
-                return@withConfirmedMonitorScope MiauboxdConfirmResult.Retryable
+            store.confirmIfUnbound<MiauboxdConfirmResult>(mangaId, sourceId, sourceUrl, MiauboxdConfirmResult.Conflict) {
+                val reply = try {
+                    MiauboxdMonitorRpc.post(session, MiauboxdReceiptWire.CONFIRM_RPC, receipt.confirmationBody(scope, Instant.now()))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    return@confirmIfUnbound MiauboxdConfirmResult.Retryable
+                }
+                val result = MiauboxdReceiptWire.decodeConfirmation(reply.status, reply.body)
+                if (result !is MiauboxdConfirmResult.Acknowledged) return@confirmIfUnbound result
+                val read = try {
+                    MiauboxdMonitorRpc.post(session, MiauboxdReceiptWire.READ_RPC, MiauboxdReceiptWire.readBody(result.linkId))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    return@confirmIfUnbound MiauboxdConfirmResult.Retryable
+                }
+                if (read.status == 408 || read.status == 429 || read.status in 500..599) return@confirmIfUnbound MiauboxdConfirmResult.Retryable
+                if (MiauboxdReceiptWire.decodeProjection(read.status, read.body) == null) return@confirmIfUnbound MiauboxdConfirmResult.Conflict
+                if (!store.bind(mangaId, sourceId, sourceUrl, scope.ownerId, scope.workKey, result.linkId.toString())) {
+                    return@confirmIfUnbound MiauboxdConfirmResult.Conflict
+                }
+                MiauboxdMonitorJob.projectionChanges.update { it + 1 }
+                MiauboxdConfirmResult.Confirmed
             }
-            val result = MiauboxdReceiptWire.decodeConfirmation(reply.status, reply.body)
-            if (result !is MiauboxdConfirmResult.Acknowledged) return@withConfirmedMonitorScope result
-            val read = try {
-                MiauboxdMonitorRpc.post(session, MiauboxdReceiptWire.READ_RPC, MiauboxdReceiptWire.readBody(result.linkId))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: java.io.IOException) {
-                return@withConfirmedMonitorScope MiauboxdConfirmResult.Retryable
-            }
-            if (read.status == 408 || read.status == 429 || read.status in 500..599) return@withConfirmedMonitorScope MiauboxdConfirmResult.Retryable
-            if (MiauboxdReceiptWire.decodeProjection(read.status, read.body) == null) return@withConfirmedMonitorScope MiauboxdConfirmResult.Conflict
-            if (!store.bind(mangaId, sourceId, sourceUrl, scope.ownerId, scope.workKey, result.linkId.toString())) {
-                return@withConfirmedMonitorScope MiauboxdConfirmResult.Conflict
-            }
-            MiauboxdMonitorJob.projectionChanges.update { it + 1 }
-            MiauboxdConfirmResult.Confirmed
         }
     }
 }

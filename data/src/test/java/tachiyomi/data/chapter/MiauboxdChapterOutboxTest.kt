@@ -44,10 +44,17 @@ class MiauboxdChapterOutboxTest {
             var scheduled = false
             runBlocking {
                 val workKey = "a".repeat(64)
+                assertTrue(store.canConfirm(1, 8, "/work"))
                 assertFalse(store.bind(1, 9, "/work", OWNER, workKey, LINK))
                 assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
                 assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
                 assertFalse(store.bind(1, 8, "/work", "other", workKey, LINK))
+                var calls = 0
+                assertFalse(store.confirmIfUnbound(1, 8, "/work", false) {
+                    calls++
+                    true
+                })
+                assertEquals(0, calls)
                 val chapters = ChapterRepositoryImpl(handler, { block -> block(OWNER) }, { scheduled = true })
                 chapters.update(ChapterUpdate(4, read = true, userCompletedChapter = true))
                 assertFalse(scheduled)
@@ -62,8 +69,20 @@ class MiauboxdChapterOutboxTest {
                 val expected = java.security.MessageDigest.getInstance("SHA-256")
                     .digest("""["8","/work","/three"]""".encodeToByteArray()).toHexString()
                 assertEquals(expected, event.chapterKey)
-                store.suspendLink(event)
+                assertFalse(store.stop(1, "other", 8, "/work", LINK))
+                assertFalse(store.stop(1, OWNER, 8, "/work", "other-link"))
+                assertEquals(event, store.next(OWNER))
+                assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
                 assertNull(store.next(OWNER))
+                assertFalse(store.confirmIfUnbound(1, 8, "/work", false) {
+                    calls++
+                    true
+                })
+                assertEquals(0, calls)
+                scheduled = false
+                chapters.update(ChapterUpdate(2, read = true, userCompletedChapter = true))
+                assertFalse(scheduled)
+                assertTrue(checkNotNull(chapters.getChapterById(2)).read)
                 assertFalse(store.bind(1, 8, "/work", OWNER, workKey, LINK))
                 assertTrue(checkNotNull(chapters.getChapterById(1)).read)
             }

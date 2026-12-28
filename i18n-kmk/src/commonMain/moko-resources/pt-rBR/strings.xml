@@ -264,4 +264,7 @@
     <string name="miauboxd_remote_search_fallback">Buscar ou criar no Miauboxd</string>
     <string name="miauboxd_remote_link_confirmed">Vínculo Miauboxd confirmado</string>
     <string name="miauboxd_remote_chapters_received">Capítulos enviados pelo Miauyomi</string>
+    <string name="miauboxd_monitor_stop">Parar monitoramento</string>
+    <string name="miauboxd_monitor_stop_help">Interrompe o envio de capítulos neste dispositivo. O histórico e os eventos pendentes são preservados. Isso não revoga o consentimento no Miauboxd.</string>
+    <string name="miauboxd_monitor_relink_unavailable">Esta obra já tem um vínculo registrado; ainda não é possível vinculá-la novamente.</string>
 </resources>

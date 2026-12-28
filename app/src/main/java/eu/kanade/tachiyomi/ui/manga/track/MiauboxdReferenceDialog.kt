@@ -45,6 +45,7 @@ import java.util.UUID
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalSelection
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.manga.interactor.GetManga
@@ -85,10 +86,13 @@ private fun MiauboxdReferenceDialogContent(
                         ?.takeIf { it.favorite } ?: error("Library work unavailable")
                     val selection = account.readMiauboxdReference(manga.source, manga.url) ?: return@withIOContext null
                     val tracks = Injekt.get<GetTracks>().await(mangaId)
+                    val monitor = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
                     MiauboxdReferenceOptions(
                         manga = manga,
                         source = Injekt.get<SourceManager>().getOrStub(manga.source).name,
                         selection = selection,
+                        activeLink = monitor.link(mangaId, selection.ownerId, manga.source, manga.url),
+                        canConfirm = monitor.canConfirm(mangaId, manga.source, manga.url),
                         candidates = MiauboxdLocalReference.candidates(tracks, manga.title),
                         suggestion = if (selection.reference == null) {
                             MiauboxdLocalReference.suggestedCandidate(tracks, manga.ogTitle)
@@ -136,6 +140,30 @@ private fun MiauboxdReferenceDialogContent(
                     current.selection,
                     reference,
                 )
+                onDismiss()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failedSave = true
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    fun stopMonitoring() {
+        val current = options ?: return
+        val link = current.activeLink ?: return
+        if (saving) return
+        saving = true
+        failedSave = false
+        scope.launch {
+            try {
+                account.withCurrentMonitorSelection(current.selection, current.manga.source, current.manga.url) {
+                    val monitor = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
+                    check(monitor.stop(mangaId, current.selection.ownerId, current.manga.source, current.manga.url, link))
+                }
+                MiauboxdMonitorJob.projectionChanges.update { it + 1 }
                 onDismiss()
             } catch (e: CancellationException) {
                 throw e
@@ -216,8 +244,17 @@ private fun MiauboxdReferenceDialogContent(
                                 }
                             }
                         }
-                        TextButton(onClick = onSearch, enabled = !saving) {
-                            Text(stringResource(KMR.strings.miauboxd_remote_search_open))
+                        if (options.activeLink != null) {
+                            Text(stringResource(KMR.strings.miauboxd_monitor_stop_help))
+                            TextButton(onClick = { stopMonitoring() }, enabled = !saving) {
+                                Text(stringResource(KMR.strings.miauboxd_monitor_stop))
+                            }
+                        } else if (!options.canConfirm) {
+                            Text(stringResource(KMR.strings.miauboxd_monitor_relink_unavailable))
+                        } else {
+                            TextButton(onClick = onSearch, enabled = !saving) {
+                                Text(stringResource(KMR.strings.miauboxd_remote_search_open))
+                            }
                         }
                         TextButton(onClick = { openInMiauboxd(handoffId) }, enabled = !saving) {
                             Text(stringResource(KMR.strings.miauboxd_reference_open))
@@ -359,6 +396,8 @@ private data class MiauboxdReferenceOptions(
     val manga: Manga,
     val source: String,
     val selection: MiauboxdLocalSelection,
+    val activeLink: String?,
+    val canConfirm: Boolean,
     val candidates: List<MiauboxdLocalReference>,
     val suggestion: MiauboxdLocalReference?,
 )
