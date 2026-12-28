@@ -46,21 +46,21 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.AuthenticatedMiauboxdMonitorTransport
 import eu.kanade.tachiyomi.data.miau.MiauAccount
-import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
-import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
-import eu.kanade.tachiyomi.data.miau.UnavailableMiauboxdSearchTransport
-import tachiyomi.data.DatabaseHandler
-import tachiyomi.data.chapter.MiauboxdMonitorStore
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLookupQuery
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchCoordinator
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchScope
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchState
+import eu.kanade.tachiyomi.data.miau.UnavailableMiauboxdSearchTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.chapter.MiauboxdMonitorStore
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
@@ -98,8 +98,11 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                         val controller = remember(binding) {
                             val transport = if (MiauboxdMonitorGate.enabled) {
                                 AuthenticatedMiauboxdMonitorTransport(
-                                    account, MiauboxdMonitorStore(Injekt.get<DatabaseHandler>()),
-                                    mangaId, binding.sourceId, binding.sourceUrl,
+                                    account,
+                                    MiauboxdMonitorStore(Injekt.get<DatabaseHandler>()),
+                                    mangaId,
+                                    binding.sourceId,
+                                    binding.sourceUrl,
                                 )
                             } else {
                                 UnavailableMiauboxdSearchTransport

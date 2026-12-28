@@ -34,20 +34,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.miau.MiauAccount
-import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
 import eu.kanade.tachiyomi.data.miau.MiauboxdLinkProjection
-import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorRpc
-import eu.kanade.tachiyomi.data.miau.MiauboxdReceiptWire
-import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
-import tachiyomi.data.DatabaseHandler
-import tachiyomi.data.chapter.MiauboxdMonitorStore
-import java.util.UUID
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalSelection
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorRpc
+import eu.kanade.tachiyomi.data.miau.MiauboxdReceiptWire
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.chapter.MiauboxdMonitorStore
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
@@ -57,6 +56,7 @@ import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.util.UUID
 
 // KMK -->
 @Composable
@@ -350,7 +350,9 @@ internal fun rememberMiauboxdRemoteProjection(
                                         null
                                     } else {
                                         val reply = MiauboxdMonitorRpc.post(
-                                            session, MiauboxdReceiptWire.READ_RPC, MiauboxdReceiptWire.readBody(UUID.fromString(link)),
+                                            session,
+                                            MiauboxdReceiptWire.READ_RPC,
+                                            MiauboxdReceiptWire.readBody(UUID.fromString(link)),
                                         )
                                         MiauboxdReceiptWire.decodeProjection(reply.status, reply.body)
                                     }

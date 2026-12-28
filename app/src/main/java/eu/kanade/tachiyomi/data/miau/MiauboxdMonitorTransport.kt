@@ -3,8 +3,8 @@ package eu.kanade.tachiyomi.data.miau
 import eu.kanade.tachiyomi.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -92,8 +92,12 @@ internal class AuthenticatedMiauboxdMonitorTransport(
     private val sourceUrl: String,
 ) : MiauboxdRemoteSearchTransport {
     private suspend fun session(scope: MiauboxdSearchScope): MiauSession? =
-        if (!MiauboxdMonitorGate.enabled) null else account.session()
-            ?.takeIf { it.ownerId == scope.ownerId && it.localGeneration == scope.sessionEpoch }
+        if (!MiauboxdMonitorGate.enabled) {
+            null
+        } else {
+            account.session()
+                ?.takeIf { it.ownerId == scope.ownerId && it.localGeneration == scope.sessionEpoch }
+        }
 
     override suspend fun lookup(scope: MiauboxdSearchScope, query: MiauboxdLookupQuery): MiauboxdLookupResult {
         val session = session(scope) ?: return MiauboxdLookupResult.Unavailable

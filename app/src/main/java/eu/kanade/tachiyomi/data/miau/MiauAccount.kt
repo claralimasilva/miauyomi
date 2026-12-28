@@ -175,7 +175,11 @@ class MiauAccount internal constructor(
     // prevents sign-out/sign-in during the atomic chapter DB write. No network.
     internal suspend fun withMonitorCapture(block: suspend (String?) -> Unit) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val owner = try { verifiedLocalOwner() } catch (_: Exception) { null }
+            val owner = try {
+                verifiedLocalOwner()
+            } catch (_: Exception) {
+                null
+            }
             block(owner)
         }
     }

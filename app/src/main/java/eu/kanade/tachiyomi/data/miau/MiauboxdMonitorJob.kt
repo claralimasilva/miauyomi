@@ -30,7 +30,9 @@ class MiauboxdMonitorJob(private val context: Context, params: WorkerParameters)
                 val delivered = account.withCurrentRestoreSession(session) {
                     val event = store.next(session.ownerId) ?: return@withCurrentRestoreSession 0
                     val response = MiauboxdMonitorRpc.post(
-                        session, MiauboxdMonitorRpc.RECORD_RPC, MiauboxdMonitorRpc.chapterBody(event),
+                        session,
+                        MiauboxdMonitorRpc.RECORD_RPC,
+                        MiauboxdMonitorRpc.chapterBody(event),
                     )
                     when {
                         response.status == 200 && response.body.trim() == "true" -> {

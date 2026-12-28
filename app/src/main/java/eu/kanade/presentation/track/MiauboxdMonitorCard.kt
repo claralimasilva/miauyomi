@@ -99,12 +99,14 @@ internal fun MiauboxdMonitorCard(
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )
-            if (remote == null) Text(
-                text = stringResource(if (MiauboxdMonitorGate.enabled) KMR.strings.miauboxd_remote_search_unavailable else KMR.strings.miauboxd_reference_remote_pending),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
-            )
+            if (remote == null) {
+                Text(
+                    text = stringResource(if (MiauboxdMonitorGate.enabled) KMR.strings.miauboxd_remote_search_unavailable else KMR.strings.miauboxd_reference_remote_pending),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
             HorizontalDivider()
             Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                 RemoteUnavailableField(

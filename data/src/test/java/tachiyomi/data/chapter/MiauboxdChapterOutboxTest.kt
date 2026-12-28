@@ -50,10 +50,12 @@ class MiauboxdChapterOutboxTest {
                 assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
                 assertFalse(store.bind(1, 8, "/work", "other", workKey, LINK))
                 var calls = 0
-                assertFalse(store.confirmIfUnbound(1, 8, "/work", false) {
-                    calls++
-                    true
-                })
+                assertFalse(
+                    store.confirmIfUnbound(1, 8, "/work", false) {
+                        calls++
+                        true
+                    },
+                )
                 assertEquals(0, calls)
                 val chapters = ChapterRepositoryImpl(handler, { block -> block(OWNER) }, { scheduled = true })
                 chapters.update(ChapterUpdate(4, read = true, userCompletedChapter = true))
@@ -74,10 +76,12 @@ class MiauboxdChapterOutboxTest {
                 assertEquals(event, store.next(OWNER))
                 assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
                 assertNull(store.next(OWNER))
-                assertFalse(store.confirmIfUnbound(1, 8, "/work", false) {
-                    calls++
-                    true
-                })
+                assertFalse(
+                    store.confirmIfUnbound(1, 8, "/work", false) {
+                        calls++
+                        true
+                    },
+                )
                 assertEquals(0, calls)
                 scheduled = false
                 chapters.update(ChapterUpdate(2, read = true, userCompletedChapter = true))
