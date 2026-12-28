@@ -1,8 +1,9 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 import json
-from unittest.mock import Mock, call
-from server.miauyomi_backup.vercel_host import make_app, allowed
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, call
+from server.miauyomi_backup.vercel_host import make_app, allowed, open_database
 
 class HostTest(unittest.TestCase):
     def call(self, app, path="/v2/miauyomi/backups/head"):
@@ -43,6 +44,7 @@ class HostTest(unittest.TestCase):
                     "MIAUYOMI_BACKUP_ENABLED": "true"}
         values = {
             "DATABASE_URL": "postgresql://fixture:fake-password@db.invalid/fixture",
+            "DATABASE_CA_PEM": "fixture CA",
             "SUPABASE_URL": "https://fixture.supabase.co",
             "OAUTH_CLIENT_ID": client,
             "JWKS_JSON": json.dumps({"keys": [key]}),
@@ -123,8 +125,30 @@ class HostTest(unittest.TestCase):
         self.assertEqual(kwargs["max_committed"], 3)
         self.assertEqual(kwargs["signing_keys"], {"fixture-key": ("RS256", jwt.PyJWK.from_dict.return_value.key)})
         pg.connect.assert_not_called()
-        kwargs["connect"]()
-        pg.connect.assert_called_once_with(values["DATABASE_URL"], sslmode="verify-full", connect_timeout=5)
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("miauyomi_backup_gateway_login",) * 2
+        def connect(dsn, **options):
+            self.assertEqual(dsn, values["DATABASE_URL"])
+            self.assertEqual(options["sslmode"], "verify-full")
+            self.assertEqual(options["gssencmode"], "disable")
+            self.assertEqual(options["connect_timeout"], 5)
+            self.assertEqual(Path(options["sslrootcert"]).read_text(), values["DATABASE_CA_PEM"])
+            return connection
+        pg.connect.side_effect = connect
+        self.assertIs(kwargs["connect"](), connection)
+        self.assertFalse(Path(pg.connect.call_args.kwargs["sslrootcert"]).exists())
+        self.assertIn(call("set local role miauyomi_backup_runtime"), cursor.execute.call_args_list)
+
+    def test_wrong_database_login_closes_connection(self):
+        pg = MagicMock()
+        connection = pg.connect.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("postgres", "postgres")
+        with self.assertRaisesRegex(ValueError, "unexpected database login"):
+            open_database(pg, {"DATABASE_URL": "fixture", "DATABASE_CA_PEM": "fixture"})
+        connection.close.assert_called_once()
+        self.assertNotIn(call("set local role miauyomi_backup_runtime"), cursor.execute.call_args_list)
 
     def test_invalid_conta_miau_jwt_never_calls_sts(self):
         settings, _, env, boto, jwt, pg, _, sts, _, load = self.configured()

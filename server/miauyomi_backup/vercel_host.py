@@ -3,6 +3,7 @@ import json
 import os
 import re
 from datetime import datetime, timezone, timedelta
+from tempfile import NamedTemporaryFile
 
 from .http import PREFIX, SNAPSHOT, application
 from .runtime import create_gateway
@@ -56,7 +57,7 @@ def public_keys(jwt, raw):
     return result
 
 def config(settings):
-    names = ("DATABASE_URL", "SUPABASE_URL", "OAUTH_CLIENT_ID", "JWKS_JSON",
+    names = ("DATABASE_URL", "DATABASE_CA_PEM", "SUPABASE_URL", "OAUTH_CLIENT_ID", "JWKS_JSON",
              "AWS_BUCKET", "AWS_OWNER", "AWS_REGION", "AWS_ROLE_ARN", "MAX_COMMITTED")
     c = {name: settings.get("MIAUYOMI_BACKUP_" + name, "") for name in names}
     if not all(c.values()):
@@ -81,6 +82,34 @@ def config(settings):
             raise ValueError("invalid cleanup grace")
         c["CLEANUP_ROLE_ARN"], c["CLEANUP_GRACE_SECONDS"] = role, grace
     return c
+
+def restrict_connection(connection):
+    """Enter the runtime role in the same transaction used by MetadataPlane."""
+    with connection.cursor() as cursor:
+        cursor.execute("select session_user::text, current_user::text")
+        if cursor.fetchone() != ("miauyomi_backup_gateway_login",) * 2:
+            raise ValueError("unexpected database login")
+        cursor.execute("set local role miauyomi_backup_runtime")
+        cursor.execute("set local search_path = pg_catalog, pg_temp")
+        cursor.execute("set local statement_timeout = '20s'")
+        cursor.execute("set local lock_timeout = '5s'")
+
+
+def open_database(pg, c):
+    # Temporary private file for libpq; no CA or DSN in the build or static site.
+    with NamedTemporaryFile(mode="w", encoding="ascii") as root:
+        root.write(c["DATABASE_CA_PEM"])
+        root.flush()
+        connection = pg.connect(c["DATABASE_URL"], sslmode="verify-full",
+                                sslrootcert=root.name, gssencmode="disable",
+                                connect_timeout=5)
+    try:
+        restrict_connection(connection)
+    except Exception:
+        connection.close()
+        raise
+    return connection
+
 
 def make_app(settings=None, *, load=dependencies, compose=create_gateway):
     """Mount only under the existing versioned control routes, never as site catch-all."""
@@ -132,7 +161,7 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
                               connect_timeout=3, read_timeout=15,
                               retries={"total_max_attempts": 1}))
             def connect():
-                return pg.connect(c["DATABASE_URL"], sslmode="verify-full", connect_timeout=5)
+                return open_database(pg, c)
             retention = {}
             if "CLEANUP_ROLE_ARN" in c:
                 # Only acquire the separate role on a ledger-approved cleanup.

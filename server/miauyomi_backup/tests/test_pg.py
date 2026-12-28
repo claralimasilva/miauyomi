@@ -17,6 +17,7 @@ import psycopg2
 from server.miauyomi_backup.http import PREFIX
 from server.miauyomi_backup.plane import MetadataPlane
 from server.miauyomi_backup.runtime import create_gateway
+from server.miauyomi_backup.vercel_host import restrict_connection
 from test_ports import FakeJwt, wsgi
 from server.miauyomi_backup.security import Denied, Conflict, VerifiedSession
 
@@ -26,6 +27,18 @@ def connect():
         host="127.0.0.1", port=55432, dbname="miauyomi_backup_fixture",
         user="postgres", password="fixture-local-only", connect_timeout=3,
     )
+
+
+def restricted_fixture_connection():
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("set session authorization miauyomi_backup_gateway_login")
+        restrict_connection(connection)
+        return connection
+    except Exception:
+        connection.close()
+        raise
 
 
 def sql(statement, args=()):
@@ -142,6 +155,7 @@ class TestMetadataPg(unittest.TestCase):
                    oauth_client_id uuid not null, not_after timestamptz
                )""")
         sql(Path(__file__).parents[1].joinpath("session_fence.sql").read_text())
+        sql(Path(__file__).parents[1].joinpath("postgres_gateway.sql").read_text())
 
     def setUp(self):
         sql("truncate miauyomi_backup_v2.scope, miauyomi_backup_v2.ledger, miauyomi_backup_v2.fixture_session, miauyomi_backup_v2.session_fence_config, auth.sessions")
@@ -167,7 +181,7 @@ class TestMetadataPg(unittest.TestCase):
             (session.session_id, session.owner, str(uuid4())))
 
         config = dict(
-            enabled=True, connect=connect, jwt_module=jwt,
+            enabled=True, connect=restricted_fixture_connection, jwt_module=jwt,
             signing_keys={"fixture": ("RS256", "fixture-public-key")},
             supabase_url="https://fixture.supabase.co", oauth_client_id=client_id,
             s3=VersionedBucket(), bucket="fixture", region="us-east-2",
@@ -190,6 +204,49 @@ class TestMetadataPg(unittest.TestCase):
             wsgi(create_gateway(), "GET", PREFIX + "/head")[1], {"error": "disabled"},
         )
 
+
+    def test_deployment_role_writes_ledger_but_cannot_manage_consent(self):
+        who = self.verify.sessions[self.a]
+        client = str(uuid4())
+        self.verify.sessions[self.a] = VerifiedSession(
+            who.owner, who.session_id, client, who.expires_at)
+        sql("insert into auth.sessions(id,user_id,oauth_client_id) values(%s,%s,%s)",
+            (who.session_id, who.owner, client))
+        sql("insert into miauyomi_backup_v2.session_fence_config(oauth_client_id) values(%s)", (client,))
+
+        def live(cursor, session):
+            cursor.execute("select miauyomi_backup_v2.lock_live_session(%s,%s,%s)",
+                           (session.session_id, session.owner, session.client_id))
+            return cursor.fetchone()[0]
+
+        self.service = MetadataPlane(restricted_fixture_connection, self.verify, live,
+                                     self.storage, client, max_committed=8)
+        identifier, version = self.stage(self.a, EMPTY)
+        manifest = self.service.commit(self.a, identifier, version)
+        self.assertEqual(manifest["revision"], "1")
+        request = {key: manifest[key] for key in
+                   ("generation", "revision", "versionId", "bytes", "sha256")}
+        self.assertEqual(self.service.download(self.a, identifier, request)["manifest"], manifest)
+
+        self.assertEqual(sql("""
+            select rolcanlogin, rolsuper, rolbypassrls, rolinherit
+            from pg_roles where rolname='miauyomi_backup_gateway_login'
+        """), [(False, False, False, False)])
+        forbidden = (
+            "select id from auth.sessions",
+            "update miauyomi_backup_v2.scope set consent=false",
+            "delete from miauyomi_backup_v2.ledger",
+            "select oauth_client_id from miauyomi_backup_v2.session_fence_config",
+            "set role miauyomi_backup_session_fence_owner",
+        )
+        for statement in forbidden:
+            connection = restricted_fixture_connection()
+            try:
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    with connection, connection.cursor() as cursor:
+                        cursor.execute(statement)
+            finally:
+                connection.close()
 
     def test_session_definer_runtime_grants_and_locks(self):
         who = self.verify.sessions[self.a]

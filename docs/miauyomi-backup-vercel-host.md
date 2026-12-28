@@ -1,55 +1,87 @@
-# Vercel host composition candidate (OFF)
+# Pacote do gateway Miauyomi para a Vercel
 
-`server.miauyomi_backup.vercel_host:app` is a WSGI entry point for the existing
-`miauyomi` Vercel project. Mount it as a Python Function only on the exact
-metadata routes in `http.py`: GET head and snapshot, POST reserve, commit,
-download and recover-upload under `/v2/miauyomi/backups`. Preserve the site's
-existing root, static assets, version feed, and all non-gateway routes.
-A standalone WSGI app is supplied; final deployment-root packaging and exact
-rewrites must be checked against the current deployed site, not replace it.
-Do not redirect the Android control client until the route contract is proven.
+O pacote usa o projeto existente `miauyomi` (Framework Preset Other). A origem
+conferida foi o deploy READY `dpl_FtoJzUjmT65TnD53YxtWQYiVWz6M`. Preserve esse
+deploy como referência de rollback. O empacotador recebe a pasta `src/` da
+exportação autorizada dos arquivos originais desse deploy e verifica os nove
+UIDs de conteúdo retornados pela Vercel. Diretórios extras com arquivos,
+arquivos ausentes, symlinks ou bytes divergentes interrompem o processo.
 
-Server-only configuration (no values in Git or APK):
+```sh
+python3 -m server.miauyomi_backup.prepare_vercel /caminho/exportado/src /caminho/novo/pacote
+```
 
-- MIAUYOMI_BACKUP_ENABLED: absent/off by default. Only literal true in
-  Vercel production can enable it.
-- MIAUYOMI_BACKUP_DATABASE_URL: dedicated PostgreSQL role DSN; verified TLS
-  with trusted CA required (sslmode=verify-full), not service_role or
-  general admin. No connection at import or while disabled.
-- MIAUYOMI_BACKUP_SUPABASE_URL: trusted Conta Miau HTTPS issuer origin.
-- MIAUYOMI_BACKUP_OAUTH_CLIENT_ID: dedicated client UUID; actual claim proof.
-- MIAUYOMI_BACKUP_JWKS_JSON: pinned public key set with explicit RS256/ES256
-  algorithms and unique kid values. Rotation remains reviewed configuration.
-- MIAUYOMI_BACKUP_AWS_BUCKET, MIAUYOMI_BACKUP_AWS_OWNER,
-  MIAUYOMI_BACKUP_AWS_REGION: verified existing private Miau bucket,
-  expected 12-digit owner account and us-east-2.
-- MIAUYOMI_BACKUP_AWS_ROLE_ARN: dedicated same-account role MiauyomiGateway;
-  no static access key and no AWS role from the request.
-- MIAUYOMI_BACKUP_MAX_COMMITTED: explicit bounded quota. To allow repeatable
-  retention use 4 only with the optional configuration below.
-- MIAUYOMI_BACKUP_RETENTION_ENABLED: absent/off by default; literal true
-  enables retention of three committed revisions only.
-- MIAUYOMI_BACKUP_CLEANUP_ROLE_ARN: dedicated same-account role
-  MiauyomiBackupCleanup, never the normal signing role.
-- MIAUYOMI_BACKUP_CLEANUP_GRACE_SECONDS: approved transfer grace (>=60 seconds).
+O diretório gerado é a raiz de implantação. Os oito assets vão para o CDN em
+seus caminhos originais, com os mesmos bytes. O `vercel.json` original fica em
+`site-source/`, fora da saída pública. O arquivo de configuração ativo mantém
+os três cabeçalhos originais e acrescenta seis rotas com método específico em
+`/v2/miauyomi/backups`. A única função é a WSGI existente e a versão Python
+é 3.12. O índice, os assets e a consulta de releases pelo script da página
+continuam nos mesmos caminhos. O script não conecta serviços nem chama a
+Vercel. Nenhum projeto ou recurso é provisionado por esse empacotador.
 
-Vercel injects x-vercel-oidc-token in the Function request context. Authenticate
-the Conta Miau user first; the server exchanges the Vercel request JWT with
-regional AWS STS, which enforces the exact role trust (team issuer, audience,
-project and production environment). Do not trust unverified Vercel claims
-or log token, authorization header, signed URL, DSN, credentials or user
-payloads. The S3 client uses only the returned temporary credentials,
-SigV4 and fixed region; the runtime verifies bucket ownership and versioning.
-Project-level private OIDC trust, provider role and direct data-plane access
-still need real authorized verification. No use of preview/dev IAM.
+Antes de qualquer implantação, confira que a raiz de build é o pacote gerado,
+que o preset continua Other e que a saída estática é `public`. Em uma futura
+prévia autorizada, com o gate OFF e sem valores de produção, confira os assets
+por bytes, os cabeçalhos do site e as seis rotas em seus métodos corretos. Todas
+devem responder 503, `{"error":"disabled"}`, sem cache. Métodos incorretos,
+rotas inválidas e o caminho interno da função devem responder 404. A fixture
+comprova a composição local e fornece à WSGI o PATH_INFO original. A Vercel
+ainda precisa demonstrar essa passagem no roteamento real. Se a plataforma
+entregar o caminho interno à WSGI, o host rejeitará a requisição e o gate
+deve ficar OFF. A URL no cliente Android só deve mudar após a prova de rota.
 
-The existing requirements-candidate.in enumerates dependencies; package
-and lock reviewed exact versions before deploying. No production deployment,
-database migration or IAM edit is included. Tests use no external calls:
-`python3 -B -m unittest discover -s server/miauyomi_backup/tests -p test_vercel_host.py -v`.
+## PostgreSQL e Conta Miau
 
-References: https://vercel.com/docs/oidc/aws and
-https://vercel.com/docs/oidc/reference .
+Para revisão posterior, a ordem é `schema.sql`, `session_fence.sql` e
+`postgres_gateway.sql`. Esses arquivos ficam fora das migrations. Eles
+pressupõem PostgreSQL 17 e a tabela autorizada `auth.sessions`. O login
+`miauyomi_backup_gateway_login` começa NOLOGIN. O administrador do banco
+provisiona a credencial SCRAM e habilita LOGIN somente na etapa autorizada,
+por canal seguro. Use conexão direta ou pooler de sessão com o usuário
+dedicado, preservando o `session_user` esperado. Confirme o acesso usando
+somente os privilégios explícitos e revise qualquer concessão local via
+`PUBLIC`. O runtime exige TLS `verify-full` e o CA autorizado, valida o
+login, e entra em `miauyomi_backup_runtime` só durante a transação.
+
+O runtime lê as colunas de escopo, atualiza somente revisão/manifesto ativo
+e registra as transições necessárias no ledger. Não pode modificar
+consentimento, editar a configuração de OAuth, acessar `auth.sessions`,
+assumir o definer nem apagar linhas do ledger. O definer NOLOGIN
+`miauyomi_backup_session_fence_owner` recebe só as permissões necessárias
+para a verificação do cliente e da sessão sob os locks existentes. O cliente
+OAuth verificado precisa ser configurado pelo administrador no singleton
+privado. Execute a rotação com o gateway desligado. O banco hospedado precisa
+confirmar a visibilidade efetiva do definer sob as políticas RLS e a
+integração real de autenticação/consentimento antes de habilitar o gateway.
+
+## Variáveis do servidor
+
+Para uma prévia OFF, deixe todas as variáveis Miauyomi ausentes. Só o valor
+literal `true` de `MIAUYOMI_BACKUP_ENABLED` permite habilitar, e o código
+também exige `VERCEL=1` e `VERCEL_ENV=production`, fornecidas pela Vercel.
+A função usa o cabeçalho de plataforma `x-vercel-oidc-token` para AWS STS.
+A trust policy do papel confere issuer, audience, projeto e ambiente.
+
+| Nome | Valor esperado quando ativado |
+| --- | --- |
+| `MIAUYOMI_BACKUP_ENABLED` | Ausente ou `false` por padrão. `true` só após aprovação. |
+| `MIAUYOMI_BACKUP_DATABASE_URL` | DSN privada do login PostgreSQL dedicado. |
+| `MIAUYOMI_BACKUP_DATABASE_CA_PEM` | CA do servidor PostgreSQL em PEM, com quebras de linha, validado fora do pacote. |
+| `MIAUYOMI_BACKUP_SUPABASE_URL` | Origem HTTPS do projeto Conta Miau. |
+| `MIAUYOMI_BACKUP_OAUTH_CLIENT_ID` | UUID do cliente OAuth dedicado. |
+| `MIAUYOMI_BACKUP_JWKS_JSON` | Conjunto de chaves públicas revisadas, com `kid` único e algoritmo RS256 ou ES256. |
+| `MIAUYOMI_BACKUP_AWS_BUCKET` | Bucket privado Miau existente com versionamento conferido. |
+| `MIAUYOMI_BACKUP_AWS_OWNER` | ID AWS de 12 dígitos do dono do bucket. |
+| `MIAUYOMI_BACKUP_AWS_REGION` | `us-east-2`. |
+| `MIAUYOMI_BACKUP_AWS_ROLE_ARN` | ARN do papel existente `MiauyomiGateway` da mesma conta. |
+| `MIAUYOMI_BACKUP_MAX_COMMITTED` | Limite explícito de 1 a 100. Sem limpeza, atingir o limite impede novas publicações. |
+
+A função usa credenciais temporárias do STS. Variáveis AWS com chaves
+estáticas e credenciais Supabase administrativas não fazem parte do pacote.
+Mantenha valores fora do Git, de arquivos públicos, do APK e dos logs.
+Revise a resolução e a procedência das dependências transitivas da função
+antes do primeiro build hospedado.
 
 ## Exact-version cleanup (OFF by default)
 
@@ -71,35 +103,13 @@ deletion policy, separate role, proof of grace, IAM and real S3 behavior.
 The adapter is private, not a route; only the existing ledger may authorize
 retirement/deletion. No production resources were changed.
 
-## Session fence candidate and OFF preview packaging
+Para eventual retenção, há três variáveis opcionais. Deixe-as ausentes nesta
+implantação OFF: `MIAUYOMI_BACKUP_RETENTION_ENABLED` (só `true` ativa),
+`MIAUYOMI_BACKUP_CLEANUP_ROLE_ARN` (papel separado `MiauyomiBackupCleanup`)
+e `MIAUYOMI_BACKUP_CLEANUP_GRACE_SECONDS` (inteiro de pelo menos 60). Esse
+modo exige também `MIAUYOMI_BACKUP_MAX_COMMITTED=4`.
 
-After schema.sql and the authoritative auth.sessions table are present, the
-separate session_fence.sql candidate provisions two NOLOGIN roles. The runtime
-role can execute the helper but cannot access auth.sessions or assume the
-definer role. The migration administrator must set the private singleton
-oauth_client_id to the verified Miauyomi client. It starts empty and denies.
-The helper locks the consented scope then the exact live session, returns a
-boolean, uses fixed search_path and qualified objects. Its isolated definer
-owns the function and has only the column permissions necessary for the
-locks (PostgreSQL requires an UPDATE column privilege for FOR SHARE).
-Hosted permission/RLS proof is still required. Do not grant BYPASSRLS,
-admin membership, or broad auth writes. No hosted SQL was run. Provision
-the dedicated runtime login separately, with reviewed ledger/scope DML and
-SET ROLE miauyomi_backup_runtime for transactions, never direct auth DML.
-
-For an OFF preview, reconstruct the existing static site from the verified
-deployment unchanged in a private build directory, serve only its static
-assets via public output directory. Copy
-server/miauyomi_backup/deploy_template/api/miauyomi_backup.py into its root api/
-and package the reviewed Python runtime modules. The template defines only
-the WSGI entry, not a replacement site or a deployment command. Add the exact
-versioned internal rewrites to the existing vercel.json retaining the current
-global security headers. Prove actual PATH_INFO preserves the client route;
-if platform rewriting does not, keep OFF and do not invent an internal header
-or query-string routing bypass. Existing static assets, site index and
-release script must preserve original paths/bytes. Preview checks must show
-503 disabled for exact gateway routes, 404 for other paths, public static
-assets unchanged and no server source or configuration exposed. No deploy or
-static site replacement is part of this PR.
-
-The helper locks the singleton config row after scope and before session, checks the configured client under that lock, then checks session expiry against a fresh clock only after acquiring the exact row lock. Administrators must rotate the client only while the gateway is OFF; active verified operations hold the configuration lock until transaction end.
+Referências: [Runtime Python](https://vercel.com/docs/functions/runtimes/python),
+[rotas da Vercel](https://vercel.com/docs/project-configuration/vercel-json),
+[OIDC AWS](https://vercel.com/docs/oidc/aws) e
+[TLS do PostgreSQL](https://www.postgresql.org/docs/17/libpq-ssl.html).

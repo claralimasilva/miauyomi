@@ -105,3 +105,5 @@ jobs:
           run_test legacy-pg supabase/tests/large_backup/test_protocol.py -v
           run_test v2-ports -m unittest discover -s server/miauyomi_backup/tests -p test_ports.py -v
           run_test v2-pg -m unittest discover -s server/miauyomi_backup/tests -p test_pg.py -v
+          run_test v2-vercel -m unittest discover -s server/miauyomi_backup/tests -p 'test_vercel*.py' -v
+          run_test v2-cleanup -m unittest discover -s server/miauyomi_backup/tests -p test_cleanup.py -v
