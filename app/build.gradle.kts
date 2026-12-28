@@ -47,8 +47,9 @@ require(backupV2PrivatePilot == "true" || backupV2PrivatePilot == "false") {
 val backupV2ControlOrigin = providers.environmentVariable("MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN").orElse("").get()
 val backupV2StorageOrigin = providers.environmentVariable("MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN").orElse("").get()
 if (backupV2PrivatePilot == "true") {
-    require(backupV2ControlOrigin == "https://miauyomi.vercel.app" &&
-        backupV2StorageOrigin == "https://miau-buckets-privados-miauboxdeebooks-deomuhbhconq.s3.us-east-2.amazonaws.com",
+    require(
+        backupV2ControlOrigin == "https://miauyomi.vercel.app" &&
+            backupV2StorageOrigin == "https://miau-buckets-privados-miauboxdeebooks-deomuhbhconq.s3.us-east-2.amazonaws.com",
     ) { "Private backup pilot requires both exact approved HTTPS origins" }
 }
 // KMK <--
