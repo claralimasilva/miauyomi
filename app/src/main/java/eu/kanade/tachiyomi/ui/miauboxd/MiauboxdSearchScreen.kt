@@ -53,6 +53,20 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 // KMK -->
+/** The receiver and presence provider must use exactly the same local predicate. */
+internal suspend fun resolveUniqueMiauboxdFavorite(request: MiauboxdSearchRequest): Long? {
+    val database = Injekt.get<DatabaseHandler>()
+    val ids = database.awaitList {
+        when (request) {
+            is MiauboxdSearchRequest.Title ->
+                mangasQueries.findUniqueMiauboxdFavoriteByTitle(request.value)
+            is MiauboxdSearchRequest.CatalogId ->
+                mangasQueries.findUniqueMiauboxdFavoriteByCatalogId(request.trackerId, request.remoteId)
+        }
+    }
+    return uniqueMiauboxdFavoriteId(ids)
+}
+
 internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) : Screen() {
 
     @Composable
@@ -75,16 +89,7 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
                 return@LaunchedEffect
             }
             val mangaId = try {
-                val database = Injekt.get<DatabaseHandler>()
-                val ids = database.awaitList {
-                    when (request) {
-                        is MiauboxdSearchRequest.Title ->
-                            mangasQueries.findUniqueMiauboxdFavoriteByTitle(request.value)
-                        is MiauboxdSearchRequest.CatalogId ->
-                            mangasQueries.findUniqueMiauboxdFavoriteByCatalogId(request.trackerId, request.remoteId)
-                    }
-                }
-                uniqueMiauboxdFavoriteId(ids)
+                resolveUniqueMiauboxdFavorite(request)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
