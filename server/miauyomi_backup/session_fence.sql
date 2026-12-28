@@ -21,6 +21,28 @@ grant select (owner, consent), update (owner) on miauyomi_backup_v2.scope
     to miauyomi_backup_session_fence_owner;
 grant select (id, user_id, oauth_client_id, not_after), update (id) on auth.sessions
     to miauyomi_backup_session_fence_owner;
+grant select (id, client_type, deleted_at), update (id) on auth.oauth_clients
+    to miauyomi_backup_session_fence_owner;
+grant select (id, user_id, client_id, revoked_at), update (id) on auth.oauth_consents
+    to miauyomi_backup_session_fence_owner;
+
+-- Hosted auth.sessions has RLS enabled and no existing policies. Permit
+-- only the sealed definer to see/lock sessions for the configured app
+-- and explicitly consenting scope. UPDATE USING is necessary for row
+-- locks; WITH CHECK false prevents actual UPDATE through this role.
+create policy miauyomi_backup_fence_select on auth.sessions for select
+    to miauyomi_backup_session_fence_owner
+    using (
+        oauth_client_id = (select c.oauth_client_id from miauyomi_backup_v2.session_fence_config c where c.singleton)
+        and exists (select 1 from miauyomi_backup_v2.scope s where s.owner = user_id and s.consent)
+    );
+create policy miauyomi_backup_fence_lock on auth.sessions for update
+    to miauyomi_backup_session_fence_owner
+    using (
+        oauth_client_id = (select c.oauth_client_id from miauyomi_backup_v2.session_fence_config c where c.singleton)
+        and exists (select 1 from miauyomi_backup_v2.scope s where s.owner = user_id and s.consent)
+    )
+    with check (false);
 
 create function miauyomi_backup_v2.lock_live_session(
     p_session uuid, p_owner uuid, p_client uuid
@@ -32,6 +54,9 @@ as $function$
 declare
     configured_client uuid;
     session_expiry timestamptz;
+    client_kind text;
+    client_deleted timestamptz;
+    active_grants bigint;
 begin
     if p_session is null or p_owner is null or p_client is null then
         return false;
@@ -50,6 +75,23 @@ begin
     where c.singleton
     for share;
     if not found or configured_client is distinct from p_client then
+        return false;
+    end if;
+
+    -- A valid JWT/session is not itself proof of an active OAuth grant.
+    -- Lock the exact public client and all active grants for this owner and
+    -- client; absence, deletion, revocation or ambiguity denies the request.
+    select c.client_type::text, c.deleted_at into client_kind, client_deleted
+    from auth.oauth_clients c where c.id = p_client for share;
+    if not found or client_kind is distinct from 'public' or client_deleted is not null then
+        return false;
+    end if;
+    select count(*) into active_grants from (
+        select g.id from auth.oauth_consents g
+        where g.user_id = p_owner and g.client_id = p_client and g.revoked_at is null
+        for share
+    ) as locked_grants;
+    if active_grants <> 1 then
         return false;
     end if;
 
@@ -85,7 +127,9 @@ $$;
 grant usage on schema miauyomi_backup_v2 to miauyomi_backup_runtime;
 grant execute on function miauyomi_backup_v2.lock_live_session(uuid, uuid, uuid)
     to miauyomi_backup_runtime;
--- No direct auth.sessions privileges for runtime. Dedicated login and
+-- No direct auth-table privileges for runtime. Dedicated login and
 -- scope/ledger DML grants remain separate, reviewed provisioning steps.
--- If hosted RLS prevents the definer seeing/locking required rows, fail
--- closed and review the exact policy; no BYPASSRLS or broad auth grants.
+-- The Auth-table policies and minimal UPDATE(id) grants are for row locks
+-- only, not writable operations. The definer is sealed, not assumed by
+-- runtime. No BYPASSRLS, no existing Auth policy changes. If the hosted
+-- administrator cannot create the narrow policies, stop; never bypass RLS.

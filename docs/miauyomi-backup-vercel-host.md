@@ -49,7 +49,15 @@ e registra as transições necessárias no ledger. Não pode modificar
 consentimento, editar a configuração de OAuth, acessar `auth.sessions`,
 assumir o definer nem apagar linhas do ledger. O definer NOLOGIN
 `miauyomi_backup_session_fence_owner` recebe só as permissões necessárias
-para a verificação do cliente e da sessão sob os locks existentes. O cliente
+para a verificação do cliente, consentimento OAuth e sessão sob locks.
+O preflight de metadados hospedados confirmou RLS habilitada em auth.sessions,
+sem políticas existentes. As duas políticas novas são exclusivas do definer,
+restritas ao cliente configurado e ao dono com consentimento, com UPDATE
+WITH CHECK false para permitir lock sem edição. As tabelas OAuth não têm
+RLS ativa; os privilégios de lock se limitam às colunas necessárias e ao
+id (UPDATE), para o definer NOLOGIN, nunca runtime. A fixture PG17 usa RLS
+ativa em auth.sessions e testa revogação de grant mesmo com sessão presente,
+locks e negação de DML. O cliente
 OAuth verificado precisa ser configurado pelo administrador no singleton
 privado. Execute a rotação com o gateway desligado. O banco hospedado precisa
 confirmar a visibilidade efetiva do definer sob as políticas RLS e a

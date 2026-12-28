@@ -153,17 +153,30 @@ class TestMetadataPg(unittest.TestCase):
                create table auth.sessions (
                    id uuid primary key, user_id uuid not null,
                    oauth_client_id uuid not null, not_after timestamptz
+               );
+               alter table auth.sessions enable row level security;
+               create table auth.oauth_clients (
+                   id uuid primary key, client_type text not null, deleted_at timestamptz
+               );
+               create table auth.oauth_consents (
+                   id uuid primary key, user_id uuid not null,
+                   client_id uuid not null, revoked_at timestamptz
                )""")
         sql(Path(__file__).parents[1].joinpath("session_fence.sql").read_text())
         sql(Path(__file__).parents[1].joinpath("postgres_gateway.sql").read_text())
 
     def setUp(self):
-        sql("truncate miauyomi_backup_v2.scope, miauyomi_backup_v2.ledger, miauyomi_backup_v2.fixture_session, miauyomi_backup_v2.session_fence_config, auth.sessions")
+        sql("truncate miauyomi_backup_v2.scope, miauyomi_backup_v2.ledger, miauyomi_backup_v2.fixture_session, miauyomi_backup_v2.session_fence_config, auth.sessions, auth.oauth_clients, auth.oauth_consents")
         self.verify = Verifier()
         self.storage = Storage()
         self.service = MetadataPlane(connect, self.verify, lock_live, self.storage, "fixture-yomi", max_committed=8)
         self.a = self.add_owner()
         self.b = self.add_owner()
+
+    def add_oauth_grant(self, owner, client):
+        sql("insert into auth.oauth_clients(id,client_type) values(%s,'public')", (client,))
+        sql("insert into auth.oauth_consents(id,user_id,client_id) values(%s,%s,%s)",
+            (str(uuid4()), owner, client))
 
     def test_composed_gateway_fences_authoritative_oauth_session(self):
         class VersionedBucket:
@@ -195,6 +208,17 @@ class TestMetadataPg(unittest.TestCase):
 
         self.assertEqual(head()[0][0], "403 Forbidden")
         sql("update auth.sessions set oauth_client_id=%s where id=%s", (client_id, session.session_id))
+        self.assertEqual(head()[0][0], "403 Forbidden")  # live session without grant
+        self.add_oauth_grant(session.owner, client_id)
+        self.assertEqual(head()[0][0], "200 OK")
+        sql("update auth.oauth_consents set revoked_at=clock_timestamp() where user_id=%s and client_id=%s",
+            (session.owner, client_id))
+        self.assertEqual(head()[0][0], "403 Forbidden")  # session still present
+        sql("update auth.oauth_consents set revoked_at=null where user_id=%s and client_id=%s",
+            (session.owner, client_id))
+        sql("update auth.oauth_clients set deleted_at=clock_timestamp() where id=%s", (client_id,))
+        self.assertEqual(head()[0][0], "403 Forbidden")
+        sql("update auth.oauth_clients set deleted_at=null where id=%s", (client_id,))
         self.assertEqual(head()[0][0], "200 OK")
         sql("update auth.sessions set not_after=clock_timestamp() where id=%s", (session.session_id,))
         self.assertEqual(head()[0][0], "403 Forbidden")
@@ -213,6 +237,7 @@ class TestMetadataPg(unittest.TestCase):
         sql("insert into auth.sessions(id,user_id,oauth_client_id) values(%s,%s,%s)",
             (who.session_id, who.owner, client))
         sql("insert into miauyomi_backup_v2.session_fence_config(oauth_client_id) values(%s)", (client,))
+        self.add_oauth_grant(who.owner, client)
 
         def live(cursor, session):
             cursor.execute("select miauyomi_backup_v2.lock_live_session(%s,%s,%s)",
@@ -234,6 +259,9 @@ class TestMetadataPg(unittest.TestCase):
         """), [(False, False, False, False)])
         forbidden = (
             "select id from auth.sessions",
+            "select id from auth.oauth_clients",
+            "select id from auth.oauth_consents",
+            "update auth.oauth_consents set revoked_at=clock_timestamp()",
             "update miauyomi_backup_v2.scope set consent=false",
             "delete from miauyomi_backup_v2.ledger",
             "select oauth_client_id from miauyomi_backup_v2.session_fence_config",
@@ -258,6 +286,17 @@ class TestMetadataPg(unittest.TestCase):
         sql("insert into miauyomi_backup_v2.session_fence_config(oauth_client_id) values(%s)",(client_id,))
         self.assertEqual(sql(call, (who.session_id, self.verify.sessions[self.b].owner, client_id)), [(False,)])
         self.assertEqual(sql(call, (who.session_id, who.owner, str(uuid4()))), [(False,)])
+        self.add_oauth_grant(who.owner, client_id)
+        # The role-specific UPDATE lock policy must not permit writing even
+        # the minimal granted lock column, and the definer remains NOLOGIN.
+        direct = connect()
+        try:
+            with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                with direct, direct.cursor() as cursor:
+                    cursor.execute("set local role miauyomi_backup_session_fence_owner")
+                    cursor.execute("update auth.sessions set id=id where id=%s", (who.session_id,))
+        finally:
+            direct.close()
         sessions_oid = sql("select 'auth.sessions'::regclass::oid")[0][0]
         connection = connect()
         try:
@@ -273,6 +312,9 @@ class TestMetadataPg(unittest.TestCase):
                 # The helper's scope and auth row locks block concurrent revocation.
                 for statement, parameters in (
                     ("update auth.sessions set not_after=clock_timestamp() where id=%s", (who.session_id,)),
+                    ("update auth.oauth_consents set revoked_at=clock_timestamp() where user_id=%s and client_id=%s",
+                     (who.owner, client_id)),
+                    ("update auth.oauth_clients set deleted_at=clock_timestamp() where id=%s", (client_id,)),
                     ("update miauyomi_backup_v2.scope set consent=false where owner=%s", (who.owner,)),
                     ("update miauyomi_backup_v2.session_fence_config set oauth_client_id=%s", (str(uuid4()),)),
                 ):
@@ -295,6 +337,7 @@ class TestMetadataPg(unittest.TestCase):
         client_id = str(uuid4())
         args = (who.session_id, who.owner, client_id)
         sql("insert into miauyomi_backup_v2.session_fence_config(oauth_client_id) values(%s)", (client_id,))
+        self.add_oauth_grant(who.owner, client_id)
         expiry = sql("insert into auth.sessions(id,user_id,oauth_client_id,not_after) "
                      "values(%s,%s,%s,clock_timestamp()+interval '5 seconds') returning not_after", args)[0][0]
         blocker = connect()
