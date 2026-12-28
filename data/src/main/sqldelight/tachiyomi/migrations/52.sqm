@@ -1,0 +1,4 @@
+-- KMK -->
+-- Existing receipts remain unknown; never reconstruct a number from their display labels.
+ALTER TABLE miauboxd_chapter_event ADD COLUMN chapter_number REAL;
+-- KMK <--

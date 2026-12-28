@@ -22,6 +22,15 @@ import java.util.Base64
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
+internal fun monitorSelectionCurrent(
+    expected: MiauboxdLocalSelection,
+    owner: String?,
+    epoch: Long,
+    key: String,
+    generation: String?,
+): Boolean = expected.ownerId == owner && expected.sessionEpoch == epoch &&
+    expected.storageKey == key && expected.generation == generation
+
 class MiauSession internal constructor(
     val ownerId: String,
     val accessToken: String,
@@ -36,6 +45,7 @@ class MiauAccount internal constructor(
     context: Context,
     private val fixtureRequest: ((String, Map<String, String>?, String?) -> JSONObject)? = null,
 ) {
+    private val application = context.applicationContext
     private val mutex = accountMutex
     private val vault by lazy { MiauAccountVault(context) }
     private val url = BuildConfig.MIAUYOMI_SUPABASE_URL
@@ -106,7 +116,7 @@ class MiauAccount internal constructor(
             save(identity, token.refresh ?: error("Sessão incompleta."))
             // KMK -->
             notifyReferenceSessionChanged()
-            remember(identity, token)
+            remember(identity, token).also { runCatching { MiauboxdMonitorJob.schedule(application) } }
             // KMK <--
         }
     }
@@ -161,6 +171,35 @@ class MiauAccount internal constructor(
         }
     }
 
+    // Capture only the previously verified local owner while the account lock
+    // prevents sign-out/sign-in during the atomic chapter DB write. No network.
+    internal suspend fun withMonitorCapture(block: suspend (String?) -> Unit) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val owner = try {
+                verifiedLocalOwner()
+            } catch (_: Exception) {
+                null
+            }
+            block(owner)
+        }
+    }
+
+    internal suspend fun <T> withConfirmedMonitorScope(
+        session: MiauSession,
+        scope: MiauboxdSearchScope,
+        sourceId: Long,
+        sourceUrl: String,
+        apply: suspend () -> T,
+    ): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            check(session.ownerId == scope.ownerId && session.localGeneration == scope.sessionEpoch)
+            check(scope.sessionEpoch == referenceSessionEpoch.value && verifiedLocalOwner() == scope.ownerId)
+            val key = referenceKey(scope.ownerId, sourceId, sourceUrl)
+            check(key == scope.storageKey && readLocalReference(key).generation == scope.referenceGeneration)
+            apply()
+        }
+    }
+
     private fun verifiedLocalOwner(): String? {
         if (!isConfigured) return null
         val record = scopedRecord("session") ?: return null
@@ -182,6 +221,23 @@ class MiauAccount internal constructor(
                 MiauboxdLocalSelection(owner, name, referenceSessionEpoch.value, current.generation, current.reference)
             }
         }
+
+    internal suspend fun <T> withCurrentMonitorSelection(
+        previous: MiauboxdLocalSelection,
+        sourceId: Long,
+        sourceUrl: String,
+        apply: suspend () -> T,
+    ): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val owner = verifiedLocalOwner()
+            check(owner == previous.ownerId && referenceSessionEpoch.value == previous.sessionEpoch)
+            val key = referenceKey(previous.ownerId, sourceId, sourceUrl)
+            check(key == previous.storageKey)
+            val current = readLocalReference(key)
+            check(monitorSelectionCurrent(previous, owner, referenceSessionEpoch.value, key, current.generation))
+            apply()
+        }
+    }
 
     internal suspend fun writeMiauboxdReference(
         sourceId: Long,

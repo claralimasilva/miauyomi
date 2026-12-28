@@ -1421,6 +1421,9 @@ class MangaScreenModel(
             setReadStatus.await(
                 read = read,
                 chapters = chapters.toTypedArray(),
+                // KMK -->
+                recordIndividualCompletions = true,
+                // KMK <--
             )
 
             if (!read || successState?.hasLoggedInTrackers == false || autoTrackState == AutoTrackState.NEVER) {

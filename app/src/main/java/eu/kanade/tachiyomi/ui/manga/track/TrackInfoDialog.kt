@@ -128,6 +128,8 @@ data class TrackInfoDialogHomeScreen(
         // KMK -->
         var showMiauboxdReference by remember { mutableStateOf(false) }
         val localReference = rememberMiauboxdLocalSelection(referenceSourceId, referenceSourceUrl, inLibrary)?.reference
+        val remoteProjection = rememberMiauboxdRemoteProjection(mangaId, referenceSourceId, referenceSourceUrl, inLibrary)
+        val canSearchMiauboxd = rememberMiauboxdSearchAvailable(mangaId, referenceSourceId, referenceSourceUrl, inLibrary)
         // KMK <--
 
         // SY -->
@@ -224,6 +226,12 @@ data class TrackInfoDialogHomeScreen(
                                     title = localReference?.title ?: mangaTitle,
                                     localLinked = localReference != null,
                                     onManage = { showMiauboxdReference = true },
+                                    remote = remoteProjection,
+                                    onSearch = if (canSearchMiauboxd) {
+                                        { navigator.push(MiauboxdRemoteSearchScreen(mangaId)) }
+                                    } else {
+                                        null
+                                    },
                                 )
                                 if (state.trackItems.isEmpty() && navigator.parent != null) {
                                     TextButton(
@@ -244,7 +252,14 @@ data class TrackInfoDialogHomeScreen(
         }
         // KMK -->
         if (showMiauboxdReference) {
-            MiauboxdReferenceDialog(mangaId = mangaId, onDismiss = { showMiauboxdReference = false })
+            MiauboxdReferenceDialog(
+                mangaId = mangaId,
+                onDismiss = { showMiauboxdReference = false },
+                onSearch = {
+                    showMiauboxdReference = false
+                    navigator.push(MiauboxdRemoteSearchScreen(mangaId))
+                },
+            )
         }
         // KMK <--
     }

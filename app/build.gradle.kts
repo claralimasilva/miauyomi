@@ -57,6 +57,14 @@ android {
         buildConfigField("boolean", "UPDATER_ENABLED", "false")
         buildConfigField("String", "MIAUYOMI_UPDATES_CLIENT_ID", "\"$miauyomiUpdatesClientId\"")
 
+        // OFF until the reviewed backend and real consent verification.
+        buildConfigField(
+            "boolean",
+            "MIAUBOXD_MONITOR_ENABLED",
+            providers.environmentVariable("MIAUYOMI_MIAUBOXD_MONITOR_ENABLED").orElse("false").get()
+                .also { require(it == "true" || it == "false") },
+        )
+
         miauAccountBuildConfig.forEach { (key, value) ->
             buildConfigField("String", key, "\"$value\"")
         }

@@ -11,9 +11,24 @@ import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.manga.model.Manga
 
-class ChapterRepositoryImpl(
+class ChapterRepositoryImpl internal constructor(
     private val handler: DatabaseHandler,
+    private val fixtureSession: () -> MiauboxdFixtureSession?,
+    private val captureOwner: (suspend (suspend (String?) -> Unit) -> Unit)? = null,
+    private val onQueued: () -> Unit = {},
 ) : ChapterRepository {
+
+    // KMK -->
+    // Normal application construction cannot capture events until a real session
+    // and consent authority are independently implemented.
+    constructor(handler: DatabaseHandler) : this(handler, { null })
+
+    constructor(
+        handler: DatabaseHandler,
+        captureOwner: suspend (suspend (String?) -> Unit) -> Unit,
+        onQueued: () -> Unit,
+    ) : this(handler, { null }, captureOwner, onQueued)
+    // KMK <--
 
     override suspend fun addAll(chapters: List<Chapter>): List<Chapter> {
         return try {
@@ -65,8 +80,37 @@ class ChapterRepositoryImpl(
     }
 
     private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
+        val capture = captureOwner
+        if (capture != null && chapterUpdates.any { it.userCompletedChapter && it.read == true }) {
+            var queued = false
+            capture { owner -> queued = writeUpdates(chapterUpdates, owner) }
+            if (queued) runCatching(onQueued)
+        } else {
+            writeUpdates(chapterUpdates, null)
+        }
+    }
+
+    private suspend fun writeUpdates(chapterUpdates: Array<out ChapterUpdate>, owner: String?): Boolean =
         handler.await(inTransaction = true) {
+            var queued = false
             chapterUpdates.forEach { chapterUpdate ->
+                // KMK -->
+                if (chapterUpdate.userCompletedChapter && chapterUpdate.read == true) {
+                    fixtureSession()?.let { session ->
+                        enqueueMiauboxdCompletion(chapterUpdate.id, session)
+                    }
+                    if (owner != null) {
+                        val localGeneration = miauboxd_chapter_outboxQueries.localGenerationForCompletion(
+                            chapterUpdate.id,
+                            owner,
+                        ).executeAsOneOrNull()
+                        if (localGeneration != null) {
+                            enqueueMiauboxdCompletion(chapterUpdate.id, owner, localGeneration)
+                            queued = true
+                        }
+                    }
+                }
+                // KMK <--
                 chaptersQueries.update(
                     mangaId = chapterUpdate.mangaId,
                     url = chapterUpdate.url,
@@ -86,8 +130,8 @@ class ChapterRepositoryImpl(
                     manualOrder = chapterUpdate.manualOrder,
                 )
             }
+            queued
         }
-    }
 
     override suspend fun updateManualOrder(chapter: Chapter, manualOrder: Long) {
         updateManualOrder(listOf(chapter to manualOrder))
