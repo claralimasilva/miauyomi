@@ -128,6 +128,7 @@ data class TrackInfoDialogHomeScreen(
         // KMK -->
         var showMiauboxdReference by remember { mutableStateOf(false) }
         val localReference = rememberMiauboxdLocalSelection(referenceSourceId, referenceSourceUrl, inLibrary)?.reference
+        val remoteProjection = rememberMiauboxdRemoteProjection(mangaId, referenceSourceId, referenceSourceUrl, inLibrary)
         // KMK <--
 
         // SY -->
@@ -224,6 +225,7 @@ data class TrackInfoDialogHomeScreen(
                                     title = localReference?.title ?: mangaTitle,
                                     localLinked = localReference != null,
                                     onManage = { showMiauboxdReference = true },
+                                    remote = remoteProjection,
                                 )
                                 if (state.trackItems.isEmpty() && navigator.parent != null) {
                                     TextButton(

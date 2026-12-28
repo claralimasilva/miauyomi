@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
+import tachiyomi.data.chapter.MiauboxdChapterEvent
 import java.time.Instant
 import java.util.UUID
 
@@ -19,6 +20,15 @@ class MiauboxdReceiptWireTest {
     // Exact fields of #240 match_v2, without any real work/account.
     private val row = """{"record_id":"fixture-1","title":"Synthetic Work","author":null,"source":"AniList","publisher":null,"language":"pt","release_year":"2020","external_ids":["anilist:manga:70"],"more_candidates":false,"selection_receipt":"$token","receipt_expires_at":"$expiry"}"""
     private val body = "[$row]"
+
+    @Test
+    fun `production chapter payload contains only the server documented fields`() {
+        val event = MiauboxdChapterEvent("event", "owner", uuid.toString(), "a".repeat(64), 1, "c".repeat(64), "Capítulo 12")
+        MiauboxdMonitorRpc.chapterBody(event) shouldBe Json.parseToJsonElement(
+            """{"p_link_id":"$uuid","p_chapter_key":"${event.chapterKey}","p_chapter_label":"Capítulo 12"}""",
+        )
+        runCatching { MiauboxdMonitorRpc.chapterBody(event.copy(chapterKey = "invalid")) }.isFailure shouldBe true
+    }
 
     @Test
     fun `wire confirmation copies only selected opaque receipt and work key`() {

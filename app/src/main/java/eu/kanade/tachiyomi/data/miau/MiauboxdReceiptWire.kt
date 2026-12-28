@@ -57,6 +57,7 @@ internal data class MiauboxdReceiptCandidate(
 
 internal sealed interface MiauboxdConfirmResult {
     data class Acknowledged(val linkId: UUID) : MiauboxdConfirmResult
+    data object Confirmed : MiauboxdConfirmResult
     data object Retryable : MiauboxdConfirmResult
     data object Conflict : MiauboxdConfirmResult
     data object Unavailable : MiauboxdConfirmResult

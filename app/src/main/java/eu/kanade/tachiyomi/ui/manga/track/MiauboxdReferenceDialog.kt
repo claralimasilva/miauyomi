@@ -34,6 +34,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.miau.MiauAccount
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
+import eu.kanade.tachiyomi.data.miau.MiauboxdLinkProjection
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorRpc
+import eu.kanade.tachiyomi.data.miau.MiauboxdReceiptWire
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
+import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.chapter.MiauboxdMonitorStore
+import java.util.UUID
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalSelection
 import kotlinx.coroutines.CancellationException
@@ -274,6 +282,54 @@ internal fun rememberMiauboxdLocalSelection(
             }
         }
         result
+    }
+}
+
+/** Fresh read of only this already-confirmed link. A local hint is never a remote link. */
+@Composable
+internal fun rememberMiauboxdRemoteProjection(
+    mangaId: Long,
+    sourceId: Long,
+    sourceUrl: String,
+    enabled: Boolean,
+): MiauboxdLinkProjection? {
+    val context = LocalContext.current
+    val account = remember(context) { MiauAccount.get(context) }
+    val epoch by account.miauboxdSessionChanges.collectAsState()
+    val change by MiauboxdMonitorJob.projectionChanges.collectAsState()
+    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, change) {
+        val projection by produceState<MiauboxdLinkProjection?>(null) {
+            if (enabled && MiauboxdMonitorGate.enabled) {
+                try {
+                    val local = account.readMiauboxdReference(sourceId, sourceUrl)
+                    if (local != null) {
+                        val store = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
+                        val link = store.link(mangaId, local.ownerId, sourceId, sourceUrl)
+                        if (link != null) {
+                            val session = account.session()
+                            if (session != null && session.ownerId == local.ownerId && session.localGeneration == epoch) {
+                                value = account.withCurrentRestoreSession(session) {
+                                    if (store.link(mangaId, local.ownerId, sourceId, sourceUrl) != link) {
+                                        null
+                                    } else {
+                                        val reply = MiauboxdMonitorRpc.post(
+                                            session, MiauboxdReceiptWire.READ_RPC, MiauboxdReceiptWire.readBody(UUID.fromString(link)),
+                                        )
+                                        MiauboxdReceiptWire.decodeProjection(reply.status, reply.body)
+                                    }
+                                }
+                                if (value != null) runCatching { MiauboxdMonitorJob.schedule(context) }
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    value = null
+                }
+            }
+        }
+        projection
     }
 }
 

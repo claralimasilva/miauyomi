@@ -38,6 +38,10 @@ import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.domain.source.interactor.UpdateMangaFromRemote
 import mihon.domain.upcoming.interactor.GetUpcomingManga
 import tachiyomi.data.category.CategoryRepositoryImpl
+import android.app.Application
+import eu.kanade.tachiyomi.data.miau.MiauAccount
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
 import tachiyomi.data.chapter.ChapterRepositoryImpl
 import tachiyomi.data.history.HistoryRepositoryImpl
 import tachiyomi.data.manga.MangaRepositoryImpl
@@ -161,7 +165,15 @@ class DomainModule : InjektModule {
         addFactory { InsertTrack(get()) }
         addFactory { SyncChapterProgressWithTrack(get(), get(), get()) }
 
-        addSingletonFactory<ChapterRepository> { ChapterRepositoryImpl(get()) }
+        addSingletonFactory<ChapterRepository> {
+            if (MiauboxdMonitorGate.enabled) {
+                val app = get<Application>()
+                val account = MiauAccount.get(app)
+                ChapterRepositoryImpl(get(), account::withMonitorCapture, { MiauboxdMonitorJob.schedule(app) })
+            } else {
+                ChapterRepositoryImpl(get())
+            }
+        }
         addFactory { GetChapter(get()) }
         addFactory { GetChaptersByMangaId(get()) }
         addFactory { GetBookmarkedChaptersByMangaId(get(), get(), get()) }

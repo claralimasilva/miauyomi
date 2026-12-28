@@ -295,4 +295,6 @@
     <string name="miauboxd_remote_search_invalidated">Account or work changed. Reopen this screen.</string>
     <string name="miauboxd_remote_search_not_linked">Test acknowledgement only. No remote link was saved.</string>
     <string name="miauboxd_remote_search_fallback">Search or create in Miauboxd</string>
+    <string name="miauboxd_remote_link_confirmed">Miauboxd link confirmed</string>
+    <string name="miauboxd_remote_chapters_received">Chapters synced by Miauyomi</string>
 </resources>

@@ -36,6 +36,7 @@ class MiauAccount internal constructor(
     context: Context,
     private val fixtureRequest: ((String, Map<String, String>?, String?) -> JSONObject)? = null,
 ) {
+    private val application = context.applicationContext
     private val mutex = accountMutex
     private val vault by lazy { MiauAccountVault(context) }
     private val url = BuildConfig.MIAUYOMI_SUPABASE_URL
@@ -106,7 +107,7 @@ class MiauAccount internal constructor(
             save(identity, token.refresh ?: error("Sessão incompleta."))
             // KMK -->
             notifyReferenceSessionChanged()
-            remember(identity, token)
+            remember(identity, token).also { runCatching { MiauboxdMonitorJob.schedule(application) } }
             // KMK <--
         }
     }
@@ -158,6 +159,31 @@ class MiauAccount internal constructor(
     internal suspend fun hasMiauboxdLocalAccount(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             verifiedLocalOwner() != null
+        }
+    }
+
+    // Capture only the previously verified local owner while the account lock
+    // prevents sign-out/sign-in during the atomic chapter DB write. No network.
+    internal suspend fun withMonitorCapture(block: suspend (String?) -> Unit) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val owner = try { verifiedLocalOwner() } catch (_: Exception) { null }
+            block(owner)
+        }
+    }
+
+    internal suspend fun <T> withConfirmedMonitorScope(
+        session: MiauSession,
+        scope: MiauboxdSearchScope,
+        sourceId: Long,
+        sourceUrl: String,
+        apply: suspend () -> T,
+    ): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            check(session.ownerId == scope.ownerId && session.localGeneration == scope.sessionEpoch)
+            check(scope.sessionEpoch == referenceSessionEpoch.value && verifiedLocalOwner() == scope.ownerId)
+            val key = referenceKey(scope.ownerId, sourceId, sourceUrl)
+            check(key == scope.storageKey && readLocalReference(key).generation == scope.referenceGeneration)
+            apply()
         }
     }
 

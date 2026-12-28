@@ -1,5 +1,7 @@
 # Native Miauboxd search pilot
 
+The following first section records the original #31 pilot; the **SDK integration candidate** section below describes its current consolidated implementation.
+
 Based on Miauyomi 2.0.6 (7f8418c149f5e93625f2bb02e96df2d418592df4).
 The native Komikku v1.14.2 search screen uses numeric TrackSearch objects;
 the Miauboxd #221 projection has string record IDs and no cover, personal
@@ -41,3 +43,33 @@ contract test, and a separately reviewed persistent confirmed UUID under a
 validated account/work/edition scope (never store the short-lived receipt).
 The #240 generation gate still returns 409 without authoritative proof. Do not
 display a fixture acknowledgement as a linked work or connect the outbox.
+
+## SDK integration candidate
+
+This consolidation includes #29's existing SQLite migration, queue and chapter
+completion hooks without rewriting the original PR. The app now uses the
+configured Conta Miau OAuth session and publishable key for fixed-origin,
+bounded, redirect-free calls to the exact #240 RPCs. The gate
+`MIAUYOMI_MIAUBOXD_MONITOR_ENABLED=true` is **OFF by default**; do not set it
+for public builds until the #240 server candidate is deployed, verified and
+the owner has enabled both consents in Miauboxd. No runtime endpoint is added.
+
+After explicit selection and confirmation, a fresh read proves the server UUID.
+The local account lock and database insert verify owner, source, work and
+favorite state. The historical queue columns `edition_key` and `consent_epoch`
+are local-only work hash and first enrollment generation; neither asserts
+remote edition/consent. Server retains its own epochs behind the UUID. A
+different existing link or locally suspended UUID is not silently replaced.
+Explicit unlink/relink awaits the server lifecycle contract; no old event is
+deleted or relinked. A local non-remote reference is not a confirmed link.
+
+The normal reader and explicit manual completion hooks queue the event in the
+same local transaction, only for a selected linked work. The persisted
+chapter key is SHA-256 over a JSON tuple of decimal source ID as text, work
+URL, and chapter URL; only the hash and bounded label go to the server.
+WorkManager delivers bounded pending events under a freshly verified owner
+session, acknowledges only an exact still-pending event on boolean success,
+and preserves retry identity. Revocation/409 suspends the link. No network
+call occurs inside the chapter database write transaction; no library scan,
+bulk backfill, secrets, telemetry or new endpoint. A physical account test
+and hosted consent gate remain required before activation.

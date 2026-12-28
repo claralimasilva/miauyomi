@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -23,15 +24,24 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.library.components.GlobalSearchItem
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchRequest
 import eu.kanade.tachiyomi.data.miau.boundedMiauboxdSearchPage
+import eu.kanade.tachiyomi.data.miau.miauboxdSourceSearchTitle
+import eu.kanade.tachiyomi.data.miau.uniqueMiauboxdFavoriteId
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
+import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
@@ -49,6 +59,44 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         var query by rememberSaveable { mutableStateOf(request.value) }
+        var directAttempted by rememberSaveable { mutableStateOf(false) }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val context = LocalContext.current
+
+        LaunchedEffect(request, lifecycle) {
+            // Each incoming screen may try once; restored manual search never
+            // unexpectedly opens a work on rotation. The exact query is local.
+            if (directAttempted) return@LaunchedEffect
+            val state = lifecycle.currentStateFlow.first {
+                it == Lifecycle.State.RESUMED || it == Lifecycle.State.DESTROYED
+            }
+            if (state != Lifecycle.State.RESUMED || navigator.lastItem !== this@MiauboxdSearchScreen) {
+                directAttempted = true
+                return@LaunchedEffect
+            }
+            val mangaId = try {
+                val database = Injekt.get<DatabaseHandler>()
+                val ids = database.awaitList {
+                    when (request) {
+                        is MiauboxdSearchRequest.Title ->
+                            mangasQueries.findUniqueMiauboxdFavoriteByTitle(request.value)
+                        is MiauboxdSearchRequest.CatalogId ->
+                            mangasQueries.findUniqueMiauboxdFavoriteByCatalogId(request.trackerId, request.remoteId)
+                    }
+                }
+                uniqueMiauboxdFavoriteId(ids)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            directAttempted = true
+            if (mangaId != null && navigator.lastItem === this@MiauboxdSearchScreen &&
+                lifecycle.currentState == Lifecycle.State.RESUMED
+            ) {
+                navigator.replace(MangaScreen(mangaId, localHandoff = true))
+            }
+        }
 
         Scaffold(
             topBar = { scrollBehavior ->
@@ -63,6 +111,10 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
                 modifier = Modifier.fillMaxSize().padding(padding),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (!directAttempted) {
+                    LoadingScreen()
+                    return@Column
+                }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -73,6 +125,23 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
 
                 val search = if (query == request.value) request else MiauboxdSearchRequest.title(query)
                 if (search != null) {
+                    // The exported entry handles untrusted Intents. Never
+                    // query external sources merely for receiving one. Use
+                    // the existing native, explicit global-search action.
+                    if (search is MiauboxdSearchRequest.Title) {
+                        GlobalSearchItem(
+                            searchQuery = search.value,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            onClick = {
+                                val allowed = lifecycle.currentState == Lifecycle.State.RESUMED &&
+                                    navigator.lastItem === this@MiauboxdSearchScreen &&
+                                    context.hasMiauboxdSearchAccess()
+                                miauboxdSourceSearchTitle(search, directAttempted, allowed)?.let { title ->
+                                    navigator.push(GlobalSearchScreen(title))
+                                }
+                            },
+                        )
+                    }
                     key(search) {
                         SearchResults(search)
                     }

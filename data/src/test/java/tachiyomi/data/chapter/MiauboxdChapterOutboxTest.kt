@@ -1,0 +1,655 @@
+package tachiyomi.data.chapter
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import tachiyomi.data.AndroidDatabaseHandler
+import tachiyomi.data.Chapters
+import tachiyomi.data.Database
+import tachiyomi.data.DateColumnAdapter
+import tachiyomi.data.History
+import tachiyomi.data.Mangas
+import tachiyomi.data.MemoColumnAdapter
+import tachiyomi.data.StringListColumnAdapter
+import tachiyomi.data.UpdateStrategyColumnAdapter
+import tachiyomi.domain.chapter.model.ChapterUpdate
+import java.nio.file.Path
+import java.sql.DriverManager
+import java.time.Instant
+import java.util.UUID
+
+// KMK -->
+class MiauboxdChapterOutboxTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `real local capture only queues explicitly bound work and preserves pending after pause`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            val handler = AndroidDatabaseHandler(driver.database(), driver)
+            val store = MiauboxdMonitorStore(handler)
+            var scheduled = false
+            runBlocking {
+                val workKey = "a".repeat(64)
+                assertFalse(store.bind(1, 9, "/work", OWNER, workKey, LINK))
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                assertFalse(store.bind(1, 8, "/work", "other", workKey, LINK))
+                val chapters = ChapterRepositoryImpl(handler, { block -> block(OWNER) }, { scheduled = true })
+                chapters.update(ChapterUpdate(4, read = true, userCompletedChapter = true))
+                assertFalse(scheduled)
+                chapters.update(ChapterUpdate(1, read = true, userCompletedChapter = true))
+                assertTrue(scheduled)
+                assertNull(store.next("other"))
+                val event = checkNotNull(store.next(OWNER))
+                assertEquals(LINK, event.linkId)
+                assertEquals(1L, event.consentEpoch)
+                assertEquals(workKey, event.editionKey)
+                assertEquals("Capítulo 3", event.chapterLabel)
+                val expected = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest("""["8","/work","/three"]""".encodeToByteArray()).toHexString()
+                assertEquals(expected, event.chapterKey)
+                store.suspendLink(event)
+                assertNull(store.next(OWNER))
+                assertFalse(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                assertTrue(checkNotNull(chapters.getChapterById(1)).read)
+            }
+        }
+        assertEquals(listOf(1L to 0L), retainedEvents())
+    }
+
+    @Test
+    fun `restart preserves completion order, stable IDs and local progress`() {
+        val sent = mutableListOf<MiauboxdChapterEvent>()
+        open(create = true).use { driver ->
+            driver.seed()
+            val db = driver.database()
+            runBlocking {
+                val chapters = fixtureRepository(db, driver)
+                // Complete a higher-numbered chapter before going back for a lower one.
+                chapters.update(ChapterUpdate(2, read = true, lastPageRead = 40, userCompletedChapter = true))
+                chapters.update(ChapterUpdate(1, read = true, lastPageRead = 20, userCompletedChapter = true))
+                // A read flag from a non-user origin must stay local.
+                chapters.update(ChapterUpdate(3, read = true))
+            }
+        }
+
+        open().use { driver ->
+            val db = driver.database()
+            val receive: (MiauboxdChapterEvent) -> Boolean = { sent.add(it) }
+            assertTrue(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, receive))
+            assertTrue(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, receive))
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, receive))
+            assertEquals(listOf("Capítulo 12.5", "Capítulo 3"), sent.map { it.chapterLabel })
+            assertEquals(2, sent.map { UUID.fromString(it.eventId) }.toSet().size)
+            assertTrue(sent.all { it.ownerId == OWNER && it.linkId == LINK && it.editionKey == EDITION })
+            assertTrue(sent.all { it.chapterKey.matches(Regex("[0-9a-f]{64}")) })
+            runBlocking {
+                val chapters = fixtureRepository(db, driver)
+                val advanced = checkNotNull(chapters.getChapterById(2))
+                assertTrue(advanced.read)
+                assertEquals(40L, advanced.lastPageRead)
+            }
+        }
+    }
+
+    @Test
+    fun `lost receipt retries the same event and a reread never queues it twice`() {
+        val receipts = mutableMapOf<String, MiauboxdChapterEvent>()
+        open(create = true).use { driver ->
+            driver.seed()
+            val db = driver.database()
+            runBlocking {
+                val chapters = fixtureRepository(db, driver)
+                chapters.update(ChapterUpdate(1, read = true, userCompletedChapter = true))
+                chapters.update(ChapterUpdate(2, read = true, userCompletedChapter = true))
+            }
+            assertFalse(
+                db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION) { event ->
+                    receipts[event.eventId] = event
+                    false // Receiver applied the event, but the receipt never arrived.
+                },
+            )
+        }
+
+        open().use { driver ->
+            val db = driver.database()
+            assertTrue(
+                db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION) { replay ->
+                    assertEquals(receipts.values.single(), replay)
+                    true
+                },
+            )
+            runBlocking {
+                val chapters = fixtureRepository(db, driver)
+                chapters.update(ChapterUpdate(1, read = false))
+                chapters.update(ChapterUpdate(1, read = true, userCompletedChapter = true))
+            }
+            assertTrue(
+                db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION) {
+                    assertEquals("Capítulo 12.5", it.chapterLabel)
+                    true
+                },
+            )
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, ::unexpectedDelivery))
+        }
+    }
+
+    @Test
+    fun `wrong account, edition or source cannot deliver or reuse events`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            val db = driver.database()
+            runBlocking {
+                val chapters = fixtureRepository(db, driver)
+                chapters.update(ChapterUpdate(1, read = true, userCompletedChapter = true))
+                // A different local work has no confirmed link.
+                chapters.update(ChapterUpdate(4, read = true, userCompletedChapter = true))
+            }
+            assertFalse(
+                db.deliverNextSyntheticMiauboxdEvent(
+                    { SESSION.copy(ownerId = "other") },
+                    LINK,
+                    EDITION,
+                    ::unexpectedDelivery,
+                ),
+            )
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, "deluxe", ::unexpectedDelivery))
+            driver.exec("UPDATE miauboxd_confirmed_link SET edition_key = 'deluxe'")
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, ::unexpectedDelivery))
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, "deluxe", ::unexpectedDelivery))
+            driver.exec("UPDATE miauboxd_confirmed_link SET edition_key = '$EDITION'")
+            driver.exec("UPDATE mangas SET source = 9 WHERE _id = 1")
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, ::unexpectedDelivery))
+            driver.exec("UPDATE mangas SET source = 8 WHERE _id = 1")
+            assertTrue(
+                db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION) {
+                    assertEquals("Capítulo 3", it.chapterLabel)
+                    true
+                },
+            )
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, ::unexpectedDelivery))
+        }
+    }
+
+    @Test
+    fun `revocation survives restart and preserves pending events and progress`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            val db = driver.database()
+            runBlocking {
+                val chapters = fixtureRepository(db, driver)
+                chapters.update(ChapterUpdate(1, read = true, lastPageRead = 19, userCompletedChapter = true))
+                db.miauboxd_chapter_outboxQueries.revoke(OWNER, LINK, EDITION, SESSION.consentEpoch)
+                chapters.update(ChapterUpdate(2, read = true, lastPageRead = 23, userCompletedChapter = true))
+            }
+        }
+
+        open().use { driver ->
+            val db = driver.database()
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, ::unexpectedDelivery))
+            runBlocking {
+                val chapters = fixtureRepository(db, driver)
+                val earlier = checkNotNull(chapters.getChapterById(1))
+                val later = checkNotNull(chapters.getChapterById(2))
+                assertTrue(earlier.read && later.read)
+                assertEquals(19L, earlier.lastPageRead)
+                assertEquals(23L, later.lastPageRead)
+            }
+            // Re-authorization advances the fixture epoch. Old pending rows stay
+            // retained but require explicit reconciliation rather than replay.
+            driver.exec("UPDATE miauboxd_confirmed_link SET revoked = 0, consent_epoch = 2 WHERE link_id = '$LINK'")
+            val newSession = SESSION.copy(consentEpoch = 2, sessionId = "new-session")
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, ::unexpectedDelivery))
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ newSession }, LINK, EDITION, ::unexpectedDelivery))
+            runBlocking {
+                // Old session cannot queue this completion even after re-enable.
+                fixtureRepository(db, driver).update(ChapterUpdate(3, read = true, userCompletedChapter = true))
+                assertTrue(checkNotNull(fixtureRepository(db, driver).getChapterById(3)).read)
+                assertEquals(listOf(1L to 0L), retainedEvents())
+                val chapters = fixtureRepository(db, driver) { newSession }
+                chapters.update(ChapterUpdate(3, read = false))
+                chapters.update(ChapterUpdate(3, read = true, userCompletedChapter = true))
+            }
+            assertTrue(
+                db.deliverNextSyntheticMiauboxdEvent({ newSession }, LINK, EDITION) {
+                    assertEquals("Outro capítulo", it.chapterLabel)
+                    assertEquals(2L, it.consentEpoch)
+                    true
+                },
+            )
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ newSession }, LINK, EDITION, ::unexpectedDelivery))
+            val retained = retainedEvents()
+            assertEquals(listOf(1L to 0L, 2L to 1L), retained)
+        }
+    }
+
+    @Test
+    fun `migration 51 creates empty gated tables and preserves existing local reading`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            val before = driver.database()
+            runBlocking {
+                ChapterRepositoryImpl(AndroidDatabaseHandler(before, driver))
+                    .update(ChapterUpdate(1, read = true, lastPageRead = 17))
+            }
+            // Synthetic predecessor: remove only migration 51's two new tables.
+            // Existing app data is left intact; run the real generated migration.
+            driver.exec("DROP TABLE miauboxd_chapter_event")
+            driver.exec("DROP TABLE miauboxd_confirmed_link")
+            Database.Schema.migrate(driver, 51, 52)
+            val after = driver.database()
+            runBlocking {
+                val normal = ChapterRepositoryImpl(AndroidDatabaseHandler(after, driver))
+                val old = checkNotNull(normal.getChapterById(1))
+                assertTrue(old.read)
+                assertEquals(17L, old.lastPageRead)
+                normal.update(ChapterUpdate(2, read = true, lastPageRead = 18, userCompletedChapter = true))
+                assertTrue(checkNotNull(normal.getChapterById(2)).read)
+            }
+            assertTrue(retainedEvents().isEmpty())
+            assertFalse(after.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, ::unexpectedDelivery))
+        }
+    }
+
+    @Test
+    fun `default constructor logout and switched owner never capture completion`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            val db = driver.database()
+            var current: MiauboxdFixtureSession? = null
+            runBlocking {
+                val normal = ChapterRepositoryImpl(AndroidDatabaseHandler(db, driver))
+                normal.update(ChapterUpdate(1, read = true, lastPageRead = 7, userCompletedChapter = true))
+                val fixture = fixtureRepository(db, driver) { current }
+                fixture.update(ChapterUpdate(2, read = true, lastPageRead = 8, userCompletedChapter = true))
+                current = SESSION.copy(ownerId = "another-owner")
+                fixture.update(ChapterUpdate(3, read = true, lastPageRead = 9, userCompletedChapter = true))
+                assertTrue(checkNotNull(normal.getChapterById(1)).read)
+                assertTrue(checkNotNull(normal.getChapterById(2)).read)
+                assertTrue(checkNotNull(normal.getChapterById(3)).read)
+            }
+            assertTrue(retainedEvents().isEmpty())
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, ::unexpectedDelivery))
+        }
+    }
+
+    @Test
+    fun `session changes before or during receipt leave original event pending`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            val db = driver.database()
+            runBlocking {
+                fixtureRepository(db, driver).update(ChapterUpdate(1, read = true, userCompletedChapter = true))
+            }
+            var current: MiauboxdFixtureSession? = null
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ current }, LINK, EDITION, ::unexpectedDelivery))
+            current = SESSION.copy(ownerId = "another-owner")
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ current }, LINK, EDITION, ::unexpectedDelivery))
+            current = SESSION
+            assertFalse(
+                db.deliverNextSyntheticMiauboxdEvent({ current }, LINK, EDITION) {
+                    current = SESSION.copy(sessionId = "changed-session")
+                    true
+                },
+            )
+            assertEquals(listOf(1L to 0L), retainedEvents())
+            current = SESSION
+            assertTrue(db.deliverNextSyntheticMiauboxdEvent({ current }, LINK, EDITION) { true })
+            assertEquals(listOf(1L to 1L), retainedEvents())
+        }
+    }
+
+    @Test
+    fun `wire fixture uses explicit receipt selection and exact chapter replay`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            val db = driver.database()
+            val scope = WireFixtureScope(SESSION, EDITION, 11, 12, 13)
+            var current: WireFixtureScope? = scope
+            val workKey = "a".repeat(64)
+            val receipt = "b".repeat(64)
+            val calls = mutableListOf<String>()
+            val applied = linkedMapOf<Pair<String, String>, String>()
+            var loseReceipt = true
+            var mutateAfterCommit: WireFixtureScope? = null
+            val adapter = WireFixtureAdapter(scope, { current }) { route, body ->
+                calls.add(route)
+                when (route) {
+                    "miauboxd_miauyomi_match_v2" -> {
+                        assertEquals(
+                            wire(
+                                "p_work_key" to JsonPrimitive(workKey),
+                                "p_title" to JsonPrimitive("Fixture"),
+                                "p_limit" to JsonPrimitive(5),
+                            ),
+                            body,
+                        )
+                        JsonArray(
+                            listOf(
+                                wire(
+                                    "record_id" to JsonPrimitive("record"),
+                                    "more_candidates" to JsonPrimitive(false),
+                                    "selection_receipt" to JsonPrimitive(receipt),
+                                    "receipt_expires_at" to JsonPrimitive("1970-01-01T00:05:00Z"),
+                                ),
+                            ),
+                        )
+                    }
+                    "miauboxd_miauyomi_confirm_link_v2" -> {
+                        assertEquals(
+                            wire("p_receipt" to JsonPrimitive(receipt), "p_work_key" to JsonPrimitive(workKey)),
+                            body,
+                        )
+                        JsonPrimitive(LINK)
+                    }
+                    "miauboxd_miauyomi_record_chapter_v1" -> {
+                        assertEquals(setOf("p_link_id", "p_chapter_key", "p_chapter_label"), body.keys)
+                        val key = body.string("p_chapter_key")!!
+                        assertTrue(key.matches(Regex("[0-9a-f]{64}")))
+                        val label = body.string("p_chapter_label")!!
+                        val linkId = body.string("p_link_id")!!
+                        assertEquals(LINK, linkId)
+                        applied.putIfAbsent(linkId to key, label)
+                        if (loseReceipt) {
+                            loseReceipt = false
+                            null
+                        } else {
+                            mutateAfterCommit?.let { current = it }
+                            JsonPrimitive(true)
+                        }
+                    }
+                    "miauboxd_miauyomi_read_link_v1" -> {
+                        assertEquals(wire("p_link_id" to JsonPrimitive(LINK)), body)
+                        wire("linked_chapter_reads" to JsonPrimitive(applied.size))
+                    }
+                    else -> error("Unexpected synthetic route")
+                }
+            }
+
+            assertFalse(adapter.confirm("record", 0))
+            assertEquals(emptyList<String>(), calls)
+            assertEquals(listOf("record"), adapter.match(workKey, "Fixture", 0))
+            assertFalse(adapter.confirm("wrong record", 0))
+            assertTrue(adapter.confirm("record", 0))
+            assertEquals(
+                listOf("miauboxd_miauyomi_match_v2", "miauboxd_miauyomi_confirm_link_v2"),
+                calls,
+            )
+            runBlocking {
+                fixtureRepository(db, driver).update(ChapterUpdate(1, read = true, userCompletedChapter = true))
+            }
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, adapter::receive))
+            assertEquals(listOf(1L to 0L), retainedEvents())
+            assertEquals(1, applied.size)
+            assertTrue(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, adapter::receive))
+            assertEquals(listOf(1L to 1L), retainedEvents())
+            assertEquals(1, applied.size)
+            assertEquals(1, checkNotNull(adapter.readLinkedCount()))
+
+            runBlocking {
+                fixtureRepository(db, driver).update(ChapterUpdate(2, read = true, userCompletedChapter = true))
+            }
+            val before = calls.size
+            for (changed in listOf(
+                scope.copy(session = SESSION.copy(ownerId = "another-owner")),
+                scope.copy(session = SESSION.copy(sessionId = "another-session")),
+                scope.copy(matchEpoch = 14),
+                scope.copy(progressEpoch = 15),
+                scope.copy(editionGeneration = 16),
+                scope.copy(editionKey = "another-edition"),
+                null,
+            )) {
+                current = changed
+                assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, adapter::receive))
+                assertNull(adapter.readLinkedCount())
+            }
+            assertEquals(before, calls.size)
+            // Only this in-memory fixture restores its original authority. A real
+            // revoked epoch cannot be restored. A late reply must still be ignored.
+            current = scope
+            mutateAfterCommit = scope.copy(progressEpoch = 17)
+            assertFalse(db.deliverNextSyntheticMiauboxdEvent({ SESSION }, LINK, EDITION, adapter::receive))
+            assertEquals(listOf(1L to 1L, 1L to 0L), retainedEvents())
+            assertEquals(2, applied.size)
+            assertNull(adapter.readLinkedCount())
+        }
+    }
+
+    @Test
+    fun `selection fixture fails closed on missing authority, truncation and expired receipt`() {
+        val scope = WireFixtureScope(SESSION, EDITION, 11, 12, 13)
+        var current: WireFixtureScope? = null
+        var truncated = false
+        var calls = 0
+        val adapter = WireFixtureAdapter(scope, { current }) { route, _ ->
+            calls++
+            check(route == "miauboxd_miauyomi_match_v2")
+            JsonArray(
+                listOf(
+                    wire(
+                        "record_id" to JsonPrimitive("record"),
+                        "more_candidates" to JsonPrimitive(truncated),
+                        "selection_receipt" to JsonPrimitive("b".repeat(64)),
+                        "receipt_expires_at" to JsonPrimitive("1970-01-01T00:05:00Z"),
+                    ),
+                ),
+            )
+        }
+        val key = "a".repeat(64)
+        assertTrue(adapter.match(key, "Fixture", 0).isEmpty())
+        assertEquals(0, calls)
+        current = scope
+        truncated = true
+        assertTrue(adapter.match(key, "Fixture", 0).isEmpty())
+        assertFalse(adapter.confirm("record", 0))
+        truncated = false
+        assertTrue(adapter.match(key, "Fixture", 300).isEmpty())
+        assertEquals(listOf("record"), adapter.match(key, "Fixture", 0))
+        assertFalse(adapter.confirm("record", 300))
+        current = scope.copy(matchEpoch = 14)
+        assertFalse(adapter.confirm("record", 0))
+        assertEquals(3, calls)
+    }
+
+    private fun fixtureRepository(
+        db: Database,
+        driver: JdbcSqliteDriver,
+        session: () -> MiauboxdFixtureSession? = { SESSION },
+    ) = ChapterRepositoryImpl(AndroidDatabaseHandler(db, driver), session)
+
+    private fun retainedEvents(): List<Pair<Long, Long>> =
+        DriverManager.getConnection("jdbc:sqlite:${directory.resolve("outbox.db")}").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(
+                    "SELECT consent_epoch, acknowledged FROM miauboxd_chapter_event ORDER BY sequence",
+                ).use { rows ->
+                    buildList {
+                        while (rows.next()) add(rows.getLong(1) to rows.getLong(2))
+                    }
+                }
+            }
+        }
+
+    private fun unexpectedDelivery(event: MiauboxdChapterEvent): Nothing =
+        error("Synthetic delivery should have been blocked for ${event.eventId}")
+
+    private fun open(create: Boolean = false): JdbcSqliteDriver =
+        JdbcSqliteDriver("jdbc:sqlite:${directory.resolve("outbox.db")}").also {
+            if (create) Database.Schema.create(it)
+        }
+
+    private fun JdbcSqliteDriver.database() = Database(
+        driver = this,
+        historyAdapter = History.Adapter(last_readAdapter = DateColumnAdapter),
+        mangasAdapter = Mangas.Adapter(
+            genreAdapter = StringListColumnAdapter,
+            update_strategyAdapter = UpdateStrategyColumnAdapter,
+            memoAdapter = MemoColumnAdapter,
+        ),
+        chaptersAdapter = Chapters.Adapter(memoAdapter = MemoColumnAdapter),
+    )
+
+    private fun JdbcSqliteDriver.seed() {
+        exec(
+            """
+            INSERT INTO mangas(_id, source, url, title, status, favorite, initialized, viewer, chapter_flags,
+                cover_last_modified, date_added)
+            VALUES (1, 8, '/work', 'Fixture', 0, 1, 1, 0, 0, 0, 0),
+                   (2, 9, '/work', 'Different work', 0, 1, 1, 0, 0, 0, 0)
+            """.trimIndent(),
+        )
+        exec(
+            """
+            INSERT INTO chapters(_id, manga_id, url, name, read, bookmark, last_page_read, chapter_number,
+                source_order, date_fetch, date_upload)
+            VALUES (1, 1, '/three', 'Capítulo 3', 0, 0, 0, 3, 1, 0, 0),
+                   (2, 1, '/twelve', 'Capítulo 12.5', 0, 0, 0, 12.5, 2, 0, 0),
+                   (3, 1, '/other', 'Outro capítulo', 0, 0, 0, 15, 3, 0, 0),
+                   (4, 2, '/three', 'Capítulo 3', 0, 0, 0, 3, 1, 0, 0)
+            """.trimIndent(),
+        )
+        exec(
+            """
+            INSERT INTO miauboxd_confirmed_link(manga_id, source_id, work_locator, owner_id, link_id, edition_key, consent_epoch)
+            VALUES (1, 8, '/work', '$OWNER', '$LINK', '$EDITION', 1)
+            """.trimIndent(),
+        )
+    }
+
+    private fun JdbcSqliteDriver.exec(sql: String) {
+        execute(null, sql, 0)
+    }
+
+    private companion object {
+        const val OWNER = "10000000-0000-4000-8000-000000000001"
+        const val LINK = "30000000-0000-4000-8000-000000000001"
+        const val EDITION = "fixture-edition"
+        val SESSION = MiauboxdFixtureSession(OWNER, "fixture-session", 1)
+    }
+}
+// KMK <--
+
+/**
+ * Out-of-band authority supplied ONLY by this fixture. The real #240 wire
+ * returns a receipt, UUID, Boolean and projection, not both consent epochs
+ * or an edition generation. Never derive these fields from a receipt, title,
+ * chapter count or account token. No production instance or persisted proof.
+ */
+private data class WireFixtureScope(
+    val session: MiauboxdFixtureSession,
+    val editionKey: String,
+    val matchEpoch: Long,
+    val progressEpoch: Long,
+    val editionGeneration: Long,
+)
+
+private fun wire(vararg fields: Pair<String, JsonElement>): JsonObject = JsonObject(mapOf(*fields))
+
+private fun JsonObject.string(key: String): String? =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+private class WireFixtureAdapter(
+    private val scope: WireFixtureScope,
+    private val current: () -> WireFixtureScope?,
+    private val rpc: (String, JsonObject) -> JsonElement?,
+) {
+    private data class Selection(val recordId: String, val receipt: String, val expiry: Long)
+
+    private var selection = emptyList<Selection>()
+    private var workKey: String? = null
+    private var linkId: String? = null
+
+    private fun valid() =
+        current() == scope && scope.matchEpoch > 0 && scope.progressEpoch > 0 &&
+            scope.editionGeneration > 0 && scope.session.consentEpoch > 0
+
+    private fun call(route: String, body: JsonObject): JsonElement? {
+        if (!valid()) return null
+        val reply = rpc(route, body)
+        return reply.takeIf { valid() }
+    }
+
+    fun match(key: String, title: String, now: Long): List<String> {
+        selection = emptyList()
+        workKey = null
+        linkId = null
+        if (!key.matches(Regex("[0-9a-f]{64}")) || title.length !in 3..256) return emptyList()
+        val rows = call(
+            "miauboxd_miauyomi_match_v2",
+            wire("p_work_key" to JsonPrimitive(key), "p_title" to JsonPrimitive(title), "p_limit" to JsonPrimitive(5)),
+        ) as? JsonArray ?: return emptyList()
+        if (rows.size > 5) return emptyList()
+        val candidates = rows.map { row ->
+            val candidate = row as? JsonObject ?: return emptyList()
+            if ((candidate["more_candidates"] as? JsonPrimitive)?.booleanOrNull != false) return emptyList()
+            val recordId = candidate.string("record_id")?.takeIf { it.isNotBlank() } ?: return emptyList()
+            val receipt = candidate.string("selection_receipt")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                ?: return emptyList()
+            val expiresAt = candidate.string("receipt_expires_at") ?: return emptyList()
+            val expiry = runCatching { Instant.parse(expiresAt).epochSecond }.getOrNull() ?: return emptyList()
+            if (expiry <= now || expiry - now > 300) return emptyList()
+            Selection(recordId, receipt, expiry)
+        }
+        if (candidates.map { it.recordId }.toSet().size != candidates.size) return emptyList()
+        workKey = key
+        selection = candidates
+        return candidates.map { it.recordId }
+    }
+
+    fun confirm(recordId: String, now: Long): Boolean {
+        val chosen = selection.singleOrNull { it.recordId == recordId && it.expiry > now } ?: return false
+        val key = workKey ?: return false
+        val reply = call(
+            "miauboxd_miauyomi_confirm_link_v2",
+            wire("p_receipt" to JsonPrimitive(chosen.receipt), "p_work_key" to JsonPrimitive(key)),
+        ) as? JsonPrimitive ?: return false
+        val confirmed = reply.takeIf { it.isString }?.contentOrNull ?: return false
+        if (runCatching { UUID.fromString(confirmed).toString() }.getOrNull() != confirmed) return false
+        linkId = confirmed
+        selection = emptyList()
+        workKey = null
+        return true
+    }
+
+    fun receive(event: MiauboxdChapterEvent): Boolean {
+        if (event.ownerId != scope.session.ownerId || event.consentEpoch != scope.session.consentEpoch ||
+            event.linkId != linkId || event.editionKey != scope.editionKey ||
+            !event.chapterKey.matches(Regex("[0-9a-f]{64}"))
+        ) {
+            return false
+        }
+        val reply = call(
+            "miauboxd_miauyomi_record_chapter_v1",
+            wire(
+                "p_link_id" to JsonPrimitive(event.linkId),
+                "p_chapter_key" to JsonPrimitive(event.chapterKey),
+                "p_chapter_label" to JsonPrimitive(event.chapterLabel),
+            ),
+        ) as? JsonPrimitive
+        return reply != null && !reply.isString && reply.booleanOrNull == true
+    }
+
+    fun readLinkedCount(): Int? {
+        val confirmed = linkId ?: return null
+        val reply = call(
+            "miauboxd_miauyomi_read_link_v1",
+            wire("p_link_id" to JsonPrimitive(confirmed)),
+        ) as? JsonObject ?: return null
+        val count = reply["linked_chapter_reads"] as? JsonPrimitive ?: return null
+        return count.takeUnless { it.isString }?.contentOrNull?.toIntOrNull()?.takeIf { it in 0..100000 }
+    }
+}

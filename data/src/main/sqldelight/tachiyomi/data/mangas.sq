@@ -323,4 +323,28 @@ JOIN mangas ON mangas._id = manga_sync.manga_id
 WHERE mangas.favorite = 1 AND manga_sync.sync_id = :trackerId AND manga_sync.remote_id = :remoteId
 ORDER BY lower(mangas.title), mangas._id
 LIMIT 51;
+-- Exact local navigation only: never reuse the substring search results.
+-- SQLite lower() folds ASCII alone; other scripts must match literally.
+-- Two rows prove ambiguity without transferring a library snapshot.
+findUniqueMiauboxdFavoriteByTitle:
+SELECT _id
+FROM mangas
+WHERE favorite = 1 AND lower(trim(title)) = lower(trim(CAST(:query AS TEXT)))
+ORDER BY _id
+LIMIT 2;
+
+findUniqueMiauboxdFavoriteByCatalogId:
+SELECT DISTINCT mangas._id
+FROM manga_sync
+JOIN mangas ON mangas._id = manga_sync.manga_id
+WHERE mangas.favorite = 1 AND manga_sync.sync_id = :trackerId AND manga_sync.remote_id = :remoteId
+AND NOT EXISTS (
+    SELECT 1 FROM manga_sync AS matching
+    JOIN manga_sync AS conflicting ON conflicting.manga_id = matching.manga_id
+    JOIN mangas AS matched ON matched._id = matching.manga_id
+    WHERE matched.favorite = 1 AND matching.sync_id = :trackerId AND matching.remote_id = :remoteId
+    AND conflicting.sync_id = :trackerId AND conflicting.remote_id <> :remoteId
+)
+ORDER BY mangas._id
+LIMIT 2;
 -- KMK <--

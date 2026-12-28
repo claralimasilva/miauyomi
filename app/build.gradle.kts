@@ -46,8 +46,8 @@ android {
         // Manga Swipe fork: use an independent install identity.
         applicationId = "app.clarals.mangaswipe"
 
-        versionCode = 89
-        versionName = "2.0.6"
+        versionCode = 91
+        versionName = "2.0.8"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
@@ -56,6 +56,14 @@ android {
         // Personal fork: never query Komikku's release feed.
         buildConfigField("boolean", "UPDATER_ENABLED", "false")
         buildConfigField("String", "MIAUYOMI_UPDATES_CLIENT_ID", "\"$miauyomiUpdatesClientId\"")
+
+        // OFF until the reviewed backend and real consent verification.
+        buildConfigField(
+            "boolean",
+            "MIAUBOXD_MONITOR_ENABLED",
+            providers.environmentVariable("MIAUYOMI_MIAUBOXD_MONITOR_ENABLED").orElse("false").get()
+                .also { require(it == "true" || it == "false") },
+        )
 
         miauAccountBuildConfig.forEach { (key, value) ->
             buildConfigField("String", key, "\"$value\"")

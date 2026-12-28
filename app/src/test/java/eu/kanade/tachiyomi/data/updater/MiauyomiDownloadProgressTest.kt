@@ -21,21 +21,45 @@ class MiauyomiDownloadProgressTest {
         copyMiauyomiVerifiedBytes(ByteArrayInputStream(bytes), output, length, digest, length) { updates.add(it) }
         output.toByteArray().contentEquals(bytes) shouldBe true
         updates shouldBe listOf(
-            MiauyomiDownloadProgress.Transfer(0),
-            MiauyomiDownloadProgress.Transfer(50),
-            MiauyomiDownloadProgress.Transfer(100),
+            MiauyomiDownloadProgress.Transfer(0, length),
+            MiauyomiDownloadProgress.Transfer(length / 2, length),
+            MiauyomiDownloadProgress.Transfer(length, length),
         )
     }
 
     @Test
-    fun `missing or inconsistent HTTP total stays indeterminate without skipping integrity`(): Unit = runBlocking {
-        for (declared in listOf(-1L, 0L, length + 1)) {
+    fun `missing HTTP total uses validated asset size for actual percentage`(): Unit = runBlocking {
+        for (declared in listOf(-1L, 0L)) {
             val output = ByteArrayOutputStream()
             val updates = mutableListOf<MiauyomiDownloadProgress>()
             copyMiauyomiVerifiedBytes(ByteArrayInputStream(bytes), output, length, digest, declared) { updates.add(it) }
             output.toByteArray().contentEquals(bytes) shouldBe true
-            updates shouldBe listOf(MiauyomiDownloadProgress.Transfer(null))
+            updates shouldBe listOf(
+                MiauyomiDownloadProgress.Transfer(0, length),
+                MiauyomiDownloadProgress.Transfer(length / 2, length),
+                MiauyomiDownloadProgress.Transfer(length, length),
+            )
+            updates.map { (it as MiauyomiDownloadProgress.Transfer).percent } shouldBe listOf(0, 50, 100)
         }
+    }
+
+    @Test
+    fun `contradictory HTTP total reports real bytes and stays indeterminate`(): Unit = runBlocking {
+        val large = ByteArray(640 * 1024) { (it % 251).toByte() }
+        val expected = large.size.toLong()
+        val hash = MessageDigest.getInstance("SHA-256").digest(large)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val output = ByteArrayOutputStream()
+        val updates = mutableListOf<MiauyomiDownloadProgress>()
+        copyMiauyomiVerifiedBytes(ByteArrayInputStream(large), output, expected, hash, expected + 1) { updates.add(it) }
+        output.toByteArray().contentEquals(large) shouldBe true
+        updates shouldBe listOf(
+            MiauyomiDownloadProgress.Transfer(0, null),
+            MiauyomiDownloadProgress.Transfer(256L * 1024, null),
+            MiauyomiDownloadProgress.Transfer(512L * 1024, null),
+            MiauyomiDownloadProgress.Transfer(expected, null),
+        )
+        updates.map { (it as MiauyomiDownloadProgress.Transfer).percent } shouldBe listOf(null, null, null, null)
     }
 
     @Test
@@ -62,8 +86,8 @@ class MiauyomiDownloadProgressTest {
     fun `cancel during transfer propagates and does not copy remaining bytes`(): Unit = runBlocking {
         val output = ByteArrayOutputStream()
         val result = runCatching {
-            copyMiauyomiVerifiedBytes(ByteArrayInputStream(bytes), output, length, digest, length) {
-                if (it == MiauyomiDownloadProgress.Transfer(50)) throw CancellationException("fixture cancellation")
+            copyMiauyomiVerifiedBytes(ByteArrayInputStream(bytes), output, length, digest, -1) {
+                if (it == MiauyomiDownloadProgress.Transfer(length / 2, length)) throw CancellationException("fixture cancellation")
             }
         }
         (result.exceptionOrNull() is CancellationException) shouldBe true

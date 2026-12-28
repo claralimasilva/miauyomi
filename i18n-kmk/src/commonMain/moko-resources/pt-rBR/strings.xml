@@ -262,4 +262,6 @@
     <string name="miauboxd_remote_search_invalidated">A conta ou obra mudou. Reabra esta tela.</string>
     <string name="miauboxd_remote_search_not_linked">Confirmação apenas de teste. Nenhum vínculo remoto salvo.</string>
     <string name="miauboxd_remote_search_fallback">Buscar ou criar no Miauboxd</string>
+    <string name="miauboxd_remote_link_confirmed">Vínculo Miauboxd confirmado</string>
+    <string name="miauboxd_remote_chapters_received">Capítulos enviados pelo Miauyomi</string>
 </resources>

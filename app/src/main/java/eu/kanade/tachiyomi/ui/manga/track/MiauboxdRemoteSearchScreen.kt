@@ -44,7 +44,13 @@ import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.data.miau.AuthenticatedMiauboxdMonitorTransport
 import eu.kanade.tachiyomi.data.miau.MiauAccount
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
+import eu.kanade.tachiyomi.data.miau.UnavailableMiauboxdSearchTransport
+import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.chapter.MiauboxdMonitorStore
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLookupQuery
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchCoordinator
@@ -90,7 +96,15 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                     binding == null -> Text(stringResource(KMR.strings.miauboxd_reference_sign_in))
                     else -> {
                         val controller = remember(binding) {
-                            MiauboxdSearchCoordinator(binding.scope) {
+                            val transport = if (MiauboxdMonitorGate.enabled) {
+                                AuthenticatedMiauboxdMonitorTransport(
+                                    account, MiauboxdMonitorStore(Injekt.get<DatabaseHandler>()),
+                                    mangaId, binding.sourceId, binding.sourceUrl,
+                                )
+                            } else {
+                                UnavailableMiauboxdSearchTransport
+                            }
+                            MiauboxdSearchCoordinator(binding.scope, transport) {
                                 bindSearch(account, mangaId) == binding &&
                                     account.miauboxdSessionChanges.value == epoch &&
                                     account.miauboxdReferenceChanges.value == revision
@@ -102,6 +116,10 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                         RemoteSearchContent(
                             title = binding.title,
                             controller = controller,
+                            onLinked = {
+                                runCatching { MiauboxdMonitorJob.schedule(context) }
+                                navigator.pop()
+                            },
                             onFallback = {
                                 if (bindSearch(account, mangaId) != binding ||
                                     account.miauboxdSessionChanges.value != epoch ||
@@ -120,7 +138,7 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
     }
 }
 
-private data class BoundSearch(val scope: MiauboxdSearchScope, val title: String)
+private data class BoundSearch(val scope: MiauboxdSearchScope, val title: String, val sourceId: Long, val sourceUrl: String)
 
 private suspend fun bindSearch(account: MiauAccount, mangaId: Long): BoundSearch? = withIOContext {
     val manga = Injekt.get<GetManga>().await(mangaId)?.takeIf { it.favorite } ?: return@withIOContext null
@@ -132,6 +150,8 @@ private suspend fun bindSearch(account: MiauAccount, mangaId: Long): BoundSearch
     BoundSearch(
         scope = MiauboxdSearchScope(selection.ownerId, selection.storageKey, selection.sessionEpoch, selection.generation, key),
         title = manga.title,
+        sourceId = manga.source,
+        sourceUrl = manga.url,
     )
 }
 
@@ -164,6 +184,7 @@ private fun RemoteSearchContent(
     title: String,
     controller: MiauboxdSearchCoordinator,
     onFallback: suspend () -> Boolean,
+    onLinked: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     var query by remember(title) { mutableStateOf(title) }
@@ -244,6 +265,7 @@ private fun RemoteSearchContent(
                 MiauboxdSearchState.Failed -> Text(stringResource(KMR.strings.miauboxd_remote_search_failed))
                 MiauboxdSearchState.Invalidated -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalidated))
                 MiauboxdSearchState.FixtureAcknowledged -> Text(stringResource(KMR.strings.miauboxd_remote_search_not_linked))
+                MiauboxdSearchState.Linked -> Button(onClick = onLinked) { Text(stringResource(KMR.strings.miauboxd_remote_link_confirmed)) }
                 is MiauboxdSearchState.Results -> Unit
             }
         }

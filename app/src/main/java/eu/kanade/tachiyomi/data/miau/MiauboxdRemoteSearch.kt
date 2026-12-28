@@ -112,6 +112,7 @@ internal sealed interface MiauboxdSearchState {
 
     // Test transport acknowledgement is not a persisted remote link.
     data object FixtureAcknowledged : MiauboxdSearchState
+    data object Linked : MiauboxdSearchState
 }
 
 /** Main-context coordinator; each UI action replaces the previous generation. */
@@ -234,6 +235,10 @@ internal class MiauboxdSearchCoordinator(
                     receipts = emptyMap()
                     // Still fixture-only: never persist/display a real link.
                     MiauboxdSearchState.FixtureAcknowledged
+                }
+                MiauboxdConfirmResult.Confirmed -> {
+                    receipts = emptyMap()
+                    MiauboxdSearchState.Linked
                 }
                 MiauboxdConfirmResult.Retryable -> {
                     if (receipt.validAt(now(), scope)) {
