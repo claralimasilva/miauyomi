@@ -16,7 +16,7 @@ SITE = {
     "fonts/Quicksand-OFL.txt": "eb6ab40b7533c7f269f3d8c151e6259cf6b8aab8",
     "fonts/Quicksand.ttf": "2a7ecea786b3b4f75108427c053fab41403cbbe3",
     "icons/yomi-app.webp": "a7b40170884a955b32a2ae68c870a6c49feb2de7",
-    "index.html": "4d3f9905a94e835ca695d98957da8223a97e3dd0",
+    "index.html": "11d579e3b1f6562fbe36fbaaeb7b6fbda80d1927",
     "release.js": "2ddbf6ca7ce28d9ad58fc477ce1b1fd54b91b616",
     "style.css": "491352ef78c47fda17e27983175f46c4c66512ce",
     "vercel.json": "b1329518543f7e88ca1443dbf63c401f37ef3cb3",

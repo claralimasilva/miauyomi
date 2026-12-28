@@ -1,7 +1,7 @@
 # Pacote do gateway Miauyomi para a Vercel
 
 O pacote usa o projeto existente `miauyomi` (Framework Preset Other). A origem
-conferida foi o deploy READY `dpl_FtoJzUjmT65TnD53YxtWQYiVWz6M`. Preserve esse
+conferida foi o deploy READY `dpl_3C63NCckPWA9D1fDqu7g6s7nctXr`. Preserve esse
 deploy como referência de rollback. O empacotador recebe a pasta `src/` da
 exportação autorizada dos arquivos originais desse deploy e verifica os nove
 UIDs de conteúdo retornados pela Vercel. Diretórios extras com arquivos,
