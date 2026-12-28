@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,6 +31,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.miau.MiauboxdLinkProjection
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -45,13 +48,31 @@ internal fun MiauboxdLogoIcon() {
     )
 }
 
-/** A local-only reference, with the same visual structure as TrackInfoItem. */
+/** A native add-tracking entry or a managed reference/link, like TrackInfoItem. */
 @Composable
 internal fun MiauboxdMonitorCard(
     title: String,
     localLinked: Boolean,
     onManage: () -> Unit,
+    remote: MiauboxdLinkProjection? = null,
+    onSearch: (() -> Unit)? = null,
 ) {
+    if (onSearch != null && remote == null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MiauboxdLogoIcon()
+            TextButton(
+                onClick = onSearch,
+                modifier = Modifier.padding(start = 16.dp).weight(1f),
+            ) {
+                Text(stringResource(MR.strings.add_tracking))
+            }
+            VerticalDivider()
+            IconButton(onClick = onManage) {
+                Icon(Icons.Filled.MoreVert, stringResource(KMR.strings.miauboxd_reference_manage))
+            }
+        }
+        return
+    }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             MiauboxdLogoIcon()
@@ -62,7 +83,7 @@ internal fun MiauboxdMonitorCard(
                     .padding(start = 16.dp),
             ) {
                 Text(
-                    text = title,
+                    text = remote?.title ?: title,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium,
@@ -86,26 +107,39 @@ internal fun MiauboxdMonitorCard(
         ) {
             Text(
                 text = stringResource(
-                    if (localLinked) KMR.strings.miauboxd_reference_linked else KMR.strings.miauboxd_reference_unlinked,
+                    when {
+                        remote != null -> KMR.strings.miauboxd_remote_link_confirmed
+                        localLinked -> KMR.strings.miauboxd_reference_linked
+                        else -> KMR.strings.miauboxd_reference_unlinked
+                    },
                 ),
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )
-            Text(
-                text = stringResource(KMR.strings.miauboxd_reference_remote_pending),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
-            )
+            if (remote == null) {
+                Text(
+                    text = stringResource(if (MiauboxdMonitorGate.enabled) KMR.strings.miauboxd_remote_search_unavailable else KMR.strings.miauboxd_reference_remote_pending),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
             HorizontalDivider()
             Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                 RemoteUnavailableField(
-                    stringResource(KMR.strings.miauboxd_reference_chapters),
+                    stringResource(KMR.strings.miauboxd_remote_chapters_received),
                     Modifier.weight(1f),
+                    remote?.linkedChapterReads?.toString(),
                 )
                 VerticalDivider()
-                RemoteUnavailableField(stringResource(MR.strings.score), Modifier.weight(1f))
+                RemoteUnavailableField(
+                    stringResource(MR.strings.last_read_chapter),
+                    Modifier.weight(1f),
+                    remote?.maxChapterNumber?.toString()?.removeSuffix(".0"),
+                )
+                VerticalDivider()
+                RemoteUnavailableField(stringResource(MR.strings.score), Modifier.weight(1f), remote?.rating5?.toString())
             }
             HorizontalDivider()
             Row(modifier = Modifier.height(IntrinsicSize.Min)) {
@@ -118,14 +152,14 @@ internal fun MiauboxdMonitorCard(
 }
 
 @Composable
-private fun RemoteUnavailableField(label: String, modifier: Modifier = Modifier) {
+private fun RemoteUnavailableField(label: String, modifier: Modifier = Modifier, value: String? = null) {
     Column(
         modifier = modifier.fillMaxHeight().padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         Text(
-            stringResource(KMR.strings.miauboxd_reference_field_unavailable),
+            value ?: stringResource(KMR.strings.miauboxd_reference_field_unavailable),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.manga.track
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -33,11 +34,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.miau.MiauAccount
+import eu.kanade.tachiyomi.data.miau.MiauboxdLinkProjection
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalSelection
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
+import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorRpc
+import eu.kanade.tachiyomi.data.miau.MiauboxdReceiptWire
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.chapter.MiauboxdMonitorStore
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
@@ -47,20 +56,26 @@ import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.util.UUID
 
 // KMK -->
 @Composable
-internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit) {
+internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit, onSearch: () -> Unit) {
     val context = LocalContext.current
     val account = remember(context) { MiauAccount.get(context) }
     val sessionEpoch by account.miauboxdSessionChanges.collectAsState()
     key(mangaId, account, sessionEpoch) {
-        MiauboxdReferenceDialogContent(mangaId, account, onDismiss)
+        MiauboxdReferenceDialogContent(mangaId, account, onDismiss, onSearch)
     }
 }
 
 @Composable
-private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, onDismiss: () -> Unit) {
+private fun MiauboxdReferenceDialogContent(
+    mangaId: Long,
+    account: MiauAccount,
+    onDismiss: () -> Unit,
+    onSearch: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val result by produceState<Result<MiauboxdReferenceOptions?>?>(null, mangaId, account) {
@@ -71,10 +86,13 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
                         ?.takeIf { it.favorite } ?: error("Library work unavailable")
                     val selection = account.readMiauboxdReference(manga.source, manga.url) ?: return@withIOContext null
                     val tracks = Injekt.get<GetTracks>().await(mangaId)
+                    val monitor = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
                     MiauboxdReferenceOptions(
                         manga = manga,
                         source = Injekt.get<SourceManager>().getOrStub(manga.source).name,
                         selection = selection,
+                        activeLink = monitor.link(mangaId, selection.ownerId, manga.source, manga.url),
+                        canConfirm = monitor.canConfirm(mangaId, manga.source, manga.url),
                         candidates = MiauboxdLocalReference.candidates(tracks, manga.title),
                         suggestion = if (selection.reference == null) {
                             MiauboxdLocalReference.suggestedCandidate(tracks, manga.ogTitle)
@@ -102,28 +120,7 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
     fun openInMiauboxd(workId: String) {
         val current = options ?: return
         if (saving) return
-        val title = current.manga.title.trim()
-        if (title.isEmpty() || title.any { it.isISOControl() }) {
-            failedOpen = true
-            return
-        }
-        val boundedTitle = title.substring(0, title.offsetByCodePoints(0, minOf(160, title.codePointCount(0, title.length))))
-        val uri = Uri.Builder()
-            .scheme("miauboxd")
-            .authority("work")
-            .appendQueryParameter("w", workId)
-            .appendQueryParameter("k", "book")
-            .appendQueryParameter("t", boundedTitle)
-            .build()
-        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.clara.miauboxd")
-        try {
-            context.startActivity(intent)
-            failedOpen = false
-        } catch (_: ActivityNotFoundException) {
-            failedOpen = true
-        } catch (_: SecurityException) {
-            failedOpen = true
-        }
+        failedOpen = !openMiauboxdHandoff(context, current.manga.title, workId)
     }
 
     fun save(reference: MiauboxdLocalReference?) {
@@ -143,6 +140,30 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
                     current.selection,
                     reference,
                 )
+                onDismiss()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failedSave = true
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    fun stopMonitoring() {
+        val current = options ?: return
+        val link = current.activeLink ?: return
+        if (saving) return
+        saving = true
+        failedSave = false
+        scope.launch {
+            try {
+                account.withCurrentMonitorSelection(current.selection, current.manga.source, current.manga.url) {
+                    val monitor = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
+                    check(monitor.stop(mangaId, current.selection.ownerId, current.manga.source, current.manga.url, link))
+                }
+                MiauboxdMonitorJob.projectionChanges.update { it + 1 }
                 onDismiss()
             } catch (e: CancellationException) {
                 throw e
@@ -223,6 +244,18 @@ private fun MiauboxdReferenceDialogContent(mangaId: Long, account: MiauAccount, 
                                 }
                             }
                         }
+                        if (options.activeLink != null) {
+                            Text(stringResource(KMR.strings.miauboxd_monitor_stop_help))
+                            TextButton(onClick = { stopMonitoring() }, enabled = !saving) {
+                                Text(stringResource(KMR.strings.miauboxd_monitor_stop))
+                            }
+                        } else if (!options.canConfirm) {
+                            Text(stringResource(KMR.strings.miauboxd_monitor_relink_unavailable))
+                        } else {
+                            TextButton(onClick = onSearch, enabled = !saving) {
+                                Text(stringResource(KMR.strings.miauboxd_remote_search_open))
+                            }
+                        }
                         TextButton(onClick = { openInMiauboxd(handoffId) }, enabled = !saving) {
                             Text(stringResource(KMR.strings.miauboxd_reference_open))
                         }
@@ -289,6 +322,88 @@ internal fun rememberMiauboxdLocalSelection(
     }
 }
 
+/** Only an eligible, never-enrolled library work gets the native add-tracking entry. */
+@Composable
+internal fun rememberMiauboxdSearchAvailable(
+    mangaId: Long,
+    sourceId: Long,
+    sourceUrl: String,
+    enabled: Boolean,
+): Boolean {
+    val context = LocalContext.current
+    val account = remember(context) { MiauAccount.get(context) }
+    val epoch by account.miauboxdSessionChanges.collectAsState()
+    val revision by account.miauboxdReferenceChanges.collectAsState()
+    val change by MiauboxdMonitorJob.projectionChanges.collectAsState()
+    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, revision, change) {
+        val available by produceState(false) {
+            if (enabled && MiauboxdMonitorGate.enabled && sourceUrl.isNotBlank()) {
+                value = try {
+                    val selection = account.readMiauboxdReference(sourceId, sourceUrl)
+                    selection != null && account.withCurrentMonitorSelection(selection, sourceId, sourceUrl) {
+                        MiauboxdMonitorStore(Injekt.get<DatabaseHandler>()).canConfirm(mangaId, sourceId, sourceUrl)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+        available
+    }
+}
+
+/** Fresh read of only this already-confirmed link. A local hint is never a remote link. */
+@Composable
+internal fun rememberMiauboxdRemoteProjection(
+    mangaId: Long,
+    sourceId: Long,
+    sourceUrl: String,
+    enabled: Boolean,
+): MiauboxdLinkProjection? {
+    val context = LocalContext.current
+    val account = remember(context) { MiauAccount.get(context) }
+    val epoch by account.miauboxdSessionChanges.collectAsState()
+    val change by MiauboxdMonitorJob.projectionChanges.collectAsState()
+    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, change) {
+        val projection by produceState<MiauboxdLinkProjection?>(null) {
+            if (enabled && MiauboxdMonitorGate.enabled) {
+                try {
+                    val local = account.readMiauboxdReference(sourceId, sourceUrl)
+                    if (local != null) {
+                        val store = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
+                        val link = store.link(mangaId, local.ownerId, sourceId, sourceUrl)
+                        if (link != null) {
+                            val session = account.session()
+                            if (session != null && session.ownerId == local.ownerId && session.localGeneration == epoch) {
+                                value = account.withCurrentRestoreSession(session) {
+                                    if (store.link(mangaId, local.ownerId, sourceId, sourceUrl) != link) {
+                                        null
+                                    } else {
+                                        val reply = MiauboxdMonitorRpc.post(
+                                            session,
+                                            MiauboxdReceiptWire.READ_RPC,
+                                            MiauboxdReceiptWire.readBody(UUID.fromString(link)),
+                                        )
+                                        MiauboxdReceiptWire.decodeProjection(reply.status, reply.body)
+                                    }
+                                }
+                                if (value != null) runCatching { MiauboxdMonitorJob.schedule(context) }
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    value = null
+                }
+            }
+        }
+        projection
+    }
+}
+
 /** A locally verified saved Conta Miau identity, not a remote Miauboxd login. */
 @Composable
 internal fun rememberMiauboxdLocalAccount(): Boolean? {
@@ -315,7 +430,31 @@ private data class MiauboxdReferenceOptions(
     val manga: Manga,
     val source: String,
     val selection: MiauboxdLocalSelection,
+    val activeLink: String?,
+    val canConfirm: Boolean,
     val candidates: List<MiauboxdLocalReference>,
     val suggestion: MiauboxdLocalReference?,
 )
+/** Existing #235 explicit Android search/open handoff, shared with the search screen. */
+internal fun openMiauboxdHandoff(context: Context, rawTitle: String, workId: String): Boolean {
+    val title = rawTitle.trim()
+    if (title.isEmpty() || title.any { it.isISOControl() }) return false
+    val boundedTitle = title.substring(0, title.offsetByCodePoints(0, minOf(160, title.codePointCount(0, title.length))))
+    val uri = Uri.Builder()
+        .scheme("miauboxd")
+        .authority("work")
+        .appendQueryParameter("w", workId)
+        .appendQueryParameter("k", "book")
+        .appendQueryParameter("t", boundedTitle)
+        .build()
+    val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.clara.miauboxd")
+    return try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+}
 // KMK <--

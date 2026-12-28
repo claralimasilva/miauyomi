@@ -39,7 +39,7 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * V2 transport for manual library sync. Network composition is restricted to
- * explicitly configured debug builds until release activation is reviewed.
+ * an explicitly configured private signed release pilot until production activation is reviewed.
  */
 internal class MiauyomiBackupV2Client private constructor(
     private val controlOrigin: HttpUrl,
@@ -451,12 +451,11 @@ internal class MiauyomiBackupV2Client private constructor(
     companion object {
         // KMK -->
         internal fun forManualSync(account: MiauAccount): MiauyomiBackupV2Client? {
-            val control = BuildConfig.MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN
-            val storage = BuildConfig.MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN
-            if (!BuildConfig.DEBUG || control.isEmpty() || storage.isEmpty()) return null
-            val controlOrigin = backupV2Origin(control)
-            val storageOrigin = backupV2Origin(storage)
-            backupV2Require(controlOrigin.host != storageOrigin.host)
+            val (controlOrigin, storageOrigin) = backupV2PrivatePilotOrigins(
+                BuildConfig.MIAUYOMI_BACKUP_V2_PRIVATE_PILOT,
+                BuildConfig.MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN,
+                BuildConfig.MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN,
+            ) ?: return null
             return MiauyomiBackupV2Client(controlOrigin, storageOrigin, account::session, httpClient().build(), Instant::now)
         }
         // KMK <--
@@ -508,6 +507,21 @@ internal class MiauyomiBackupV2Client private constructor(
                 }
         // KMK <--
     }
+}
+
+/** Real endpoints are allowed only for this explicitly configured signed pilot.
+ * A malformed enabled build fails closed; it must not silently fall back to V1.
+ */
+internal fun backupV2PrivatePilotOrigins(enabled: Boolean, control: String, storage: String): Pair<HttpUrl, HttpUrl>? {
+    if (!enabled) return null
+    backupV2Require(
+        control == "https://miauyomi.vercel.app" &&
+            storage == "https://miau-buckets-privados-miauboxdeebooks-deomuhbhconq.s3.us-east-2.amazonaws.com",
+    )
+    val controlOrigin = backupV2Origin(control)
+    val storageOrigin = backupV2Origin(storage)
+    backupV2Require(controlOrigin.host != storageOrigin.host)
+    return controlOrigin to storageOrigin
 }
 
 /** One HTTP request body per explicit protocol operation. */

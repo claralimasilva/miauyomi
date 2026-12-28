@@ -25,7 +25,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 interface SecureActivityDelegate {
-    fun registerSecureActivity(activity: AppCompatActivity)
+    fun registerSecureActivity(activity: AppCompatActivity, onExternalLockRequired: (() -> Unit)? = null)
 
     companion object {
         // SY -->
@@ -121,12 +121,14 @@ interface SecureActivityDelegate {
 class SecureActivityDelegateImpl : SecureActivityDelegate, DefaultLifecycleObserver {
 
     private lateinit var activity: AppCompatActivity
+    private var onExternalLockRequired: (() -> Unit)? = null
 
     private val preferences: BasePreferences by injectLazy()
     private val securityPreferences: SecurityPreferences by injectLazy()
 
-    override fun registerSecureActivity(activity: AppCompatActivity) {
+    override fun registerSecureActivity(activity: AppCompatActivity, onExternalLockRequired: (() -> Unit)?) {
         this.activity = activity
+        this.onExternalLockRequired = onExternalLockRequired
         activity.lifecycle.addObserver(this)
     }
 
@@ -151,6 +153,16 @@ class SecureActivityDelegateImpl : SecureActivityDelegate, DefaultLifecycleObser
 
     private fun setAppLock() {
         if (!securityPreferences.useAuthenticator().get()) return
+        // Search on an existing reader task must not start the unlock flow
+        // whose cancellation finishes the affinity. Refuse instead, with the
+        // same configured lock state and secure-screen registration.
+        val externalRefusal = onExternalLockRequired
+        if (externalRefusal != null) {
+            if (SecureActivityDelegate.requireUnlock || !activity.isAuthenticationSupported()) {
+                externalRefusal()
+            }
+            return
+        }
         if (activity.isAuthenticationSupported()) {
             if (!SecureActivityDelegate.requireUnlock) return
             activity.startActivity(Intent(activity, UnlockActivity::class.java))

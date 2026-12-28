@@ -1,10 +1,10 @@
 # Cliente Android de backup manual grande v2 (OFF)
 
-Base oficial a6b76816. Contrato do candidato de metadata plane:
+Base original a6b76816; candidato alinhado à main oficial 2.0.9/92 (da1f0fea). Contrato do candidato de metadata plane:
 [docs/miauyomi-backup-metadata-v2.md no 2103a69](https://github.com/claralimasilva/miauyomi/blob/2103a69ce4bfdc547a8be9a126f751641515961e/docs/miauyomi-backup-metadata-v2.md).
 O cliente V2 usa o contrato de backup versionado para a sincronização
-manual da Conta Miau. A composição de rede exige origens explícitas e
-build debug. Os testes continuam com dois hosts HTTPS distintos .invalid
+manual da Conta Miau. A composição de rede exige um release privado
+explicitamente habilitado e as duas origens aprovadas; os demais builds ficam OFF. Os testes continuam com dois hosts HTTPS distintos .invalid
 e um interceptor local sem acesso à rede.
 
 ## Protocolo manual
@@ -54,7 +54,13 @@ e um interceptor local sem acesso à rede.
 Os objetos de replay são somente em memória neste lote. O futuro host
 deve implementar staging **local privado, durável, sem credencial** para
 requestId/bytes/revisão/versão e reconciliação explícita antes de retomar
-após reinício; não afirmar retomada após processo morrer. O codec não
+após reinício; não afirmar retomada após processo morrer. Há um bloqueio
+concreto: o gateway conta todas as reservas não publicadas e não limpas,
+inclusive expiradas, e rejeita uma terceira. A limpeza de versões
+publicadas aposentadas não reconcilia staging abandonado. Se uma operação
+for interrompida, não iniciar outra reserva por tentativa e erro. O head
+anterior e a biblioteca local permanecem; a recuperação durável é condição
+para uso rotineiro, não parte deste piloto. O codec não
 transporta downloads, configurações, páginas ou fontes agregadas. A
 inserção local continua no mecanismo restaurador #23.
 
@@ -100,20 +106,40 @@ autorizado, antes da revisão integrada.
 Para ativar posteriormente: aprovar endpoint HTTPS exato e allowlist de
 storage AWS na conta Clara (nunca Pedro), prova de assinatura de headers,
 data plane versionado, TTL e revogação, conta/callback real, CAS/ledger,
-quotas, cleanup, restart seguro e teste físico. Criar factory de produção
-isolada com o cliente HTTP restrito sem logs, com o host não configurado
-por padrão; não usar caminhos derivados de dados externos. Não substituir
+quotas, cleanup, restart seguro e teste físico. A factory privada abaixo não representa
+ativação oficial; a produção normal continua OFF, não usar caminhos derivados de dados externos. Não substituir
 a sincronização V1 pela restauração automática nem anunciar que o login
 resolveu o limite de 2 MiB.
 
 ## Entrada manual no Android
 
-O job de **Sincronizar agora** seleciona o cliente V2 somente em build debug
-com as duas origens HTTPS explícitas `MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN` e
-`MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN`, além da configuração vigente da Conta
-Miau. Release e builds sem as duas origens fazem a sincronização V1.
-O cliente usa a sessão atual da Conta Miau e restringe o bearer à origem
-de controle. A transferência direta usa somente o destino S3 configurado.
+O job de **Sincronizar agora** seleciona o cliente V2 somente no build
+`release` privado, com a configuração explícita:
+
+| Variável | Valor |
+| --- | --- |
+| `MIAUYOMI_BACKUP_V2_PRIVATE_PILOT` | `true` |
+| `MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN` | `https://miauyomi.vercel.app` |
+| `MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN` | `https://miau-buckets-privados-miauboxdeebooks-deomuhbhconq.s3.us-east-2.amazonaws.com` |
+
+A flag é `false` por padrão, e as origens não entram no BuildConfig dos
+builds normais. Debug e variantes clonadas de release permanecem OFF.
+Uma configuração ativada sem ambas origens exatas falha fechada no build
+e na factory; não recua para V1. O cliente usa a sessão atual da Conta
+Miau e restringe o bearer à origem de controle. A transferência direta
+usa somente o destino S3 aprovado. Nenhuma credencial AWS entra no APK.
+
+O candidato preserva o applicationId oficial `app.clarals.mangaswipe`,
+versão 2.0.9/92 e as migrations da main. Não altera a configuração de
+assinatura. Antes de qualquer entrega privada, o build deve comprovar
+certificado oficial e versão/código do APK instalado, nunca usar assinatura
+debug nem downgrade, e não publicar em feed oficial. A ativação do
+servidor permanece independente, com owner único autorizado e gateway OFF
+até a prova real; não use o head real da conta habitual em teste sintético.
+Faça uma tentativa manual em uma conta de teste isolada, sem atualização
+automática e sem limpeza. Em caso de falha, pare; não repita a criação de
+reserva antes da verificação. O app informa conflito/envio pendente e
+preserva localmente todas as obras, capítulos e categorias.
 
 A primeira sincronização V2 tem como referência o snapshot V1, lido
 sem escrever nele. As seguintes mesclam a biblioteca com o manifesto V2

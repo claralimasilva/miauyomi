@@ -15,7 +15,18 @@ internal enum class BackupV2Error {
 }
 
 internal class BackupV2Failure(val reason: BackupV2Error) :
-    IllegalStateException("Backup Conta Miau: ${reason.name}")
+    IllegalStateException(
+        when (reason) {
+            BackupV2Error.INVALID -> "Não foi possível validar o backup. Sua biblioteca local foi mantida; verifique o backup antes de tentar novamente."
+            BackupV2Error.DENIED -> "A Conta Miau não está autorizada neste piloto. Sua biblioteca local foi mantida."
+            BackupV2Error.CONFLICT -> "O backup mudou ou há um envio pendente. Sua biblioteca local foi mantida. Não tente novamente antes da verificação."
+            BackupV2Error.LIMIT -> "O backup excedeu o limite. Nenhuma obra ou capítulo foi descartado."
+            BackupV2Error.UNAVAILABLE -> "O backup grande está indisponível. Sua biblioteca local foi mantida; verifique o backup antes de tentar novamente."
+            BackupV2Error.TRANSPORT -> "A sincronização foi interrompida. Sua biblioteca local foi mantida; verifique o backup antes de tentar novamente."
+            BackupV2Error.SESSION_CHANGED -> "A sessão da Conta Miau mudou. Sua biblioteca local foi mantida."
+            BackupV2Error.EXPIRED -> "O prazo do envio ou download expirou. Sua biblioteca local foi mantida; verifique o backup antes de tentar novamente."
+        },
+    )
 
 internal fun backupV2Require(condition: Boolean, reason: BackupV2Error = BackupV2Error.INVALID) {
     if (!condition) throw BackupV2Failure(reason)

@@ -38,6 +38,42 @@ import java.util.concurrent.TimeUnit
 class MiauyomiBackupV2ClientTest {
     // KMK -->
     @Test
+    fun privatePilotNeedsExplicitFlagAndBothExactOrigins() {
+        val control = "https://miauyomi.vercel.app"
+        val storage = "https://miau-buckets-privados-miauboxdeebooks-deomuhbhconq.s3.us-east-2.amazonaws.com"
+        assertNull(backupV2PrivatePilotOrigins(false, "", ""))
+        assertNull(backupV2PrivatePilotOrigins(false, control, storage))
+        val (approvedControl, approvedStorage) = requireNotNull(backupV2PrivatePilotOrigins(true, control, storage))
+        assertEquals("miauyomi.vercel.app", approvedControl.host)
+        assertEquals("miau-buckets-privados-miauboxdeebooks-deomuhbhconq.s3.us-east-2.amazonaws.com", approvedStorage.host)
+        for ((badControl, badStorage) in listOf(
+            "" to storage,
+            control to "",
+            "http://miauyomi.vercel.app" to storage,
+            "$control/" to storage,
+            "$control:443" to storage,
+            "$control.evil.invalid" to storage,
+            control to "$storage/other",
+            control to "https://another-bucket.s3.us-east-2.amazonaws.com",
+            storage to control,
+        )) {
+            val error = assertThrows(BackupV2Failure::class.java) {
+                backupV2PrivatePilotOrigins(true, badControl, badStorage)
+            }
+            assertEquals(BackupV2Error.INVALID, error.reason)
+        }
+    }
+
+    @Test
+    fun uncertainOrConflictingBackupDoesNotEncourageBlindRetry() {
+        for (reason in listOf(BackupV2Error.CONFLICT, BackupV2Error.TRANSPORT, BackupV2Error.EXPIRED)) {
+            val message = requireNotNull(BackupV2Failure(reason).message)
+            assertTrue(message.contains("biblioteca local foi mantida"))
+            assertTrue(message.contains("verific"))
+        }
+    }
+
+    @Test
     fun manualSyncImportsLegacyOnceAndAvoidsReuploadingUnchangedLibrary() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()
