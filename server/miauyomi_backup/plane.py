@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 import re
 
-from .security import Denied, Conflict, TooLarge, canonical_uuid, opaque_version
+from .security import Denied, Conflict, TooLarge, canonical_uuid, opaque_version, report_unavailable
 from .validation import MAX_COMPRESSED, validate_gzip, validate_snapshot
 
 
@@ -92,6 +92,7 @@ class MetadataPlane:
         if who.client_id != self.allowed_client:
             raise Denied()
         connection = self.connect()
+        stage = "db_scope"
         try:
             with connection, connection.cursor() as cursor:
                 cursor.execute(
@@ -101,13 +102,25 @@ class MetadataPlane:
                     (who.owner,),
                 )
                 row = cursor.fetchone()
+                stage = "db_session_fence"
                 if row is None or not self.lock_live(cursor, who):
                     raise Denied()
+                stage = "db_clock"
                 cursor.execute("select clock_timestamp()")
                 now = cursor.fetchone()[0]
                 if now.timestamp() >= who.expires_at:
                     raise Denied()
+                stage = "db_transaction"
                 yield cursor, Scope(who.owner, *row), who, now
+        except (Denied, Conflict, TooLarge):
+            raise
+        except (ValueError, UnicodeError, TypeError, RecursionError, OverflowError):
+            if stage != "db_transaction":
+                report_unavailable(stage)
+            raise
+        except Exception:
+            report_unavailable(stage)
+            raise
         finally:
             connection.close()
 

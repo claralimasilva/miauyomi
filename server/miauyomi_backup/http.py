@@ -1,7 +1,7 @@
 """Versioned metadata-only WSGI boundary. Default app always OFF."""
 import json
 import re
-from .security import Denied, Conflict, TooLarge, canonical_uuid
+from .security import Denied, Conflict, TooLarge, canonical_uuid, report_unavailable
 
 PREFIX = "/v2/miauyomi/backups"
 MAX_CONTROL = 2048
@@ -99,7 +99,8 @@ def application(service=None, *, enabled=False):
             return reply("400 Bad Request", {"error": "invalid"})
         except Exception:
             # Don't echo provider exceptions: signed URL, locator or token could
-            # occur in them. Host must use sanitized outcome-only monitoring.
+            # occur in them. Host uses sanitized outcome-only monitoring.
+            report_unavailable("http_operation")
             return reply("503 Service Unavailable", {"error": "unavailable"})
     return app
 

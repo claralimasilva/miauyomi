@@ -3,7 +3,7 @@ import re
 
 from .http import application
 from .plane import MetadataPlane
-from .security import DirectS3, JwtVerifier, canonical_uuid, canonical_pilot_owner
+from .security import DirectS3, JwtVerifier, canonical_uuid, canonical_pilot_owner, report_unavailable
 
 
 def lock_conta_miau_session(cursor, session):
@@ -50,7 +50,11 @@ def create_gateway(
         max_committed=max_committed, retain_latest=retain_latest,
         cleanup_version=cleanup_version, cleanup_grace_seconds=cleanup_grace_seconds,
     )
-    versioning = s3.get_bucket_versioning(Bucket=bucket, ExpectedBucketOwner=expected_bucket_owner)
-    if versioning.get("Status") != "Enabled":
-        raise ValueError("Miauyomi requires a versioned S3 bucket")
+    try:
+        versioning = s3.get_bucket_versioning(Bucket=bucket, ExpectedBucketOwner=expected_bucket_owner)
+        if versioning.get("Status") != "Enabled":
+            raise ValueError("Miauyomi requires a versioned S3 bucket")
+    except Exception:
+        report_unavailable("s3_versioning")
+        raise
     return application(service, enabled=True)

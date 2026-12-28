@@ -8,7 +8,7 @@ from tempfile import NamedTemporaryFile
 from .http import PREFIX, SNAPSHOT, application
 from .runtime import create_gateway
 from .cleanup import ExactVersionCleanup
-from .security import JwtVerifier, Denied, canonical_uuid, canonical_pilot_owner
+from .security import JwtVerifier, Denied, canonical_uuid, canonical_pilot_owner, report_unavailable
 
 def allowed(env):
     method, path = env.get("REQUEST_METHOD"), env.get("PATH_INFO", "")
@@ -98,15 +98,20 @@ def restrict_connection(connection):
 
 def open_database(pg, c):
     # Temporary private file for libpq; no CA or DSN in the build or static site.
-    with NamedTemporaryFile(mode="w", encoding="ascii") as root:
-        root.write(c["DATABASE_CA_PEM"])
-        root.flush()
-        connection = pg.connect(c["DATABASE_URL"], sslmode="verify-full",
-                                sslrootcert=root.name, gssencmode="disable",
-                                connect_timeout=5)
+    try:
+        with NamedTemporaryFile(mode="w", encoding="ascii") as root:
+            root.write(c["DATABASE_CA_PEM"])
+            root.flush()
+            connection = pg.connect(c["DATABASE_URL"], sslmode="verify-full",
+                                    sslrootcert=root.name, gssencmode="disable",
+                                    connect_timeout=5)
+    except Exception:
+        report_unavailable("db_connect_tls")
+        raise
     try:
         restrict_connection(connection)
     except Exception:
+        report_unavailable("db_role")
         connection.close()
         raise
     return connection
@@ -121,12 +126,14 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
             return reply(start, "404 Not Found", "not_found")
         if settings.get("MIAUYOMI_BACKUP_ENABLED") != "true":
             return application()(env, start)
+        stage = "host_config"
         try:
             if settings.get("VERCEL") != "1" or settings.get("VERCEL_ENV") != "production":
                 raise ValueError("not production")
             if env.get("QUERY_STRING") or env.get("HTTP_TRANSFER_ENCODING"):
                 return reply(start, "400 Bad Request", "invalid")
             c = config(settings)
+            stage = "host_oidc"
             token = env.get("HTTP_X_VERCEL_OIDC_TOKEN", "")
             auth = env.get("HTTP_AUTHORIZATION", "")
             if (not isinstance(token, str) or not 1 <= len(token) <= 16384
@@ -134,16 +141,20 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
                 raise ValueError("missing request identity")
             if not auth.startswith("Bearer ") or not 1 <= len(auth[7:]) <= 8192:
                 raise Denied()
+            stage = "host_dependencies"
             boto3, jwt, pg, unsigned, Config = load()
+            stage = "host_jwks"
             keys = public_keys(jwt, c["JWKS_JSON"])
             # Reject unauthenticated and non-pilot owners before STS/S3/DB.
             # The plane repeats the owner/JWT check and the live-session fence.
+            stage = "host_jwt"
             JwtVerifier(jwt, keys, c["SUPABASE_URL"] + "/auth/v1",
                         "authenticated", c["OAUTH_CLIENT_ID"],
                         pilot_owner=c["PILOT_OWNER"]).verify(auth[7:])
             region = c["AWS_REGION"]
             # No environment/metadata credential fallback. STS verifies the
             # request JWT against the exact role trust (issuer/aud/sub).
+            stage = "host_sts"
             sts = boto3.client("sts", region_name=region,
                 endpoint_url=f"https://sts.{region}.amazonaws.com",
                 aws_access_key_id="unused", aws_secret_access_key="unused",
@@ -154,6 +165,7 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
                 WebIdentityToken=token, DurationSeconds=900)["Credentials"]
             if credentials["Expiration"] <= datetime.now(timezone.utc) + timedelta(seconds=180):
                 raise ValueError("credentials expire too soon")
+            stage = "host_s3_client"
             s3 = boto3.client("s3", region_name=region,
                 endpoint_url=f"https://s3.{region}.amazonaws.com",
                 aws_access_key_id=credentials["AccessKeyId"],
@@ -184,6 +196,7 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
                                       retries={"total_max_attempts": 1}))
                 retention = {"retain_latest": 3, "cleanup_grace_seconds": c["CLEANUP_GRACE_SECONDS"],
                     "cleanup_version": ExactVersionCleanup(cleanup_client, c["AWS_BUCKET"], c["AWS_OWNER"])}
+            stage = "host_compose"
             gateway = compose(enabled=True, connect=connect, jwt_module=jwt, signing_keys=keys,
                 supabase_url=c["SUPABASE_URL"], oauth_client_id=c["OAUTH_CLIENT_ID"],
                 pilot_owner=c["PILOT_OWNER"],
@@ -193,6 +206,7 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
             return reply(start, "403 Forbidden", "denied")
         except Exception:
             # Do not expose provider errors, headers, DSN, tokens or credentials.
+            report_unavailable(stage)
             return reply(start, "503 Service Unavailable", "unavailable")
         return gateway(env, start)
     return app

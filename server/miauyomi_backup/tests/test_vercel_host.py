@@ -1,9 +1,12 @@
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, call
 from server.miauyomi_backup.vercel_host import make_app, allowed, open_database
+from server.miauyomi_backup.security import report_unavailable
 
 class HostTest(unittest.TestCase):
     def call(self, app, path="/v2/miauyomi/backups/head"):
@@ -244,6 +247,87 @@ class HostTest(unittest.TestCase):
         self.assertEqual(boto.client.call_args.kwargs["aws_session_token"], "clean-session")
         clean.delete_object.assert_not_called()
         s3.delete_object.assert_not_called()
+
+    def test_diagnostics_fixed_stages_only_and_response_unchanged(self):
+        for stage in ("host_config", "host_oidc", "host_dependencies", "host_jwks",
+                      "host_jwt", "host_sts", "host_s3_client", "host_compose", "s3_versioning",
+                      "db_connect_tls", "db_role", "db_scope", "db_session_fence",
+                      "db_clock", "db_transaction"):
+            with self.subTest(stage=stage):
+                settings, _, env, boto, jwt, pg, _, sts, s3, load = self.configured()
+                secret = "fixture-password https://example.invalid/?token=synthetic-secret"
+                failure = RuntimeError(secret)
+                s3.get_bucket_versioning.return_value = {"Status": "Enabled"}
+                connection = MagicMock()
+                cursor = connection.cursor.return_value.__enter__.return_value
+                cursor.fetchone.side_effect = [
+                    ("miauyomi_backup_gateway_login",) * 2,
+                    ("00000000-0000-0000-0000-000000000004", 1, 0, None),
+                    (True,), (datetime.now(timezone.utc),),
+                ]
+                pg.connect.return_value = connection
+                if stage == "host_config":
+                    del settings["MIAUYOMI_BACKUP_DATABASE_URL"]
+                elif stage == "host_oidc":
+                    del env["HTTP_X_VERCEL_OIDC_TOKEN"]
+                elif stage == "host_dependencies":
+                    load.side_effect = failure
+                elif stage == "host_jwks":
+                    jwt.PyJWK.from_dict.side_effect = failure
+                elif stage == "host_jwt":
+                    jwt.decode.side_effect = failure
+                elif stage == "host_sts":
+                    sts.assume_role_with_web_identity.side_effect = failure
+                elif stage == "host_s3_client":
+                    boto.client.side_effect = [sts, failure]
+                elif stage == "s3_versioning":
+                    s3.get_bucket_versioning.side_effect = failure
+                elif stage == "db_connect_tls":
+                    pg.connect.side_effect = failure
+                elif stage == "db_role":
+                    cursor.execute.side_effect = failure
+                elif stage in ("db_scope", "db_session_fence", "db_clock"):
+                    needle = {"db_scope":"from miauyomi_backup_v2.scope",
+                              "db_session_fence":"lock_live_session",
+                              "db_clock":"select clock_timestamp()"}[stage]
+                    def execute(sql, *args):
+                        if needle in sql:
+                            raise failure
+                    cursor.execute.side_effect = execute
+                elif stage == "db_transaction":
+                    connection.__exit__.side_effect = failure
+                start = Mock()
+                logs = StringIO()
+                with redirect_stdout(logs):
+                    if stage == "host_compose":
+                        app = make_app(settings, load=load, compose=Mock(side_effect=failure))
+                    else:
+                        app = make_app(settings, load=load)
+                    body = b"".join(app(env, start))
+                self.assertEqual(start.call_args.args[0], "503 Service Unavailable")
+                self.assertEqual(body, b'{"error":"unavailable"}')
+                lines = logs.getvalue().splitlines()
+                self.assertIn("miauyomi_backup_failure stage=" + stage, lines)
+                permitted = {stage, "host_compose", "http_operation"}
+                self.assertTrue(all(line.removeprefix("miauyomi_backup_failure stage=")
+                                    in permitted for line in lines), lines)
+                self.assertNotIn(secret, logs.getvalue())
+
+    def test_diagnostic_no_untrusted_stage_or_off_or_denied_logging(self):
+        settings, _, env, boto, jwt, _, _, _, _, load = self.configured()
+        logs = StringIO()
+        with redirect_stdout(logs):
+            report_unavailable("untrusted fixture secret")
+            self.assertEqual(self.call(make_app({}, load=load)),
+                             ("503 Service Unavailable", b'{"error":"disabled"}'))
+            jwt.decode.return_value["sub"] = "00000000-0000-0000-0000-000000000005"
+            start = Mock()
+            body = b"".join(make_app(settings, load=load)(env, start))
+            self.assertEqual(start.call_args.args[0], "403 Forbidden")
+            self.assertEqual(body, b'{"error":"denied"}')
+        self.assertEqual(logs.getvalue(), "")
+        boto.client.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

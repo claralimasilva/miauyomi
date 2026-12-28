@@ -11,6 +11,25 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID
 
 
+# Outcome-only diagnostics: never interpolate exceptions, request data or provider values.
+_DIAGNOSTIC_STAGES = frozenset({
+    "host_config", "host_oidc", "host_dependencies", "host_jwks", "host_jwt",
+    "host_sts", "host_s3_client", "host_compose", "s3_versioning",
+    "db_connect_tls", "db_role", "db_scope", "db_session_fence",
+    "db_clock", "db_transaction", "http_operation",
+})
+
+
+def report_unavailable(stage):
+    if stage not in _DIAGNOSTIC_STAGES:
+        return
+    try:
+        print("miauyomi_backup_failure stage=" + stage, flush=True)
+    except Exception:
+        # Diagnostic I/O must never change the service outcome.
+        pass
+
+
 class Denied(Exception):
     pass
 
