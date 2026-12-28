@@ -1,0 +1,139 @@
+name: Miauyomi · encrypted single-use monitor pilot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/miauyomi-private-monitor-pilot.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: miauyomi-private-monitor-pilot-bffa904
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    if: >-
+      github.repository == 'claralimasilva/miauyomi' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.before == 'bffa90411521065d314ed9fa7b14ebd49870d4c6' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify exact reviewed source and encrypted-only recipient
+        run: |
+          set -euo pipefail
+          base=bffa90411521065d314ed9fa7b14ebd49870d4c6
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $base"
+          test "$(git rev-parse 'refs/tags/miauyomi-v2.0.9^{commit}')" = "$base"
+          diff -u <(printf 'A\t.github/workflows/miauyomi-private-monitor-pilot.yml\nA\t.github/pilot/miauyomi-monitor-recipient.pem\n' | sort) <(git diff --name-status --no-renames "$base" HEAD | sort)
+          grep -Fx '        applicationId = "app.clarals.mangaswipe"' app/build.gradle.kts
+          grep -Fx '        versionCode = 92' app/build.gradle.kts
+          grep -Fx '        versionName = "2.0.9"' app/build.gradle.kts
+          cert=.github/pilot/miauyomi-monitor-recipient.pem
+          test "$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)" = "85:09:14:BD:9D:7B:D7:A6:B9:67:24:D0:6D:78:5A:89:9D:B2:9C:76:2B:EB:1C:04:4F:71:5F:E6:A2:CC:85:9C"
+          openssl x509 -in "$cert" -noout -checkend 0
+
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
+        with:
+          cache-read-only: true
+
+      - name: Compile release Kotlin (pilot build only)
+        env:
+          MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
+          MIAUYOMI_SUPABASE_URL: ${{ vars.MIAUYOMI_SUPABASE_URL }}
+          MIAUYOMI_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MIAUYOMI_SUPABASE_PUBLISHABLE_KEY }}
+          MIAUYOMI_SUPABASE_CLIENT_ID: ${{ vars.MIAUYOMI_SUPABASE_CLIENT_ID }}
+          MIAUYOMI_MIAUBOXD_MONITOR_ENABLED: 'true'
+        run: |
+          set -euo pipefail
+          : "${MIAUYOMI_SUPABASE_URL:?Missing OAuth URL}" "${MIAUYOMI_SUPABASE_PUBLISHABLE_KEY:?Missing publishable key}" "${MIAUYOMI_SUPABASE_CLIENT_ID:?Missing OAuth client ID}"
+          ./gradlew --console=plain --no-daemon --no-parallel --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process :app:compileReleaseKotlin
+
+      - name: Assemble release and stage only arm64
+        env:
+          MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
+          MIAUYOMI_SUPABASE_URL: ${{ vars.MIAUYOMI_SUPABASE_URL }}
+          MIAUYOMI_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MIAUYOMI_SUPABASE_PUBLISHABLE_KEY }}
+          MIAUYOMI_SUPABASE_CLIENT_ID: ${{ vars.MIAUYOMI_SUPABASE_CLIENT_ID }}
+          MIAUYOMI_MIAUBOXD_MONITOR_ENABLED: 'true'
+        run: |
+          set -euo pipefail
+          ./gradlew --console=plain --no-daemon --no-parallel --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process assembleRelease
+          mkdir -m 700 "$RUNNER_TEMP/miauyomi-pilot-signing"
+          cp app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$RUNNER_TEMP/miauyomi-pilot-signing/"
+          test "$(find "$RUNNER_TEMP/miauyomi-pilot-signing" -name '*.apk' -type f | wc -l)" -eq 1
+
+      - name: Verify permanent signing inputs are configured
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_ALIAS: ${{ secrets.ALIAS }}
+          STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          SIGNING_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY" && test -n "$SIGNING_ALIAS" && test -n "$STORE_PASSWORD" && test -n "$SIGNING_PASSWORD"
+
+      - name: Sign only the staged arm64 APK
+        uses: r0adkll/sign-android-release@f30bdd30588842ac76044ecdbd4b6d0e3e813478
+        with:
+          releaseDirectory: ${{ runner.temp }}/miauyomi-pilot-signing
+          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
+          alias: ${{ secrets.ALIAS }}
+          keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+        env:
+          BUILD_TOOLS_VERSION: '35.0.1'
+
+      - name: Verify signed identity and encrypt recipient-only artifact
+        env:
+          SIGNING_SHA256: ${{ vars.MIAUYOMI_SIGNING_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$SIGNING_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
+          apk="$RUNNER_TEMP/miauyomi-pilot-signing/app-arm64-v8a-release-unsigned-signed.apk"
+          test -s "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          result=$("$tools/apksigner" verify --print-certs "$apk")
+          found=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest: / {print tolower($2)}' <<< "$result")
+          test "$found" = "${SIGNING_SHA256,,}"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' <<< "$result")" -eq 1
+          badging=$("$tools/aapt" dump badging "$apk")
+          grep -Eq "^package: name='app\.clarals\.mangaswipe' versionCode='92' versionName='2\.0\.9'([[:space:]]|$)" <<< "$badging"
+          grep -Eq "^native-code: 'arm64-v8a'[[:space:]]*$" <<< "$badging"
+          mkdir -m 700 "$RUNNER_TEMP/miauyomi-pilot-encrypted"
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER \
+            -out "$RUNNER_TEMP/miauyomi-pilot-encrypted/miauyomi-pilot.p7m" \
+            .github/pilot/miauyomi-monitor-recipient.pem
+          test -s "$RUNNER_TEMP/miauyomi-pilot-encrypted/miauyomi-pilot.p7m"
+          sha256sum "$apk" | cut -d' ' -f1
+          rm -rf "$RUNNER_TEMP/miauyomi-pilot-signing"
+
+      - name: Upload only encrypted APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: miauyomi-private-monitor-pilot-encrypted
+          path: ${{ runner.temp }}/miauyomi-pilot-encrypted/miauyomi-pilot.p7m
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+      - name: Clean signing workspace
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/miauyomi-pilot-signing"
