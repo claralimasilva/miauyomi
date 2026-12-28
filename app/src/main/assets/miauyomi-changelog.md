@@ -1,5 +1,9 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.9
+- Preparação do monitorador Miauboxd: busca individual no mesmo fluxo dos demais monitoradores, fila persistente de capítulos lidos e suporte a capítulos fracionários.
+- A integração remota permanece desativada até a validação final da Conta Miau. A biblioteca local e o histórico existente são preservados.
+
 ## Miauyomi 2.0.8
 - A ação Procurar no Miauyomi abre uma tela de busca dedicada, sem encerrar o leitor que já estiver aberto. Voltar da busca preserva a tela anterior e a posição de leitura.
 - Uma obra favorita com correspondência local exata continua abrindo diretamente; em caso de dúvida, a busca fica editável. A abertura externa respeita o bloqueio do app e a configuração inicial, sem cadastrar obras, vincular contas ou alterar o progresso automaticamente.
