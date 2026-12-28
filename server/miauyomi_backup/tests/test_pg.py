@@ -6,6 +6,8 @@ import gzip
 import json
 import random
 import threading
+import time
+from queue import Queue
 from pathlib import Path
 import unittest
 from uuid import uuid4
@@ -215,6 +217,7 @@ class TestMetadataPg(unittest.TestCase):
                 for statement, parameters in (
                     ("update auth.sessions set not_after=clock_timestamp() where id=%s", (who.session_id,)),
                     ("update miauyomi_backup_v2.scope set consent=false where owner=%s", (who.owner,)),
+                    ("update miauyomi_backup_v2.session_fence_config set oauth_client_id=%s", (str(uuid4()),)),
                 ):
                     other = connect()
                     try:
@@ -228,6 +231,54 @@ class TestMetadataPg(unittest.TestCase):
             connection.close()
         sql("update miauyomi_backup_v2.scope set consent=false where owner=%s", (who.owner,))
         self.assertEqual(sql(call, args), [(False,)])
+
+
+    def test_session_expiry_after_waiting_for_row_lock(self):
+        who = self.verify.sessions[self.a]
+        client_id = str(uuid4())
+        args = (who.session_id, who.owner, client_id)
+        sql("insert into miauyomi_backup_v2.session_fence_config(oauth_client_id) values(%s)", (client_id,))
+        expiry = sql("insert into auth.sessions(id,user_id,oauth_client_id,not_after) "
+                     "values(%s,%s,%s,clock_timestamp()+interval '5 seconds') returning not_after", args)[0][0]
+        blocker = connect()
+        pids = Queue()
+        def verify():
+            conn = connect()
+            try:
+                with conn, conn.cursor() as cur:
+                    cur.execute("set local statement_timeout='15s'")
+                    cur.execute("set local role miauyomi_backup_runtime")
+                    pids.put(conn.get_backend_pid())
+                    cur.execute("select miauyomi_backup_v2.lock_live_session(%s::uuid,%s::uuid,%s::uuid)", args)
+                    return cur.fetchone()
+            finally:
+                conn.close()
+
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with blocker.cursor() as cur:
+                    cur.execute("select 1 from auth.sessions where id=%s for update", (who.session_id,))
+                    result = pool.submit(verify)
+                    try:
+                        pid = pids.get(timeout=3)
+                        until = time.monotonic() + 3
+                        # Prove the verifier actually waits while expiry remains
+                        # in the future. A fresh connection avoids stale stats snapshots.
+                        while time.monotonic() < until:
+                            waiting = sql("select wait_event_type='Lock',clock_timestamp()<%s "
+                                          "from pg_stat_activity where pid=%s", (expiry,pid))
+                            if waiting == [(True, True)]:
+                                break
+                            time.sleep(0.025)
+                        else:
+                            self.fail("session verifier did not block before expiration")
+                        cur.execute("select pg_sleep(greatest(0,extract(epoch from "
+                                    "(%s::timestamptz-clock_timestamp())))+0.05)", (expiry,))
+                    finally:
+                        blocker.rollback()
+                    self.assertEqual(result.result(timeout=10), (False,))
+        finally:
+            blocker.close()
 
     def add_owner(self):
         owner, generation, session_id, token = map(str, (uuid4(), uuid4(), uuid4(), uuid4()))

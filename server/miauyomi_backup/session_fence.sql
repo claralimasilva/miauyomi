@@ -13,7 +13,7 @@ revoke all on miauyomi_backup_v2.session_fence_config from public;
 -- verified dedicated OAuth client UUID. Never infer this from JWT/input.
 
 grant usage on schema miauyomi_backup_v2, auth to miauyomi_backup_session_fence_owner;
-grant select (oauth_client_id) on miauyomi_backup_v2.session_fence_config
+grant select (singleton, oauth_client_id), update (singleton) on miauyomi_backup_v2.session_fence_config
     to miauyomi_backup_session_fence_owner;
 -- PostgreSQL requires UPDATE privilege on at least one column for row locks.
 -- The NOLOGIN definer is not granted to any runtime or application role.
@@ -29,12 +29,11 @@ language plpgsql
 security definer
 set search_path = pg_catalog, pg_temp
 as $function$
+declare
+    configured_client uuid;
+    session_expiry timestamptz;
 begin
-    if p_session is null or p_owner is null or p_client is null
-       or not exists (
-           select 1 from miauyomi_backup_v2.session_fence_config c
-           where c.oauth_client_id = p_client
-       ) then
+    if p_session is null or p_owner is null or p_client is null then
         return false;
     end if;
     -- Preserve scope then session lock order, even on direct invocation.
@@ -44,11 +43,25 @@ begin
     if not found then
         return false;
     end if;
-    perform 1 from auth.sessions a
-    where a.id = p_session and a.user_id = p_owner and a.oauth_client_id = p_client
-      and (a.not_after is null or a.not_after > pg_catalog.clock_timestamp())
+    -- Lock the configuration row before comparing. Rotation cannot race a
+    -- successful operation; administrators should still rotate only while OFF.
+    select c.oauth_client_id into configured_client
+    from miauyomi_backup_v2.session_fence_config c
+    where c.singleton
     for share;
-    return found;
+    if not found or configured_client is distinct from p_client then
+        return false;
+    end if;
+
+    -- Lock the exact identity first, regardless of expiry. A time predicate
+    -- evaluated before waiting for a row lock can become stale while waiting.
+    select a.not_after into session_expiry from auth.sessions a
+    where a.id = p_session and a.user_id = p_owner and a.oauth_client_id = p_client
+    for share;
+    if not found then
+        return false;
+    end if;
+    return session_expiry is null or session_expiry > pg_catalog.clock_timestamp();
 end
 $function$;
 

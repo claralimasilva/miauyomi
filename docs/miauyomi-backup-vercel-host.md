@@ -101,3 +101,5 @@ release script must preserve original paths/bytes. Preview checks must show
 503 disabled for exact gateway routes, 404 for other paths, public static
 assets unchanged and no server source or configuration exposed. No deploy or
 static site replacement is part of this PR.
+
+The helper locks the singleton config row after scope and before session, checks the configured client under that lock, then checks session expiry against a fresh clock only after acquiring the exact row lock. Administrators must rotate the client only while the gateway is OFF; active verified operations hold the configuration lock until transaction end.
