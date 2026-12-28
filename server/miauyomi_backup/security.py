@@ -29,6 +29,13 @@ def canonical_uuid(value):
     return value
 
 
+def canonical_pilot_owner(value):
+    owner = canonical_uuid(value)
+    if owner == "00000000-0000-0000-0000-000000000000":
+        raise ValueError("invalid pilot owner")
+    return owner
+
+
 def opaque_version(value):
     # S3 version IDs are opaque (not UUIDs). Never treat an unversioned/null
     # response as an immutable version; SDK encodes the value for requests.
@@ -57,7 +64,7 @@ class JwtVerifier:
     Test doubles never substitute for that integration.
     """
 
-    def __init__(self, jwt_module, keys, issuer, audience, client_id):
+    def __init__(self, jwt_module, keys, issuer, audience, client_id, *, pilot_owner=None):
         if urlsplit(issuer).scheme != "https" or not audience or not client_id or not keys:
             raise ValueError("incomplete JWT configuration")
         self.jwt = jwt_module
@@ -66,6 +73,8 @@ class JwtVerifier:
         self.issuer = issuer
         self.audience = audience
         self.client_id = client_id
+        # Pure fixture verifiers may omit it; enabled gateway composition may not.
+        self.pilot_owner = canonical_pilot_owner(pilot_owner) if pilot_owner is not None else None
 
     def verify(self, token):
         if type(token) is not str or len(token) > 8192 or token.count(".") != 2:
@@ -88,8 +97,11 @@ class JwtVerifier:
                 or claims.get("is_anonymous", False) is not False
             ):
                 raise Denied()
+            owner = canonical_uuid(claims["sub"])
+            if self.pilot_owner is not None and owner != self.pilot_owner:
+                raise Denied()
             return VerifiedSession(
-                canonical_uuid(claims["sub"]),
+                owner,
                 canonical_uuid(claims["session_id"]),
                 self.client_id,
                 claims["exp"],

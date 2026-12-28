@@ -79,6 +79,7 @@ A trust policy do papel confere issuer, audience, projeto e ambiente.
 | `MIAUYOMI_BACKUP_DATABASE_CA_PEM` | CA do servidor PostgreSQL em PEM, com quebras de linha, validado fora do pacote. |
 | `MIAUYOMI_BACKUP_SUPABASE_URL` | Origem HTTPS do projeto Conta Miau. |
 | `MIAUYOMI_BACKUP_OAUTH_CLIENT_ID` | UUID do cliente OAuth dedicado. |
+| `MIAUYOMI_BACKUP_PILOT_OWNER` | UUID canônico não nulo de **uma única** conta de teste autorizada; obrigatório em toda ativação atual. Não aceita lista, wildcard ou valor ausente. |
 | `MIAUYOMI_BACKUP_JWKS_JSON` | Conjunto de chaves públicas revisadas, com `kid` único e algoritmo RS256 ou ES256. |
 | `MIAUYOMI_BACKUP_AWS_BUCKET` | Bucket privado Miau existente com versionamento conferido. |
 | `MIAUYOMI_BACKUP_AWS_OWNER` | ID AWS de 12 dígitos do dono do bucket. |
@@ -91,6 +92,49 @@ estáticas e credenciais Supabase administrativas não fazem parte do pacote.
 Mantenha valores fora do Git, de arquivos públicos, do APK e dos logs.
 Revise a resolução e a procedência das dependências transitivas da função
 antes do primeiro build hospedado.
+
+## Piloto restrito e ensaio descartável
+
+A configuração acima mantém o gateway desligado até aprovação. Quando
+habilitado, compara o `sub` do JWT já validado com o único
+`MIAUYOMI_BACKUP_PILOT_OWNER`, antes de obter credenciais STS, criar cliente
+S3 ou abrir PostgreSQL. O runtime repete a comparação antes da transação e
+mantém os controles existentes de consentimento/sessão/revisão. Um JWT válido
+de outro owner recebe 403 em todas as seis rotas; configuração de owner
+ausente, inválida ou ambígua falha fechada, sem tocar serviços.
+
+Para provar o caminho real de ida e volta sem alterar o head nem a biblioteca
+de Clara:
+
+1. Antes de ativar, confirme site e rotas OFF, IAM e versão do bucket,
+   autenticação e permissões do login restrito. Não ative retenção/limpeza;
+   mantenha a configuração de limpeza ausente.
+2. Use uma conta de teste autorizada, distinta da conta habitual de Clara,
+   no projeto existente. Configure exclusivamente o UUID dessa conta em
+   `MIAUYOMI_BACKUP_PILOT_OWNER` e um escopo consentido novo, sem importar
+   biblioteca, backup legado ou dados reais. Não use o owner habitual para
+   um commit sintético: o ledger atual publica o head por owner.
+3. Em um cliente descartável com poucas obras e capítulos sintéticos,
+   registre somente head/revisão inicial, reserve um objeto gzip, faça PUT
+   condicional, confirme a versão imutável e releia o head. Baixe pelo
+   manifesto e compare bytes, checksum e os metadados restaurados. Verifique
+   que uma revisão obsoleta e um JWT de outra conta recebem rejeição, sem
+   publicar outro head. Não registre URLs assinadas, tokens, UUIDs de conta
+   ou conteúdos pessoais.
+4. Desligue o gateway ao terminar e deixe a limpeza desativada. Objetos
+   sintéticos permanecem isolados no ledger dessa conta, no prefixo privado
+   existente; nenhum objeto ou head da conta habitual é substituído.
+   Qualquer remoção ou configuração real exige autorização separada.
+5. Se não houver conta de teste autorizada, limite a checagem real da conta
+   habitual à rota GET head (sem escrever backup) e reporte que a prova de
+   ida e volta ainda não foi concluída. Depois de aprovar o ensaio, a troca
+   do owner permitido para Clara e seu teste físico de sincronização são
+   etapas separadas, sempre com o backup legado preservado.
+
+Não crie infraestrutura nem serviços pagos para esse ensaio. A fixture
+PostgreSQL/S3 descartável continua sendo uma prova distinta da implantação
+real. O cliente Android #35 continua com o fluxo manual experimental,
+sem habilitação automática.
 
 ## Exact-version cleanup (OFF by default)
 

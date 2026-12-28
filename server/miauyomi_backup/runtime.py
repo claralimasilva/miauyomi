@@ -3,7 +3,7 @@ import re
 
 from .http import application
 from .plane import MetadataPlane
-from .security import DirectS3, JwtVerifier, canonical_uuid
+from .security import DirectS3, JwtVerifier, canonical_uuid, canonical_pilot_owner
 
 
 def lock_conta_miau_session(cursor, session):
@@ -19,7 +19,7 @@ def lock_conta_miau_session(cursor, session):
 
 def create_gateway(
     *, enabled=False, connect=None, jwt_module=None, signing_keys=None,
-    supabase_url=None, oauth_client_id=None, s3=None, bucket=None, region=None,
+    supabase_url=None, oauth_client_id=None, pilot_owner=None, s3=None, bucket=None, region=None,
     expected_bucket_owner=None, max_committed=None, retain_latest=None,
     cleanup_version=None, cleanup_grace_seconds=None,
 ):
@@ -36,8 +36,10 @@ def create_gateway(
     ):
         raise ValueError("incomplete Miauyomi gateway configuration")
     client_id = canonical_uuid(oauth_client_id)
+    owner = canonical_pilot_owner(pilot_owner)
     verifier = JwtVerifier(
         jwt_module, signing_keys, supabase_url + "/auth/v1", "authenticated", client_id,
+        pilot_owner=owner,
     )
     storage = DirectS3(
         s3, bucket, f"https://{bucket}.s3.{region}.amazonaws.com",

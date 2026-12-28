@@ -8,7 +8,7 @@ from tempfile import NamedTemporaryFile
 from .http import PREFIX, SNAPSHOT, application
 from .runtime import create_gateway
 from .cleanup import ExactVersionCleanup
-from .security import JwtVerifier, Denied, canonical_uuid
+from .security import JwtVerifier, Denied, canonical_uuid, canonical_pilot_owner
 
 def allowed(env):
     method, path = env.get("REQUEST_METHOD"), env.get("PATH_INFO", "")
@@ -57,7 +57,7 @@ def public_keys(jwt, raw):
     return result
 
 def config(settings):
-    names = ("DATABASE_URL", "DATABASE_CA_PEM", "SUPABASE_URL", "OAUTH_CLIENT_ID", "JWKS_JSON",
+    names = ("DATABASE_URL", "DATABASE_CA_PEM", "SUPABASE_URL", "OAUTH_CLIENT_ID", "JWKS_JSON", "PILOT_OWNER",
              "AWS_BUCKET", "AWS_OWNER", "AWS_REGION", "AWS_ROLE_ARN", "MAX_COMMITTED")
     c = {name: settings.get("MIAUYOMI_BACKUP_" + name, "") for name in names}
     if not all(c.values()):
@@ -70,6 +70,7 @@ def config(settings):
         or not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co", c["SUPABASE_URL"])):
         raise ValueError("invalid configuration")
     canonical_uuid(c["OAUTH_CLIENT_ID"])
+    c["PILOT_OWNER"] = canonical_pilot_owner(c["PILOT_OWNER"])
     c["MAX_COMMITTED"] = int(c["MAX_COMMITTED"])
     if not 1 <= c["MAX_COMMITTED"] <= 100:
         raise ValueError("invalid quota")
@@ -135,10 +136,11 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
                 raise Denied()
             boto3, jwt, pg, unsigned, Config = load()
             keys = public_keys(jwt, c["JWKS_JSON"])
-            # Reject unauthenticated callers before STS; the plane repeats JWT and
-            # live-session verification under its database transaction.
+            # Reject unauthenticated and non-pilot owners before STS/S3/DB.
+            # The plane repeats the owner/JWT check and the live-session fence.
             JwtVerifier(jwt, keys, c["SUPABASE_URL"] + "/auth/v1",
-                        "authenticated", c["OAUTH_CLIENT_ID"]).verify(auth[7:])
+                        "authenticated", c["OAUTH_CLIENT_ID"],
+                        pilot_owner=c["PILOT_OWNER"]).verify(auth[7:])
             region = c["AWS_REGION"]
             # No environment/metadata credential fallback. STS verifies the
             # request JWT against the exact role trust (issuer/aud/sub).
@@ -184,6 +186,7 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
                     "cleanup_version": ExactVersionCleanup(cleanup_client, c["AWS_BUCKET"], c["AWS_OWNER"])}
             gateway = compose(enabled=True, connect=connect, jwt_module=jwt, signing_keys=keys,
                 supabase_url=c["SUPABASE_URL"], oauth_client_id=c["OAUTH_CLIENT_ID"],
+                pilot_owner=c["PILOT_OWNER"],
                 s3=s3, bucket=c["AWS_BUCKET"], region=region,
                 expected_bucket_owner=c["AWS_OWNER"], max_committed=c["MAX_COMMITTED"], **retention)
         except Denied:

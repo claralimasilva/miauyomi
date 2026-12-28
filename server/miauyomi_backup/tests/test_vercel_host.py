@@ -47,6 +47,7 @@ class HostTest(unittest.TestCase):
             "DATABASE_CA_PEM": "fixture CA",
             "SUPABASE_URL": "https://fixture.supabase.co",
             "OAUTH_CLIENT_ID": client,
+            "PILOT_OWNER": "00000000-0000-0000-0000-000000000001",
             "JWKS_JSON": json.dumps({"keys": [key]}),
             "AWS_BUCKET": "fixture-private-bucket", "AWS_OWNER": account,
             "AWS_REGION": "us-east-2", "AWS_ROLE_ARN": role, "MAX_COMMITTED": "3",
@@ -112,7 +113,7 @@ class HostTest(unittest.TestCase):
         self.assertEqual(compose.call_count, 1)
         kwargs = compose.call_args.kwargs
         self.assertEqual(set(kwargs), {"enabled", "connect", "jwt_module", "signing_keys",
-            "supabase_url", "oauth_client_id", "s3", "bucket", "region",
+            "supabase_url", "oauth_client_id", "pilot_owner", "s3", "bucket", "region",
             "expected_bucket_owner", "max_committed"})
         self.assertIs(kwargs["enabled"], True)
         self.assertIs(kwargs["s3"], s3)
@@ -121,6 +122,7 @@ class HostTest(unittest.TestCase):
         self.assertEqual(kwargs["region"], "us-east-2")
         self.assertEqual(kwargs["expected_bucket_owner"], values["AWS_OWNER"])
         self.assertEqual(kwargs["oauth_client_id"], values["OAUTH_CLIENT_ID"])
+        self.assertEqual(kwargs["pilot_owner"], values["PILOT_OWNER"])
         self.assertEqual(kwargs["supabase_url"], values["SUPABASE_URL"])
         self.assertEqual(kwargs["max_committed"], 3)
         self.assertEqual(kwargs["signing_keys"], {"fixture-key": ("RS256", jwt.PyJWK.from_dict.return_value.key)})
@@ -161,6 +163,52 @@ class HostTest(unittest.TestCase):
         sts.assume_role_with_web_identity.assert_not_called()
         pg.connect.assert_not_called()
         compose.assert_not_called()
+
+    def test_required_single_pilot_owner_is_fail_closed_before_loading(self):
+        for invalid in (None, "", "00000000-0000-0000-0000-000000000000",
+                        "AAAAAAAA-0000-0000-0000-000000000001",
+                        "00000000-0000-0000-0000-000000000001,00000000-0000-0000-0000-000000000002"):
+            with self.subTest(owner=invalid):
+                settings, _, env, boto, _, pg, _, sts, _, load = self.configured()
+                name = "MIAUYOMI_BACKUP_PILOT_OWNER"
+                if invalid is None:
+                    del settings[name]
+                else:
+                    settings[name] = invalid
+                compose, start = Mock(), Mock()
+                body = b"".join(make_app(settings, load=load, compose=compose)(env, start))
+                self.assertEqual(body, b'{"error":"unavailable"}')
+                self.assertEqual(start.call_args.args[0], "503 Service Unavailable")
+                load.assert_not_called()
+                boto.client.assert_not_called()
+                sts.assume_role_with_web_identity.assert_not_called()
+                pg.connect.assert_not_called()
+                compose.assert_not_called()
+
+    def test_valid_other_owner_denied_before_any_storage_or_database_on_all_routes(self):
+        identity = "00000000-0000-0000-0000-000000000004"
+        routes = [
+            ("GET", "/v2/miauyomi/backups/head"),
+            ("POST", "/v2/miauyomi/backups/reserve"),
+            ("GET", f"/v2/miauyomi/backups/{identity}"),
+            ("POST", f"/v2/miauyomi/backups/{identity}/commit"),
+            ("POST", f"/v2/miauyomi/backups/{identity}/download"),
+            ("POST", f"/v2/miauyomi/backups/{identity}/recover-upload"),
+        ]
+        for method, path in routes:
+            with self.subTest(method=method, path=path):
+                settings, _, env, boto, jwt, pg, _, sts, _, load = self.configured()
+                jwt.decode.return_value["sub"] = identity
+                env.update(REQUEST_METHOD=method, PATH_INFO=path)
+                compose, start = Mock(), Mock()
+                body = b"".join(make_app(settings, load=load, compose=compose)(env, start))
+                self.assertEqual(body, b'{"error":"denied"}')
+                self.assertEqual(start.call_args.args[0], "403 Forbidden")
+                jwt.decode.assert_called_once()
+                boto.client.assert_not_called()
+                sts.assume_role_with_web_identity.assert_not_called()
+                pg.connect.assert_not_called()
+                compose.assert_not_called()
 
     def test_opt_in_cleanup_uses_separate_lazy_role(self):
         settings, values, env, boto, jwt, pg, config, sts, s3, load = self.configured()

@@ -220,6 +220,7 @@ class TestMetadataPg(unittest.TestCase):
             enabled=True, connect=restricted_fixture_connection, jwt_module=jwt,
             signing_keys={"fixture": ("RS256", "fixture-public-key")},
             supabase_url="https://fixture.supabase.co", oauth_client_id=client_id,
+            pilot_owner=session.owner,
             s3=VersionedBucket(), bucket="fixture", region="us-east-2",
             expected_bucket_owner="000000000000", max_committed=8,
         )
@@ -234,6 +235,10 @@ class TestMetadataPg(unittest.TestCase):
         self.assertEqual(head()[0][0], "403 Forbidden")  # live session without grant
         self.add_oauth_grant(session.owner, client_id)
         self.assertEqual(head()[0][0], "200 OK")
+        # The runtime repeats the pinned owner check, even bypassing the Vercel host.
+        jwt.claims["sub"] = self.verify.sessions[self.b].owner
+        self.assertEqual(head()[0][0], "403 Forbidden")
+        jwt.claims["sub"] = session.owner
         sql("update auth.oauth_consents set revoked_at=clock_timestamp() where user_id=%s and client_id=%s",
             (session.owner, client_id))
         self.assertEqual(head()[0][0], "403 Forbidden")  # session still present
