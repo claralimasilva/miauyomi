@@ -217,3 +217,33 @@ contornar. O workflow atual não foi modificado. Dependências de staging
 estão em requirements-candidate.in como famílias para lock/revisão
 posteriores, **não** um lock comprovado ou instrução de instalação. Nenhum
 host de produção está configurado.
+
+
+## Retenção opcional: três revisões confirmadas
+
+A composição permanece OFF. O modo padrão não altera a quota histórica. Para o
+modo de retenção, `retain_latest=3`, `max_committed=4` e um `cleanup_version(key, version_id)`
+independente e autorizado são obrigatórios; `cleanup_grace_seconds>=60` é uma
+configuração cujo valor real precisa de prova de duração de transferências. Depois
+do CAS que publica o novo manifesto, a mesma transação marca aposentadas apenas
+as revisões anteriores às três últimas na geração atual. Nenhum GET novo ou
+consulta de manifesto aposentado é permitido; replay de reserve/commit permanece
+um recibo idempotente, não promessa de restaurabilidade de versão aposentada.
+O ledger e a identidade da versão nunca são apagados.
+
+Uma nova reserva tenta reconciliar no máximo uma versão aposentada, sob o lock
+scope/sessão, somente após expiração do último PUT/GET e da janela de grace.
+A quota conta objetos ainda não confirmados como removidos. O callback deve
+ser idempotente, verificar a ausência da versão exata, ter timeout e role separada
+restrita ao prefixo; nunca apagar o objeto por chave sem VersionId ou remover
+manifesto ativo. Se o callback não confirmar, a operação bloqueia. O modo mantém
+até quatro revisões físicas na fase de rotação, mais as vagas staging existentes;
+a quarta revisão não aposentada nunca é publicada. Se grace ainda não passou,
+ou limpeza do staging falhou, uma nova sincronização pode retornar 409.
+
+Nenhum adaptador de remoção real, policy IAM, migração hospedada ou ativação foi
+incluído. Precisa autorização expressa para retenção e remoção, validação do papel
+separado, TTL/janela em trânsito e teste no bucket Miau existente. Não aplicar
+lifecycle genérico: cada reserva tem chave distinta e pode ser a versão atual
+no S3. Retenção de gerações anteriores e limpeza do staging continuam gates
+separados; não declarar produção pronta.

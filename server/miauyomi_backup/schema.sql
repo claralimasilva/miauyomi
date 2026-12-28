@@ -32,6 +32,9 @@ create table ledger (
     version_id text,
     committed_revision bigint,
     cleaned_at timestamptz,
+    download_until timestamptz,
+    retired_at timestamptz,
+    purged_at timestamptz,
     unique (owner, generation, consent_epoch, request_id),
     unique (owner, generation, committed_revision),
     unique (owner, generation, id, committed_revision),
@@ -39,7 +42,10 @@ create table ledger (
     check (committed_revision = expected_revision + 1),
     check (version_id is null or (octet_length(version_id) between 1 and 1024 and version_id <> 'null')),
     check (upload_until is null or upload_until <= expires_at),
-    check (cleaned_at is null or committed_revision is null)
+    check (cleaned_at is null or committed_revision is null),
+    check (download_until is null or committed_revision is not null),
+    check (retired_at is null or committed_revision is not null),
+    check (purged_at is null or retired_at is not null)
 );
 alter table scope add foreign key (owner, generation, active, revision)
     references ledger (owner, generation, id, committed_revision);

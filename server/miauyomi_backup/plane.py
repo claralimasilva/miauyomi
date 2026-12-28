@@ -41,6 +41,9 @@ class Reservation:
     version: str | None
     committed: int | None
     cleaned: datetime | None
+    download_until: datetime | None
+    retired: datetime | None
+    purged: datetime | None
 
 
 def manifest(scope, reservation):
@@ -62,7 +65,9 @@ class MetadataPlane:
     Account/consent/rotation writers must use the same scope-then-session locks.
     """
 
-    def __init__(self, connect, verifier, lock_live, storage, allowed_client, *, max_committed):
+    def __init__(self, connect, verifier, lock_live, storage, allowed_client, *,
+                 max_committed, retain_latest=None, cleanup_version=None,
+                 cleanup_grace_seconds=None):
         if not allowed_client or type(max_committed) is not int or not 1 <= max_committed <= 100:
             raise ValueError("missing dedicated client or approved bounded quota")
         self.connect = connect
@@ -71,6 +76,15 @@ class MetadataPlane:
         self.storage = storage
         self.allowed_client = allowed_client
         self.max_committed = max_committed
+        if retain_latest is not None and (
+            type(retain_latest) is not int or retain_latest != 3
+            or max_committed != retain_latest + 1 or not callable(cleanup_version)
+            or type(cleanup_grace_seconds) is not int or cleanup_grace_seconds < 60
+        ):
+            raise ValueError("retention requires approved bounded cleanup and grace")
+        self.retain_latest = retain_latest
+        self.cleanup_version = cleanup_version
+        self.cleanup_grace_seconds = cleanup_grace_seconds
 
     @contextmanager
     def transaction(self, token):
@@ -104,7 +118,7 @@ class MetadataPlane:
         cursor.execute(
             """select id::text,consent_epoch,session_id::text,expected_revision,
                       packed_bytes,digest,object_key,expires_at,upload_until,
-                      version_id,committed_revision,cleaned_at
+                      version_id,committed_revision,cleaned_at,download_until,retired_at,purged_at
                from miauyomi_backup_v2.ledger
                where owner=%s and generation=%s and """ + selection,
             (scope.owner, scope.generation, *params),
@@ -138,12 +152,52 @@ class MetadataPlane:
             }
 
     def _published_quota(self, cursor, scope):
+        retained_filter = " and purged_at is null" if self.retain_latest is not None else ""
         cursor.execute(
             """select count(*) from miauyomi_backup_v2.ledger
-               where owner=%s and committed_revision is not null""", (scope.owner,),
+               where owner=%s and committed_revision is not null""" + retained_filter,
+            (scope.owner,),
         )
         if cursor.fetchone()[0] >= self.max_committed:
             raise Conflict("published quota; no implicit deletion")
+
+    def _cleanup_one_retired(self, cursor, scope, now):
+        if self.retain_latest is None or scope.active is None:
+            return
+        # Scope/session locks are held. Only a retired immutable object in this
+        # same generation is eligible, never the active manifest or a staging key.
+        # The extra 60s covers older GET grants issued before tracking existed.
+        cursor.execute(
+            """select id::text,object_key,version_id from miauyomi_backup_v2.ledger
+               where owner=%s and generation=%s and id<>%s
+                 and committed_revision is not null and retired_at is not null
+                 and purged_at is null
+                 and greatest(retired_at + interval '60 seconds',
+                              coalesce(download_until,retired_at),
+                              coalesce(upload_until,retired_at))
+                       + (%s * interval '1 second') <= %s
+               order by committed_revision limit 1""",
+            (scope.owner, scope.generation, scope.active, self.cleanup_grace_seconds, now),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return
+        identifier, key, version = row
+        if key != f"miauyomi-v2/{canonical_uuid(identifier)}.json.gz":
+            raise Conflict("invalid cleanup key")
+        # This separately injected port must confirm exact-version absence,
+        # including idempotent replay if the SQL transaction previously failed.
+        # No S3 deletion adapter is enabled by this candidate.
+        if self.cleanup_version(key, opaque_version(version)) is not True:
+            raise Conflict("retired cleanup not confirmed")
+        cursor.execute(
+            """update miauyomi_backup_v2.ledger set purged_at=clock_timestamp()
+               where owner=%s and generation=%s and id=%s and version_id=%s
+                 and retired_at is not null and purged_at is null and id<>%s""",
+            (scope.owner, scope.generation, identifier, version, scope.active),
+        )
+        if cursor.rowcount != 1:
+            raise Conflict("retired cleanup receipt stale")
 
     def reserve(self, token, item):
         generation = canonical_uuid(item["generation"])
@@ -174,7 +228,6 @@ class MetadataPlane:
             else:
                 if expected != scope.revision:
                     raise Conflict("stale revision")
-                self._published_quota(cursor, scope)
                 # Include expired/old-grant/old-generation unpublished keys until
                 # reconciled by independently proven GC. Never silently free quota.
                 cursor.execute(
@@ -184,6 +237,8 @@ class MetadataPlane:
                 )
                 if cursor.fetchone()[0] >= 2:
                     raise Conflict("staging quota")
+                self._cleanup_one_retired(cursor, scope, now)
+                self._published_quota(cursor, scope)
                 snapshot = str(uuid4())
                 key = f"miauyomi-v2/{snapshot}.json.gz"
                 cursor.execute(
@@ -290,6 +345,16 @@ class MetadataPlane:
             )
             if cursor.rowcount != 1:
                 raise Conflict("stale revision")
+            if self.retain_latest is not None:
+                # Atomic with successful publication. Retire only revisions
+                # older than the latest three in this generation. Keep receipts.
+                cursor.execute(
+                    """update miauyomi_backup_v2.ledger set retired_at=clock_timestamp()
+                       where owner=%s and generation=%s and id<>%s
+                         and committed_revision <= %s and retired_at is null""",
+                    (scope.owner, scope.generation, identifier,
+                     next_revision - self.retain_latest),
+                )
             return {
                 "id": identifier, "generation": scope.generation,
                 "revision": str(next_revision), "versionId": version,
@@ -300,7 +365,7 @@ class MetadataPlane:
         canonical_uuid(identifier)
         with self.transaction(token) as (cursor, scope, _, _):
             reservation = self._lookup(cursor, scope, identifier=identifier)
-            if reservation is None:
+            if reservation is None or reservation.retired is not None:
                 raise Denied()
             return manifest(scope, reservation)
 
@@ -311,7 +376,7 @@ class MetadataPlane:
         opaque_version(item["versionId"])
         with self.transaction(token) as (cursor, scope, who, now):
             reservation = self._lookup(cursor, scope, identifier=identifier)
-            if reservation is None:
+            if reservation is None or reservation.retired is not None:
                 raise Denied()
             expected = manifest(scope, reservation)
             if type(item["bytes"]) is not int or {"id": identifier, **item} != expected:
@@ -321,7 +386,16 @@ class MetadataPlane:
             ttl = int((deadline - now).total_seconds())
             if ttl < 1:
                 raise Denied()
-            return {
-                "manifest": expected,
-                "download": self.storage.get_grant(reservation.key, reservation.version, ttl, deadline),
-            }
+            grant = self.storage.get_grant(reservation.key, reservation.version, ttl, deadline)
+            expires = datetime.fromisoformat(grant["expiresAt"])
+            if not now < expires <= deadline:
+                raise Conflict("grant expiration mismatch")
+            cursor.execute(
+                """update miauyomi_backup_v2.ledger
+                   set download_until=greatest(coalesce(download_until,%s),%s)
+                   where id=%s and retired_at is null""",
+                (expires, expires, reservation.id),
+            )
+            if cursor.rowcount != 1:
+                raise Conflict("download retired")
+            return {"manifest": expected, "download": grant}

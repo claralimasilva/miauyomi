@@ -281,6 +281,66 @@ class TestMetadataPg(unittest.TestCase):
             self.reserve(self.a, EMPTY)
         self.assertEqual(self.service.get_manifest(self.a, manifest["id"]), manifest)
 
+    def test_opt_in_retention_keeps_receipts_and_three_latest(self):
+        deleted = []
+
+        def cleanup(key, version):
+            self.assertEqual(self.storage.objects[key][0], version)
+            deleted.append((key, version))
+            del self.storage.objects[key]
+            return True
+
+        self.service = MetadataPlane(
+            connect, self.verify, lock_live, self.storage, "fixture-yomi",
+            max_committed=4, retain_latest=3, cleanup_version=cleanup,
+            cleanup_grace_seconds=60,
+        )
+        first, request = self.reserve(self.a, EMPTY)
+        first_version = self.storage.upload_fixture(first["upload"], EMPTY)
+        first_manifest = self.service.commit(self.a, first["id"], first_version)
+        dl_request = {k: v for k, v in first_manifest.items() if k != "id"}
+        self.service.download(self.a, first["id"], dl_request)
+        manifests = [first_manifest]
+        for _ in range(3):
+            manifests.append(self.service.commit(self.a, *self.stage(self.a, EMPTY)))
+        self.assertEqual(self.service.head(self.a)["activeId"], manifests[-1]["id"])
+        self.assertEqual(self.service.reserve(self.a, request),
+                         {"state": "committed", "manifest": first_manifest})
+        self.assertEqual(self.service.commit(self.a, first["id"], first_version), first_manifest)
+        with self.assertRaises(Denied):
+            self.service.get_manifest(self.a, first["id"])
+        with self.assertRaises(Denied):
+            self.service.download(self.a, first["id"], dl_request)
+        for item in manifests[1:]:
+            self.assertEqual(self.service.get_manifest(self.a, item["id"]), item)
+        self.assertEqual(deleted, [])
+        with self.assertRaises(Conflict):
+            self.reserve(self.a, EMPTY)
+        self.assertEqual(deleted, [])
+        # Grace elapsed for the fixture's exact retired object.
+        sql("""update miauyomi_backup_v2.ledger set
+               retired_at=clock_timestamp() - interval '10 minutes',
+               download_until=clock_timestamp() - interval '10 minutes',
+               upload_until=clock_timestamp() - interval '10 minutes'
+               where id=%s""", (first["id"],))
+        self.service.cleanup_version = lambda key, version: False
+        with self.assertRaises(Conflict):
+            self.reserve(self.a, EMPTY)
+        self.assertEqual(deleted, [])
+        self.assertEqual(sql("select purged_at from miauyomi_backup_v2.ledger where id=%s",
+                             (first["id"],)), [(None,)])
+        self.service.cleanup_version = cleanup
+        newest = self.service.commit(self.a, *self.stage(self.a, EMPTY))
+        self.assertEqual(deleted, [(first["upload"]["key"], first_version)])
+        self.assertEqual(self.service.head(self.a)["activeId"], newest["id"])
+        self.assertEqual(self.service.reserve(self.a, request),
+                         {"state": "committed", "manifest": first_manifest})
+        self.assertEqual(sql("select purged_at is not null from miauyomi_backup_v2.ledger where id=%s",
+                             (first["id"],)), [(True,)])
+        self.assertEqual(sql("""select count(*) from miauyomi_backup_v2.ledger
+                           where owner=%s and committed_revision is not null and retired_at is null""",
+                             (self.verify.sessions[self.a].owner,)), [(3,)])
+
     def test_consent_change_and_expired_grants_do_not_reuse_staging(self):
         identifier, version = self.stage(self.a, EMPTY)
         user = self.verify.sessions[self.a]

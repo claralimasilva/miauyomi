@@ -22,7 +22,8 @@ def lock_conta_miau_session(cursor, session):
 def create_gateway(
     *, enabled=False, connect=None, jwt_module=None, signing_keys=None,
     supabase_url=None, oauth_client_id=None, s3=None, bucket=None, region=None,
-    expected_bucket_owner=None, max_committed=None,
+    expected_bucket_owner=None, max_committed=None, retain_latest=None,
+    cleanup_version=None, cleanup_grace_seconds=None,
 ):
     """Use the host's dedicated DB connection and temporary-credential S3 client."""
     if enabled is not True:
@@ -46,7 +47,8 @@ def create_gateway(
     )
     service = MetadataPlane(
         connect, verifier, lock_conta_miau_session, storage, client_id,
-        max_committed=max_committed,
+        max_committed=max_committed, retain_latest=retain_latest,
+        cleanup_version=cleanup_version, cleanup_grace_seconds=cleanup_grace_seconds,
     )
     versioning = s3.get_bucket_versioning(Bucket=bucket, ExpectedBucketOwner=expected_bucket_owner)
     if versioning.get("Status") != "Enabled":
