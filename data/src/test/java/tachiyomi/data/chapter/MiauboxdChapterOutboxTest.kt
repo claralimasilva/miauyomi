@@ -309,7 +309,7 @@ class MiauboxdChapterOutboxTest {
             // Existing app data is left intact; run the real generated migration.
             driver.exec("DROP TABLE miauboxd_chapter_event")
             driver.exec("DROP TABLE miauboxd_confirmed_link")
-            Database.Schema.migrate(driver, 51, 52)
+            Database.Schema.migrate(driver, 51, Database.Schema.version)
             val after = driver.database()
             runBlocking {
                 val normal = ChapterRepositoryImpl(AndroidDatabaseHandler(after, driver))
