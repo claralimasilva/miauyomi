@@ -143,12 +143,10 @@ EMPTY = gzip.compress(b'{"schema":1,"manga":[],"categories":[],"sources":[]}', m
 class TestMetadataPg(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        sql(Path(__file__).parents[1].joinpath("schema.sql").read_text())
-        sql("""create table miauyomi_backup_v2.fixture_session (
-            id uuid primary key, owner uuid not null, client_id text not null,
-            revoked boolean not null default false
-        )""")
-
+        # Superuser prepares fixture Auth schema; migrations run with a
+        # different non-superuser CREATEROLE actor with existing Auth access
+        # (including BYPASSRLS as verified for hosted postgres), no ownership,
+        # no Auth grant option and no membership in the Auth owner.
         sql("""create schema auth;
                create table auth.sessions (
                    id uuid primary key, user_id uuid not null,
@@ -161,9 +159,34 @@ class TestMetadataPg(unittest.TestCase):
                create table auth.oauth_consents (
                    id uuid primary key, user_id uuid not null,
                    client_id uuid not null, revoked_at timestamptz
-               )""")
-        sql(Path(__file__).parents[1].joinpath("session_fence.sql").read_text())
-        sql(Path(__file__).parents[1].joinpath("postgres_gateway.sql").read_text())
+               );
+               create role miauyomi_fixture_migration_owner nologin nosuperuser
+                   createrole nocreatedb bypassrls;
+               grant create on database miauyomi_backup_fixture to miauyomi_fixture_migration_owner;
+               grant usage on schema auth to miauyomi_fixture_migration_owner;
+               grant select (id,user_id,oauth_client_id,not_after), update (id)
+                   on auth.sessions to miauyomi_fixture_migration_owner;
+               grant select (id,client_type,deleted_at), update (id)
+                   on auth.oauth_clients to miauyomi_fixture_migration_owner;
+               grant select (id,user_id,client_id,revoked_at), update (id)
+                   on auth.oauth_consents to miauyomi_fixture_migration_owner;
+               do $roles$
+               declare r text;
+               begin
+                   foreach r in array array['anon','authenticated','service_role'] loop
+                     if not exists(select 1 from pg_roles where rolname=r) then
+                       execute format('create role %I nologin',r);
+                     end if;
+                   end loop;
+               end
+               $roles$;""")
+        for name in ("schema.sql", "session_fence.sql", "postgres_gateway.sql"):
+            sql("set role miauyomi_fixture_migration_owner;\n" +
+                Path(__file__).parents[1].joinpath(name).read_text())
+        sql("""create table miauyomi_backup_v2.fixture_session (
+            id uuid primary key, owner uuid not null, client_id text not null,
+            revoked boolean not null default false
+        )""")
 
     def setUp(self):
         sql("truncate miauyomi_backup_v2.scope, miauyomi_backup_v2.ledger, miauyomi_backup_v2.fixture_session, miauyomi_backup_v2.session_fence_config, auth.sessions, auth.oauth_clients, auth.oauth_consents")
@@ -265,7 +288,7 @@ class TestMetadataPg(unittest.TestCase):
             "update miauyomi_backup_v2.scope set consent=false",
             "delete from miauyomi_backup_v2.ledger",
             "select oauth_client_id from miauyomi_backup_v2.session_fence_config",
-            "set role miauyomi_backup_session_fence_owner",
+            "set role miauyomi_fixture_migration_owner",
         )
         for statement in forbidden:
             connection = restricted_fixture_connection()
@@ -287,16 +310,39 @@ class TestMetadataPg(unittest.TestCase):
         self.assertEqual(sql(call, (who.session_id, self.verify.sessions[self.b].owner, client_id)), [(False,)])
         self.assertEqual(sql(call, (who.session_id, who.owner, str(uuid4()))), [(False,)])
         self.add_oauth_grant(who.owner, client_id)
-        # The role-specific UPDATE lock policy must not permit writing even
-        # the minimal granted lock column, and the definer remains NOLOGIN.
-        direct = connect()
-        try:
-            with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
-                with direct, direct.cursor() as cursor:
-                    cursor.execute("set local role miauyomi_backup_session_fence_owner")
-                    cursor.execute("update auth.sessions set id=id where id=%s", (who.session_id,))
-        finally:
-            direct.close()
+        # No new Auth policies, Auth table privileges, or public/app
+        # function rights. The private owner mirrors hosted postgres.
+        self.assertEqual(sql("""
+            select r.rolsuper, r.rolbypassrls, p.prosecdef,
+                   p.proconfig, pg_get_userbyid(p.proowner)
+            from pg_proc p join pg_roles r on r.oid=p.proowner
+            where p.oid='miauyomi_backup_v2.lock_live_session(uuid,uuid,uuid)'::regprocedure
+        """), [(False, True, True, ['search_path=""'], 'miauyomi_fixture_migration_owner')])
+        self.assertEqual(sql("select count(*) from pg_policies where schemaname='auth'"), [(0,)])
+        self.assertEqual(sql("""
+            select has_schema_privilege('miauyomi_fixture_migration_owner','auth','USAGE WITH GRANT OPTION'),
+                   pg_has_role('miauyomi_fixture_migration_owner','postgres','MEMBER')
+        """), [(False, False)])
+        for role in ("anon", "authenticated", "service_role"):
+            self.assertEqual(sql("""
+                select has_schema_privilege(%s,'miauyomi_backup_v2','USAGE'),
+                       has_function_privilege(%s,'miauyomi_backup_v2.lock_live_session(uuid,uuid,uuid)','EXECUTE')
+            """, (role, role)), [(False, False)])
+            direct = connect()
+            try:
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    with direct, direct.cursor() as cursor:
+                        cursor.execute("set local role " + role)
+                        cursor.execute(call, args)
+            finally:
+                direct.close()
+        for role in ("miauyomi_backup_runtime", "miauyomi_backup_gateway_login"):
+            self.assertEqual(sql("""
+                select has_schema_privilege(%s,'auth','USAGE'),
+                       has_column_privilege(%s,'auth.sessions','id','SELECT'),
+                       has_column_privilege(%s,'auth.oauth_clients','id','SELECT'),
+                       has_column_privilege(%s,'auth.oauth_consents','id','UPDATE')
+            """, (role, role, role, role)), [(False, False, False, False)])
         sessions_oid = sql("select 'auth.sessions'::regclass::oid")[0][0]
         connection = connect()
         try:
@@ -304,7 +350,7 @@ class TestMetadataPg(unittest.TestCase):
                 cursor.execute("set local role miauyomi_backup_runtime")
                 cursor.execute("select has_column_privilege(current_user,%s::oid,'id','SELECT'), "
                                "has_column_privilege(current_user,%s::oid,'id','UPDATE'), "
-                               "pg_has_role(current_user,'miauyomi_backup_session_fence_owner','MEMBER')",
+                               "pg_has_role(current_user,'miauyomi_fixture_migration_owner','MEMBER')",
                                (sessions_oid,sessions_oid))
                 self.assertEqual(cursor.fetchone(), (False, False, False))
                 cursor.execute(call, args)

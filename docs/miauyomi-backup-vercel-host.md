@@ -47,20 +47,21 @@ login, e entra em `miauyomi_backup_runtime` só durante a transação.
 O runtime lê as colunas de escopo, atualiza somente revisão/manifesto ativo
 e registra as transições necessárias no ledger. Não pode modificar
 consentimento, editar a configuração de OAuth, acessar `auth.sessions`,
-assumir o definer nem apagar linhas do ledger. O definer NOLOGIN
-`miauyomi_backup_session_fence_owner` recebe só as permissões necessárias
-para a verificação do cliente, consentimento OAuth e sessão sob locks.
-O preflight de metadados hospedados confirmou RLS habilitada em auth.sessions,
-sem políticas existentes. As duas políticas novas são exclusivas do definer,
-restritas ao cliente configurado e ao dono com consentimento, com UPDATE
-WITH CHECK false para permitir lock sem edição. As tabelas OAuth não têm
-RLS ativa; os privilégios de lock se limitam às colunas necessárias e ao
-id (UPDATE), para o definer NOLOGIN, nunca runtime. A fixture PG17 usa RLS
-ativa em auth.sessions e testa revogação de grant mesmo com sessão presente,
-locks e negação de DML. O cliente
+assumir o definer nem apagar linhas do ledger. A função privada `lock_live_session` é SECURITY DEFINER, criada pelo
+administrador `postgres` com o search_path vazio. Conforme a [orientação
+oficial da Supabase](https://supabase.com/kb/troubleshooting/permission-errors-when-granting-custom-roles-access-to-the-auth-schema-9e32e7),
+roles personalizadas não recebem acesso ao schema Auth no ambiente
+hospedado. O preflight confirmou que postgres já possui USAGE, SELECT e
+UPDATE nas colunas necessárias para os locks, e BYPASSRLS. A função usa
+apenas essas permissões existentes, retorna booleano e verifica a identidade,
+consentimento, cliente, grant, sessão e expiração sob locks. Não concede
+acesso, cria políticas ou altera tabelas Auth. Runtime segue NOLOGIN sem
+BYPASSRLS, sem acesso Auth, sem membership no proprietário. A fixture usa
+um administrador não superuser, sem Auth ownership/grant option, com os
+privilégios existentes equivalentes e RLS ativa. O cliente
 OAuth verificado precisa ser configurado pelo administrador no singleton
 privado. Execute a rotação com o gateway desligado. O banco hospedado precisa
-confirmar a visibilidade efetiva do definer sob as políticas RLS e a
+confirmar os privilégios efetivos de postgres e a
 integração real de autenticação/consentimento antes de habilitar o gateway.
 
 ## Variáveis do servidor

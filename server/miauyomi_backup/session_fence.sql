@@ -1,8 +1,11 @@
 -- Candidate only; requires explicit deployment approval. Run once as a
--- reviewed migration administrator AFTER schema.sql and auth.sessions exist.
--- Dedicated NOLOGIN roles: no membership in the definer role for runtime.
-create role miauyomi_backup_session_fence_owner nologin noinherit;
-create role miauyomi_backup_runtime nologin noinherit;
+-- reviewed postgres migration administrator AFTER schema.sql and auth tables.
+-- On hosted Supabase postgres already has Auth access; custom roles cannot
+-- be granted auth schema USAGE by postgres. Follow official KB option 1:
+-- postgres-owned narrow private SECURITY DEFINER, NOLOGIN runtime separately.
+-- https://supabase.com/kb/troubleshooting/permission-errors-when-granting-custom-roles-access-to-the-auth-schema-9e32e7
+-- No Auth grants, policies or ownership changes.
+create role miauyomi_backup_runtime nologin noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
 
 create table miauyomi_backup_v2.session_fence_config (
     singleton boolean primary key default true check (singleton),
@@ -12,44 +15,14 @@ revoke all on miauyomi_backup_v2.session_fence_config from public;
 -- Initially empty: disabled until a deployment administrator configures the
 -- verified dedicated OAuth client UUID. Never infer this from JWT/input.
 
-grant usage on schema miauyomi_backup_v2, auth to miauyomi_backup_session_fence_owner;
-grant select (singleton, oauth_client_id), update (singleton) on miauyomi_backup_v2.session_fence_config
-    to miauyomi_backup_session_fence_owner;
--- PostgreSQL requires UPDATE privilege on at least one column for row locks.
--- The NOLOGIN definer is not granted to any runtime or application role.
-grant select (owner, consent), update (owner) on miauyomi_backup_v2.scope
-    to miauyomi_backup_session_fence_owner;
-grant select (id, user_id, oauth_client_id, not_after), update (id) on auth.sessions
-    to miauyomi_backup_session_fence_owner;
-grant select (id, client_type, deleted_at), update (id) on auth.oauth_clients
-    to miauyomi_backup_session_fence_owner;
-grant select (id, user_id, client_id, revoked_at), update (id) on auth.oauth_consents
-    to miauyomi_backup_session_fence_owner;
-
--- Hosted auth.sessions has RLS enabled and no existing policies. Permit
--- only the sealed definer to see/lock sessions for the configured app
--- and explicitly consenting scope. UPDATE USING is necessary for row
--- locks; WITH CHECK false prevents actual UPDATE through this role.
-create policy miauyomi_backup_fence_select on auth.sessions for select
-    to miauyomi_backup_session_fence_owner
-    using (
-        oauth_client_id = (select c.oauth_client_id from miauyomi_backup_v2.session_fence_config c where c.singleton)
-        and exists (select 1 from miauyomi_backup_v2.scope s where s.owner = user_id and s.consent)
-    );
-create policy miauyomi_backup_fence_lock on auth.sessions for update
-    to miauyomi_backup_session_fence_owner
-    using (
-        oauth_client_id = (select c.oauth_client_id from miauyomi_backup_v2.session_fence_config c where c.singleton)
-        and exists (select 1 from miauyomi_backup_v2.scope s where s.owner = user_id and s.consent)
-    )
-    with check (false);
-
+-- Function owner is the reviewed migration actor (postgres on hosted).
+-- It uses the existing Auth privileges only; runtime cannot access Auth.
 create function miauyomi_backup_v2.lock_live_session(
     p_session uuid, p_owner uuid, p_client uuid
 ) returns boolean
 language plpgsql
 security definer
-set search_path = pg_catalog, pg_temp
+set search_path = ''
 as $function$
 declare
     configured_client uuid;
@@ -107,11 +80,9 @@ begin
 end
 $function$;
 
--- Transfer ownership, never execute as an admin or as the runtime owner.
-grant create on schema miauyomi_backup_v2 to miauyomi_backup_session_fence_owner;
-alter function miauyomi_backup_v2.lock_live_session(uuid, uuid, uuid)
-    owner to miauyomi_backup_session_fence_owner;
-revoke create on schema miauyomi_backup_v2 from miauyomi_backup_session_fence_owner;
+-- Retain the migration actor's ownership; never grant membership in that
+-- role to the gateway. Both schema and function are private. No dynamic SQL
+-- in the function, only fully qualified reads/locks and a boolean result.
 revoke all on function miauyomi_backup_v2.lock_live_session(uuid, uuid, uuid) from public;
 do $$
 declare r text;
@@ -127,9 +98,6 @@ $$;
 grant usage on schema miauyomi_backup_v2 to miauyomi_backup_runtime;
 grant execute on function miauyomi_backup_v2.lock_live_session(uuid, uuid, uuid)
     to miauyomi_backup_runtime;
--- No direct auth-table privileges for runtime. Dedicated login and
--- scope/ledger DML grants remain separate, reviewed provisioning steps.
--- The Auth-table policies and minimal UPDATE(id) grants are for row locks
--- only, not writable operations. The definer is sealed, not assumed by
--- runtime. No BYPASSRLS, no existing Auth policy changes. If the hosted
--- administrator cannot create the narrow policies, stop; never bypass RLS.
+-- No direct Auth-table/schema privileges or membership for runtime.
+-- Dedicated login and scope/ledger DML grants remain separate. No RLS,
+-- table grants, Auth data, or role permissions changed on hosted Auth.
