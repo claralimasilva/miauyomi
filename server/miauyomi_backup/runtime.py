@@ -10,13 +10,11 @@ def lock_conta_miau_session(cursor, session):
     # Lock the authoritative OAuth session in the same DB transaction as CAS.
     # SHARE conflicts with both expiry updates and deletion/revocation.
     cursor.execute(
-        """select id from auth.sessions
-           where id=%s and user_id=%s and oauth_client_id=%s
-             and (not_after is null or not_after > clock_timestamp())
-           for share""",
+        "select miauyomi_backup_v2.lock_live_session(%s::uuid,%s::uuid,%s::uuid)",
         (session.session_id, session.owner, session.client_id),
     )
-    return cursor.fetchone() is not None
+    result = cursor.fetchone()
+    return result is not None and result[0] is True
 
 
 def create_gateway(

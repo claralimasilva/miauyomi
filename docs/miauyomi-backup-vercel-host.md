@@ -70,3 +70,34 @@ cleanup in this candidate. Production use requires explicit approval of
 deletion policy, separate role, proof of grace, IAM and real S3 behavior.
 The adapter is private, not a route; only the existing ledger may authorize
 retirement/deletion. No production resources were changed.
+
+## Session fence candidate and OFF preview packaging
+
+After schema.sql and the authoritative auth.sessions table are present, the
+separate session_fence.sql candidate provisions two NOLOGIN roles. The runtime
+role can execute the helper but cannot access auth.sessions or assume the
+definer role. The migration administrator must set the private singleton
+oauth_client_id to the verified Miauyomi client. It starts empty and denies.
+The helper locks the consented scope then the exact live session, returns a
+boolean, uses fixed search_path and qualified objects. Its isolated definer
+owns the function and has only the column permissions necessary for the
+locks (PostgreSQL requires an UPDATE column privilege for FOR SHARE).
+Hosted permission/RLS proof is still required. Do not grant BYPASSRLS,
+admin membership, or broad auth writes. No hosted SQL was run. Provision
+the dedicated runtime login separately, with reviewed ledger/scope DML and
+SET ROLE miauyomi_backup_runtime for transactions, never direct auth DML.
+
+For an OFF preview, reconstruct the existing static site from the verified
+deployment unchanged in a private build directory, serve only its static
+assets via public output directory. Copy
+server/miauyomi_backup/deploy_template/api/miauyomi_backup.py into its root api/
+and package the reviewed Python runtime modules. The template defines only
+the WSGI entry, not a replacement site or a deployment command. Add the exact
+versioned internal rewrites to the existing vercel.json retaining the current
+global security headers. Prove actual PATH_INFO preserves the client route;
+if platform rewriting does not, keep OFF and do not invent an internal header
+or query-string routing bypass. Existing static assets, site index and
+release script must preserve original paths/bytes. Preview checks must show
+503 disabled for exact gateway routes, 404 for other paths, public static
+assets unchanged and no server source or configuration exposed. No deploy or
+static site replacement is part of this PR.

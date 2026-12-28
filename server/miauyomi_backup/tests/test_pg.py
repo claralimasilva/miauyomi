@@ -139,9 +139,10 @@ class TestMetadataPg(unittest.TestCase):
                    id uuid primary key, user_id uuid not null,
                    oauth_client_id uuid not null, not_after timestamptz
                )""")
+        sql(Path(__file__).parents[1].joinpath("session_fence.sql").read_text())
 
     def setUp(self):
-        sql("truncate miauyomi_backup_v2.scope, miauyomi_backup_v2.ledger, miauyomi_backup_v2.fixture_session")
+        sql("truncate miauyomi_backup_v2.scope, miauyomi_backup_v2.ledger, miauyomi_backup_v2.fixture_session, miauyomi_backup_v2.session_fence_config, auth.sessions")
         self.verify = Verifier()
         self.storage = Storage()
         self.service = MetadataPlane(connect, self.verify, lock_live, self.storage, "fixture-yomi", max_committed=8)
@@ -170,6 +171,7 @@ class TestMetadataPg(unittest.TestCase):
             s3=VersionedBucket(), bucket="fixture", region="us-east-2",
             expected_bucket_owner="000000000000", max_committed=8,
         )
+        sql("insert into miauyomi_backup_v2.session_fence_config(oauth_client_id) values(%s)",(client_id,))
         gateway = create_gateway(**config)
 
         def head():
@@ -185,6 +187,47 @@ class TestMetadataPg(unittest.TestCase):
         self.assertEqual(
             wsgi(create_gateway(), "GET", PREFIX + "/head")[1], {"error": "disabled"},
         )
+
+
+    def test_session_definer_runtime_grants_and_locks(self):
+        who = self.verify.sessions[self.a]
+        client_id = str(uuid4())
+        args = (who.session_id, who.owner, client_id)
+        call = "select miauyomi_backup_v2.lock_live_session(%s::uuid,%s::uuid,%s::uuid)"
+        sql("insert into auth.sessions(id,user_id,oauth_client_id) values(%s,%s,%s)", args)
+        self.assertEqual(sql(call, args), [(False,)])  # no approved app client
+        sql("insert into miauyomi_backup_v2.session_fence_config(oauth_client_id) values(%s)",(client_id,))
+        self.assertEqual(sql(call, (who.session_id, self.verify.sessions[self.b].owner, client_id)), [(False,)])
+        self.assertEqual(sql(call, (who.session_id, who.owner, str(uuid4()))), [(False,)])
+        sessions_oid = sql("select 'auth.sessions'::regclass::oid")[0][0]
+        connection = connect()
+        try:
+            with connection, connection.cursor() as cursor:
+                cursor.execute("set local role miauyomi_backup_runtime")
+                cursor.execute("select has_column_privilege(current_user,%s::oid,'id','SELECT'), "
+                               "has_column_privilege(current_user,%s::oid,'id','UPDATE'), "
+                               "pg_has_role(current_user,'miauyomi_backup_session_fence_owner','MEMBER')",
+                               (sessions_oid,sessions_oid))
+                self.assertEqual(cursor.fetchone(), (False, False, False))
+                cursor.execute(call, args)
+                self.assertEqual(cursor.fetchone(), (True,))
+                # The helper's scope and auth row locks block concurrent revocation.
+                for statement, parameters in (
+                    ("update auth.sessions set not_after=clock_timestamp() where id=%s", (who.session_id,)),
+                    ("update miauyomi_backup_v2.scope set consent=false where owner=%s", (who.owner,)),
+                ):
+                    other = connect()
+                    try:
+                        with self.assertRaises(psycopg2.errors.LockNotAvailable):
+                            with other, other.cursor() as writer:
+                                writer.execute("set local lock_timeout='100ms'")
+                                writer.execute(statement, parameters)
+                    finally:
+                        other.close()
+        finally:
+            connection.close()
+        sql("update miauyomi_backup_v2.scope set consent=false where owner=%s", (who.owner,))
+        self.assertEqual(sql(call, args), [(False,)])
 
     def add_owner(self):
         owner, generation, session_id, token = map(str, (uuid4(), uuid4(), uuid4(), uuid4()))
