@@ -6,6 +6,7 @@ from datetime import datetime, timezone, timedelta
 
 from .http import PREFIX, SNAPSHOT, application
 from .runtime import create_gateway
+from .cleanup import ExactVersionCleanup
 from .security import JwtVerifier, Denied, canonical_uuid
 
 def allowed(env):
@@ -71,6 +72,14 @@ def config(settings):
     c["MAX_COMMITTED"] = int(c["MAX_COMMITTED"])
     if not 1 <= c["MAX_COMMITTED"] <= 100:
         raise ValueError("invalid quota")
+    if settings.get("MIAUYOMI_BACKUP_RETENTION_ENABLED") == "true":
+        role = settings.get("MIAUYOMI_BACKUP_CLEANUP_ROLE_ARN", "")
+        if role != f"arn:aws:iam::{owner}:role/MiauyomiBackupCleanup" or c["MAX_COMMITTED"] != 4:
+            raise ValueError("invalid retention configuration")
+        grace = int(settings.get("MIAUYOMI_BACKUP_CLEANUP_GRACE_SECONDS", ""))
+        if grace < 60:
+            raise ValueError("invalid cleanup grace")
+        c["CLEANUP_ROLE_ARN"], c["CLEANUP_GRACE_SECONDS"] = role, grace
     return c
 
 def make_app(settings=None, *, load=dependencies, compose=create_gateway):
@@ -124,10 +133,30 @@ def make_app(settings=None, *, load=dependencies, compose=create_gateway):
                               retries={"total_max_attempts": 1}))
             def connect():
                 return pg.connect(c["DATABASE_URL"], sslmode="verify-full", connect_timeout=5)
+            retention = {}
+            if "CLEANUP_ROLE_ARN" in c:
+                # Only acquire the separate role on a ledger-approved cleanup.
+                # No access to cleanup credentials during ordinary backup/GET.
+                def cleanup_client():
+                    creds = sts.assume_role_with_web_identity(
+                        RoleArn=c["CLEANUP_ROLE_ARN"], RoleSessionName="MiauyomiBackupCleanup",
+                        WebIdentityToken=token, DurationSeconds=900)["Credentials"]
+                    if creds["Expiration"] <= datetime.now(timezone.utc) + timedelta(seconds=180):
+                        raise ValueError("cleanup credentials expire too soon")
+                    return boto3.client("s3", region_name=region,
+                        endpoint_url=f"https://s3.{region}.amazonaws.com",
+                        aws_access_key_id=creds["AccessKeyId"],
+                        aws_secret_access_key=creds["SecretAccessKey"],
+                        aws_session_token=creds["SessionToken"],
+                        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"},
+                                      connect_timeout=3, read_timeout=8,
+                                      retries={"total_max_attempts": 1}))
+                retention = {"retain_latest": 3, "cleanup_grace_seconds": c["CLEANUP_GRACE_SECONDS"],
+                    "cleanup_version": ExactVersionCleanup(cleanup_client, c["AWS_BUCKET"], c["AWS_OWNER"])}
             gateway = compose(enabled=True, connect=connect, jwt_module=jwt, signing_keys=keys,
                 supabase_url=c["SUPABASE_URL"], oauth_client_id=c["OAUTH_CLIENT_ID"],
                 s3=s3, bucket=c["AWS_BUCKET"], region=region,
-                expected_bucket_owner=c["AWS_OWNER"], max_committed=c["MAX_COMMITTED"])
+                expected_bucket_owner=c["AWS_OWNER"], max_committed=c["MAX_COMMITTED"], **retention)
         except Denied:
             return reply(start, "403 Forbidden", "denied")
         except Exception:

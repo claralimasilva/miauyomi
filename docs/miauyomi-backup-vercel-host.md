@@ -25,10 +25,13 @@ Server-only configuration (no values in Git or APK):
   expected 12-digit owner account and us-east-2.
 - MIAUYOMI_BACKUP_AWS_ROLE_ARN: dedicated same-account role MiauyomiGateway;
   no static access key and no AWS role from the request.
-- MIAUYOMI_BACKUP_MAX_COMMITTED: explicit bounded quota; this host does not
-  yet configure optional retirement or deletion (requires separate role,
-  cleanup capability, and verification). Do not activate with a permanently
-  exhausting quota.
+- MIAUYOMI_BACKUP_MAX_COMMITTED: explicit bounded quota. To allow repeatable
+  retention use 4 only with the optional configuration below.
+- MIAUYOMI_BACKUP_RETENTION_ENABLED: absent/off by default; literal true
+  enables retention of three committed revisions only.
+- MIAUYOMI_BACKUP_CLEANUP_ROLE_ARN: dedicated same-account role
+  MiauyomiBackupCleanup, never the normal signing role.
+- MIAUYOMI_BACKUP_CLEANUP_GRACE_SECONDS: approved transfer grace (>=60 seconds).
 
 Vercel injects x-vercel-oidc-token in the Function request context. Authenticate
 the Conta Miau user first; the server exchanges the Vercel request JWT with
@@ -47,3 +50,23 @@ database migration or IAM edit is included. Tests use no external calls:
 
 References: https://vercel.com/docs/oidc/aws and
 https://vercel.com/docs/oidc/reference .
+
+## Exact-version cleanup (OFF by default)
+
+The separate role is acquired lazily only when the ledger selects a retired
+version under its scope/session lock after all grant expirations and grace.
+AWS IAM role trust must be identical exact issuer/audience/production project
+constraints to the signing role; permissions only s3:DeleteObjectVersion on
+the Miauyomi prefix and s3:ListBucketVersions on the existing bucket limited by
+s3:prefix= miauyomi-v2/*. No s3:DeleteObject, no wildcard bucket, no access to
+Miauboxd objects. Each request lists only the exact immutable key prefix,
+filters exact key and VersionId, and follows up to five pages. A complete
+authorized listing must confirm absence before reporting success. An
+ambiguous marker, failed response, permission failure, exhausted listing
+limit or unconfirmed deletion returns false (ledger does not mark purged).
+The only deletion call carries exact VersionId and ExpectedBucketOwner.
+No lifecycle rule or scheduled worker, no staging cleanup or prior-generation
+cleanup in this candidate. Production use requires explicit approval of
+deletion policy, separate role, proof of grace, IAM and real S3 behavior.
+The adapter is private, not a route; only the existing ledger may authorize
+retirement/deletion. No production resources were changed.

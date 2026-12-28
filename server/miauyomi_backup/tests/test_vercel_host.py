@@ -138,5 +138,40 @@ class HostTest(unittest.TestCase):
         pg.connect.assert_not_called()
         compose.assert_not_called()
 
+    def test_opt_in_cleanup_uses_separate_lazy_role(self):
+        settings, values, env, boto, jwt, pg, config, sts, s3, load = self.configured()
+        cleanup_role = f"arn:aws:iam::{values['AWS_OWNER']}:role/MiauyomiBackupCleanup"
+        settings.update({"MIAUYOMI_BACKUP_RETENTION_ENABLED": "true",
+            "MIAUYOMI_BACKUP_MAX_COMMITTED": "4",
+            "MIAUYOMI_BACKUP_CLEANUP_ROLE_ARN": cleanup_role,
+            "MIAUYOMI_BACKUP_CLEANUP_GRACE_SECONDS": "120"})
+        clean = Mock()
+        clean.list_object_versions.return_value = {"IsTruncated": False}
+        boto.client.side_effect = [sts, s3, clean]
+        sts.assume_role_with_web_identity.side_effect = [
+            sts.assume_role_with_web_identity.return_value,
+            {"Credentials": {"AccessKeyId": "clean-access", "SecretAccessKey": "clean-secret",
+              "SessionToken": "clean-session", "Expiration": datetime.now(timezone.utc) + timedelta(minutes=15)}},
+        ]
+        gateway = Mock(return_value=[b"ok"])
+        compose = Mock(return_value=gateway)
+        self.assertEqual(b"".join(make_app(settings, load=load, compose=compose)(env, Mock())), b"ok")
+        self.assertEqual(sts.assume_role_with_web_identity.call_count, 1)
+        self.assertEqual(boto.client.call_count, 2)
+        kwargs = compose.call_args.kwargs
+        self.assertEqual(kwargs["retain_latest"], 3)
+        self.assertEqual(kwargs["max_committed"], 4)
+        self.assertEqual(kwargs["cleanup_grace_seconds"], 120)
+        key = "miauyomi-v2/00000000-0000-0000-0000-000000000001.json.gz"
+        self.assertTrue(kwargs["cleanup_version"](key, "opaque-version"))
+        self.assertEqual(sts.assume_role_with_web_identity.call_args, call(
+            RoleArn=cleanup_role, RoleSessionName="MiauyomiBackupCleanup",
+            WebIdentityToken=env["HTTP_X_VERCEL_OIDC_TOKEN"], DurationSeconds=900))
+        self.assertEqual(boto.client.call_args.kwargs["aws_access_key_id"], "clean-access")
+        self.assertEqual(boto.client.call_args.kwargs["aws_secret_access_key"], "clean-secret")
+        self.assertEqual(boto.client.call_args.kwargs["aws_session_token"], "clean-session")
+        clean.delete_object.assert_not_called()
+        s3.delete_object.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
