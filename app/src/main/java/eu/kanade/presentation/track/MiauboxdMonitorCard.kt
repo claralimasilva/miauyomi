@@ -133,6 +133,12 @@ internal fun MiauboxdMonitorCard(
                     remote?.linkedChapterReads?.toString(),
                 )
                 VerticalDivider()
+                RemoteUnavailableField(
+                    stringResource(MR.strings.last_read_chapter),
+                    Modifier.weight(1f),
+                    remote?.maxChapterNumber?.toString()?.removeSuffix(".0"),
+                )
+                VerticalDivider()
                 RemoteUnavailableField(stringResource(MR.strings.score), Modifier.weight(1f), remote?.rating5?.toString())
             }
             HorizontalDivider()

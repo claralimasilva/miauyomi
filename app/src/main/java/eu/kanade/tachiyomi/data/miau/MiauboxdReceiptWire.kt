@@ -70,6 +70,7 @@ internal data class MiauboxdLinkProjection(
     val status: String?,
     val rating5: Double?,
     val linkedChapterReads: Int?,
+    val maxChapterNumber: Double? = null,
 )
 
 /** Pure codecs only. No HTTP client, authorization material, logging or storage. */
@@ -239,17 +240,16 @@ internal object MiauboxdReceiptWire {
     fun decodeProjection(httpStatus: Int, body: String): MiauboxdLinkProjection? {
         if (httpStatus != 200) return null
         val row = parse(body) as? JsonObject ?: throw IllegalArgumentException("Invalid monitor response")
-        require(
-            row.keys == setOf(
-                "title",
-                "status",
-                "rating_5",
-                "linked_chapter_reads",
-                "total_chapters",
-                "started_at",
-                "completed_at",
-            ),
+        val requiredKeys = setOf(
+            "title",
+            "status",
+            "rating_5",
+            "linked_chapter_reads",
+            "total_chapters",
+            "started_at",
+            "completed_at",
         )
+        require(row.keys == requiredKeys || row.keys == requiredKeys + "max_chapter_number")
         require(listOf("total_chapters", "started_at", "completed_at").all { row[it] == JsonNull })
         val title = requireNotNull(row.optionalString("title"))
         require(title.isNotBlank() && title.length <= 160 && title.none { it.isISOControl() })
@@ -269,7 +269,11 @@ internal object MiauboxdReceiptWire {
             require(count is JsonPrimitive && !count.isString)
             requireNotNull(count.intOrNull).also { require(it in 0..100000) }
         }
-        return MiauboxdLinkProjection(title, status, rating5, linkedReads)
+        val maxNumber = row["max_chapter_number"]?.takeUnless { it == JsonNull }?.let { number ->
+            require(number is JsonPrimitive && !number.isString)
+            requireNotNull(number.doubleOrNull).also { require(it.isFinite() && it >= 0.0) }
+        }
+        return MiauboxdLinkProjection(title, status, rating5, linkedReads, maxNumber)
     }
 }
 // KMK <--

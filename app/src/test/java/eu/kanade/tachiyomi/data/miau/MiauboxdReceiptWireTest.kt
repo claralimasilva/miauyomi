@@ -109,6 +109,14 @@ class MiauboxdReceiptWireTest {
         val projection = """{"title":"Synthetic Work","status":"active","rating_5":4.5,"linked_chapter_reads":2,"total_chapters":null,"started_at":null,"completed_at":null}"""
         MiauboxdReceiptWire.readBody(uuid) shouldBe Json.parseToJsonElement("""{"p_link_id":"$uuid"}""")
         MiauboxdReceiptWire.decodeProjection(200, projection) shouldBe MiauboxdLinkProjection("Synthetic Work", "active", 4.5, 2)
+        val withNumber = projection.dropLast(1) + ""","max_chapter_number":12.5}"""
+        MiauboxdReceiptWire.decodeProjection(200, withNumber) shouldBe MiauboxdLinkProjection("Synthetic Work", "active", 4.5, 2, 12.5)
+        MiauboxdReceiptWire.decodeProjection(200, withNumber.replace("12.5", "null")) shouldBe MiauboxdLinkProjection("Synthetic Work", "active", 4.5, 2)
+        MiauboxdReceiptWire.decodeProjection(200, withNumber.replace("12.5", "0")) shouldBe MiauboxdLinkProjection("Synthetic Work", "active", 4.5, 2, 0.0)
+        for (invalidNumber in listOf("-1", "\"12.5\"", "true", "1e999", "[]", "{}")) {
+            runCatching { MiauboxdReceiptWire.decodeProjection(200, withNumber.replace("12.5", invalidNumber)) }.isFailure shouldBe true
+        }
+        runCatching { MiauboxdReceiptWire.decodeProjection(200, withNumber.dropLast(1) + ""","extra":1}""") }.isFailure shouldBe true
         for (invalid in listOf(
             projection.replace("\"total_chapters\":null", "\"total_chapters\":12"),
             projection.replace("\"started_at\":null", "\"started_at\":\"2026-12-26\""),
