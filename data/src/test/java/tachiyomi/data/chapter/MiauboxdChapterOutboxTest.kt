@@ -45,8 +45,11 @@ class MiauboxdChapterOutboxTest {
             runBlocking {
                 val workKey = "a".repeat(64)
                 assertTrue(store.canConfirm(1, 8, "/work"))
+                assertFalse(store.canConfirm(1, 9, "/work"))
+                assertFalse(store.canConfirm(1, 8, "/other"))
                 assertFalse(store.bind(1, 9, "/work", OWNER, workKey, LINK))
                 assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                assertFalse(store.canConfirm(1, 8, "/work"))
                 assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
                 assertFalse(store.bind(1, 8, "/work", "other", workKey, LINK))
                 var calls = 0
@@ -75,6 +78,7 @@ class MiauboxdChapterOutboxTest {
                 assertFalse(store.stop(1, OWNER, 8, "/work", "other-link"))
                 assertEquals(event, store.next(OWNER))
                 assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
+                assertFalse(store.canConfirm(1, 8, "/work"))
                 assertNull(store.next(OWNER))
                 assertFalse(
                     store.confirmIfUnbound(1, 8, "/work", false) {

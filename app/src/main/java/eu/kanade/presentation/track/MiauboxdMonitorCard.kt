@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,14 +48,31 @@ internal fun MiauboxdLogoIcon() {
     )
 }
 
-/** A local-only reference, with the same visual structure as TrackInfoItem. */
+/** A native add-tracking entry or a managed reference/link, like TrackInfoItem. */
 @Composable
 internal fun MiauboxdMonitorCard(
     title: String,
     localLinked: Boolean,
     onManage: () -> Unit,
     remote: MiauboxdLinkProjection? = null,
+    onSearch: (() -> Unit)? = null,
 ) {
+    if (onSearch != null && remote == null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MiauboxdLogoIcon()
+            TextButton(
+                onClick = onSearch,
+                modifier = Modifier.padding(start = 16.dp).weight(1f),
+            ) {
+                Text(stringResource(MR.strings.add_tracking))
+            }
+            VerticalDivider()
+            IconButton(onClick = onManage) {
+                Icon(Icons.Filled.MoreVert, stringResource(KMR.strings.miauboxd_reference_manage))
+            }
+        }
+        return
+    }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             MiauboxdLogoIcon()

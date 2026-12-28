@@ -322,6 +322,38 @@ internal fun rememberMiauboxdLocalSelection(
     }
 }
 
+/** Only an eligible, never-enrolled library work gets the native add-tracking entry. */
+@Composable
+internal fun rememberMiauboxdSearchAvailable(
+    mangaId: Long,
+    sourceId: Long,
+    sourceUrl: String,
+    enabled: Boolean,
+): Boolean {
+    val context = LocalContext.current
+    val account = remember(context) { MiauAccount.get(context) }
+    val epoch by account.miauboxdSessionChanges.collectAsState()
+    val revision by account.miauboxdReferenceChanges.collectAsState()
+    val change by MiauboxdMonitorJob.projectionChanges.collectAsState()
+    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, revision, change) {
+        val available by produceState(false) {
+            if (enabled && MiauboxdMonitorGate.enabled && sourceUrl.isNotBlank()) {
+                value = try {
+                    val selection = account.readMiauboxdReference(sourceId, sourceUrl)
+                    selection != null && account.withCurrentMonitorSelection(selection, sourceId, sourceUrl) {
+                        MiauboxdMonitorStore(Injekt.get<DatabaseHandler>()).canConfirm(mangaId, sourceId, sourceUrl)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+        available
+    }
+}
+
 /** Fresh read of only this already-confirmed link. A local hint is never a remote link. */
 @Composable
 internal fun rememberMiauboxdRemoteProjection(
