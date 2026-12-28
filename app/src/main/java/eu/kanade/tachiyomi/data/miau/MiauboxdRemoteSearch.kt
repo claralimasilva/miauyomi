@@ -101,6 +101,7 @@ internal sealed interface MiauboxdSearchState {
     data object Empty : MiauboxdSearchState
     data object Refine : MiauboxdSearchState
     data object Unavailable : MiauboxdSearchState
+    data object ReceiptTimeUnavailable : MiauboxdSearchState
     data object Failed : MiauboxdSearchState
     data object Invalidated : MiauboxdSearchState
     data class Results(
@@ -225,6 +226,11 @@ internal class MiauboxdSearchCoordinator(
         } catch (e: CancellationException) {
             if (active(token)) close()
             throw e
+        } catch (_: MiauboxdReceiptTimeUnavailable) {
+            if (active(token)) {
+                receipts = emptyMap()
+                mutableState.value = MiauboxdSearchState.ReceiptTimeUnavailable
+            }
         } catch (_: Exception) {
             if (active(token)) {
                 receipts = emptyMap()

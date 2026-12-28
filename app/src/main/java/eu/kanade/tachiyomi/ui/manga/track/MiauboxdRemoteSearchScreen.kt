@@ -268,6 +268,7 @@ private fun RemoteSearchContent(
                 MiauboxdSearchState.Empty -> Text(stringResource(KMR.strings.miauboxd_remote_search_empty))
                 MiauboxdSearchState.Refine -> Text(stringResource(KMR.strings.miauboxd_remote_search_refine))
                 MiauboxdSearchState.Unavailable -> Text(stringResource(KMR.strings.miauboxd_remote_search_unavailable))
+                MiauboxdSearchState.ReceiptTimeUnavailable -> Text(stringResource(KMR.strings.miauboxd_remote_receipt_time_unavailable))
                 MiauboxdSearchState.Failed -> Text(stringResource(KMR.strings.miauboxd_remote_search_failed))
                 MiauboxdSearchState.Invalidated -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalidated))
                 MiauboxdSearchState.FixtureAcknowledged -> Text(stringResource(KMR.strings.miauboxd_remote_search_not_linked))

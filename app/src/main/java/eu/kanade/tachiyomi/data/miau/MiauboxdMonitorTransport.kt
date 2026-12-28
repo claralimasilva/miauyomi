@@ -21,7 +21,11 @@ internal object MiauboxdMonitorGate {
     val enabled: Boolean get() = BuildConfig.MIAUBOXD_MONITOR_ENABLED
 }
 
-internal data class MiauboxdRpcReply(val status: Int, val body: String)
+internal data class MiauboxdRpcReply(
+    val status: Int,
+    val body: String,
+    val receiptClock: MiauboxdReceiptClock? = null,
+)
 
 internal object MiauboxdMonitorRpc {
     const val RECORD_RPC = "miauboxd_miauyomi_record_chapter_v1"
@@ -45,6 +49,7 @@ internal object MiauboxdMonitorRpc {
         withContext(Dispatchers.IO) {
             check(MiauboxdMonitorGate.enabled)
             require(name in methods && Regex("https://[a-z0-9-]+\\.supabase\\.co").matches(session.supabaseUrl))
+            val startedMs = android.os.SystemClock.elapsedRealtime()
             val conn = URL("${session.supabaseUrl}/rest/v1/rpc/$name").openConnection() as HttpsURLConnection
             try {
                 conn.instanceFollowRedirects = false
@@ -76,7 +81,16 @@ internal object MiauboxdMonitorRpc {
                 } else {
                     ""
                 }
-                MiauboxdRpcReply(status, body)
+                val receiptClock = if (name == MiauboxdReceiptWire.MATCH_RPC && status == 200) {
+                    val date = conn.headerFields.entries.filter { it.key?.equals("Date", ignoreCase = true) == true }
+                        .flatMap { it.value }.singleOrNull()
+                    MiauboxdReceiptClock(date, startedMs, android.os.SystemClock.elapsedRealtime()) {
+                        android.os.SystemClock.elapsedRealtime()
+                    }
+                } else {
+                    null
+                }
+                MiauboxdRpcReply(status, body, receiptClock)
             } finally {
                 conn.disconnect()
             }
@@ -104,7 +118,8 @@ internal class AuthenticatedMiauboxdMonitorTransport(
         val session = session(scope) ?: return MiauboxdLookupResult.Unavailable
         return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
             val reply = MiauboxdMonitorRpc.post(session, MiauboxdReceiptWire.MATCH_RPC, MiauboxdReceiptWire.matchBody(scope, query))
-            MiauboxdReceiptWire.decodeLookup(reply.status, reply.body, scope, query, Instant.now())
+            val clock = if (reply.status == 200) requireNotNull(reply.receiptClock) else null
+            MiauboxdReceiptWire.decodeLookup(reply.status, reply.body, scope, query, Instant.now(), clock)
         }
     }
 

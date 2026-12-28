@@ -291,6 +291,7 @@
     <string name="miauboxd_remote_search_empty">No match in this search. Search in Miauboxd or create a custom work there.</string>
     <string name="miauboxd_remote_search_refine">Too many matches. Refine the search.</string>
     <string name="miauboxd_remote_search_unavailable">Private lookup is not yet available. You can search and create the work in Miauboxd.</string>
+    <string name="miauboxd_remote_receipt_time_unavailable">Could not verify the selection expiry. Search again. (MIAU-TIME)</string>
     <string name="miauboxd_remote_search_failed">Could not verify the search or selection. Try again.</string>
     <string name="miauboxd_remote_search_invalidated">Account or work changed. Reopen this screen.</string>
     <string name="miauboxd_remote_search_not_linked">Test acknowledgement only. No remote link was saved.</string>

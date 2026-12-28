@@ -105,6 +105,50 @@ class MiauboxdReceiptWireTest {
     }
 
     @Test
+    fun `HTTPS date and elapsed time validate selection despite handset clock skew`() {
+        val fixture = body
+            .replace("fixture-1", "anilist:manga:123456")
+            .replace("Synthetic Work", "Test Map")
+            .replace("\"author\":null", "\"author\":\"Test\"")
+            .replace("\"language\":\"pt\"", "\"language\":null")
+            .replace("anilist:manga:70", "anilist:manga:123456\",\"mal:manga:654321")
+            .replace(expiry, "2026-12-26T12:05:00.250123+00:00")
+        val title = MiauboxdLookupQuery.Title("TEST MAP")
+        val behind = Instant.parse("2026-12-26T12:00:00.100Z")
+        runCatching { MiauboxdReceiptWire.decodeLookup(200, fixture, scope, title, behind) }.isFailure shouldBe true
+        var elapsed = 1_100L
+        val clock = MiauboxdReceiptClock("Sat, 26 Dec 2026 12:00:00 GMT", 1_000L, elapsed) { elapsed }
+        val matches = MiauboxdReceiptWire.decodeLookup(200, fixture, scope, title, behind, clock) as MiauboxdLookupResult.Matches
+        val receipt = requireNotNull(matches.candidates.single().receipt)
+        receipt.validAt(behind, scope) shouldBe true
+        // Civil clock changes cannot extend or expire the monotonic deadline.
+        receipt.validAt(behind.plusSeconds(3600), scope) shouldBe true
+        receipt.validAt(behind.minusSeconds(3600), scope.copy(sessionEpoch = 2)) shouldBe false
+        elapsed += 299_149L
+        receipt.validAt(behind, scope) shouldBe true
+        elapsed += 1
+        receipt.validAt(behind.minusSeconds(3600), scope) shouldBe false
+        runCatching { receipt.confirmationBody(scope, behind) }.isFailure shouldBe true
+    }
+
+    @Test
+    fun `missing malformed or stale server date and excessive expiry fail closed`() {
+        val date = "Sat, 26 Dec 2026 12:00:00 GMT"
+        for (header in listOf(null, "invalid", "Sat, 26 Dec 2026 11:00:00 GMT", "Sat, 26 Dec 2026 13:00:00 GMT")) {
+            val clock = MiauboxdReceiptClock(header, 1_000L, 1_100L) { 1_100L }
+            val error = runCatching { MiauboxdReceiptWire.decodeLookup(200, body, scope, query, now, clock) }.exceptionOrNull()
+            (error is MiauboxdReceiptTimeUnavailable) shouldBe true
+        }
+        val clock = MiauboxdReceiptClock(date, 1_000L, 1_100L) { 1_100L }
+        for (invalidExpiry in listOf("2026-12-26T11:59:59Z", "2026-12-26T12:05:01.001Z")) {
+            val error = runCatching {
+                MiauboxdReceiptWire.decodeLookup(200, body.replace(expiry, invalidExpiry), scope, query, now, clock)
+            }.exceptionOrNull()
+            (error is MiauboxdReceiptTimeUnavailable) shouldBe true
+        }
+    }
+
+    @Test
     fun `one-link projection rejects invented progress dates and unbounded counts`() {
         val projection = """{"title":"Synthetic Work","status":"active","rating_5":4.5,"linked_chapter_reads":2,"total_chapters":null,"started_at":null,"completed_at":null}"""
         MiauboxdReceiptWire.readBody(uuid) shouldBe Json.parseToJsonElement("""{"p_link_id":"$uuid"}""")
