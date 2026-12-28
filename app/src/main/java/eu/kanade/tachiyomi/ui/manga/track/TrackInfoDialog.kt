@@ -254,6 +254,7 @@ data class TrackInfoDialogHomeScreen(
         if (showMiauboxdReference) {
             MiauboxdReferenceDialog(
                 mangaId = mangaId,
+                projection = remoteProjection,
                 onDismiss = { showMiauboxdReference = false },
                 onSearch = {
                     showMiauboxdReference = false

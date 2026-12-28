@@ -60,6 +60,36 @@ class MiauboxdRemoteSearchTest {
     }
 
     @Test
+    fun `handoff uses edited query or uniquely identified result but never confirms it`(): Unit = runBlocking {
+        val fake = FixtureTransport(lookupResult = MiauboxdLookupResult.Matches(listOf(row), false))
+        val coordinator = MiauboxdSearchCoordinator(scope, fake, { now }) { true }
+        coordinator.state.value.handoffTarget("Outro título", "Original") shouldBe MiauboxdHandoffTarget("Outro título")
+        coordinator.lookup("mal:manga:42")
+        val target = coordinator.state.value.handoffTarget("mal:manga:42", "Original")
+        target shouldBe MiauboxdHandoffTarget(candidate.title, "mal:manga:42", true)
+        (coordinator.state.value as MiauboxdSearchState.Results).selected shouldBe null
+        fake.confirmations.size shouldBe 0
+        coordinator.edit()
+        coordinator.state.value.handoffTarget("Novo título", "Original") shouldBe MiauboxdHandoffTarget("Novo título")
+    }
+
+    @Test
+    fun `ambiguous handoff requires explicit distinguishable candidate and never transmits record ID`() {
+        val other = candidate.copy(recordId = "private-opaque-id", externalIds = listOf("mal:manga:42"))
+        val query = MiauboxdLookupQuery.Title(candidate.title)
+        val multiple = MiauboxdSearchState.Results(query, listOf(candidate, other))
+        multiple.handoffTarget(candidate.title, "Original") shouldBe MiauboxdHandoffTarget(candidate.title)
+        multiple.copy(selected = candidate).handoffTarget(candidate.title, "Original") shouldBe
+            MiauboxdHandoffTarget(candidate.title, "anilist:manga:70", true)
+        multiple.copy(selected = other).handoffTarget(candidate.title, "Original") shouldBe MiauboxdHandoffTarget(candidate.title)
+        multiple.copy(selected = candidate).handoffTarget("Changed title", "Original") shouldBe MiauboxdHandoffTarget("Changed title")
+        MiauboxdSearchState.Empty.handoffTarget("mal:manga:42", "Original") shouldBe
+            MiauboxdHandoffTarget("Original", "mal:manga:42")
+        MiauboxdSearchState.Empty.handoffTarget("mal:manga:123456789012", "Original") shouldBe
+            MiauboxdHandoffTarget("Original")
+    }
+
+    @Test
     fun `bounded exact query never falls back to broad or truncated results`(): Unit = runBlocking {
         val fake = FixtureTransport(
             lookupResult = MiauboxdLookupResult.Matches(listOf(row), true),

@@ -115,6 +115,37 @@ internal sealed interface MiauboxdSearchState {
     data object Linked : MiauboxdSearchState
 }
 
+/** Navigation only: no private record ID, receipt or work key leaves this app. */
+internal data class MiauboxdHandoffTarget(
+    val title: String,
+    val workId: String = MiauboxdLocalReference.LOOKUP_ID,
+    val found: Boolean = false,
+)
+
+private val handoffCatalogId = Regex("(anilist|mal|kitsu):manga:[1-9][0-9]{0,8}")
+
+internal fun MiauboxdSearchState.handoffTarget(rawQuery: String, originalTitle: String): MiauboxdHandoffTarget {
+    val query = MiauboxdLookupQuery.parse(rawQuery)
+    val results = (this as? MiauboxdSearchState.Results)?.takeIf { !it.confirming && it.query == query }
+    val candidate = results?.let { it.selected ?: it.items.singleOrNull() }
+    val fallbackTitle = (query as? MiauboxdLookupQuery.Title)?.value ?: originalTitle
+    val requestedId = (query as? MiauboxdLookupQuery.CatalogId)?.value?.takeIf(handoffCatalogId::matches)
+    if (candidate == null || results == null) {
+        return MiauboxdHandoffTarget(fallbackTitle, requestedId ?: MiauboxdLocalReference.LOOKUP_ID)
+    }
+    // A shared alias is not a distinct destination. Prefer the user's queried
+    // ID only when it identifies this candidate uniquely among these results.
+    val uniqueAliases = candidate.externalIds.filter { id ->
+        handoffCatalogId.matches(id) && results.items.count { id in it.externalIds } == 1
+    }
+    val id = requestedId?.takeIf { it in uniqueAliases } ?: uniqueAliases.firstOrNull()
+    return MiauboxdHandoffTarget(
+        title = candidate.title,
+        workId = id ?: MiauboxdLocalReference.LOOKUP_ID,
+        found = results.items.size == 1 || id != null,
+    )
+}
+
 /** Main-context coordinator; each UI action replaces the previous generation. */
 internal class MiauboxdSearchCoordinator(
     private val scope: MiauboxdSearchScope,
