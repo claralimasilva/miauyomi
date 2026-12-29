@@ -15,6 +15,11 @@ on:
       - 'i18n-kmk/src/commonMain/moko-resources/base/plurals.xml'
   # Dispatch or Manual triggers
   workflow_dispatch:
+    inputs:
+      assemble_preview:
+        description: 'Compilar APK de prévia (sem assinar com chave oficial nem publicar)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -35,28 +40,52 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Detect changed scope
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/qa -p test_pr_build_scope.py
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            python3 -B scripts/qa/pr_build_scope.py --base "$BASE_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo 'android=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Android check not needed for this scope
+        if: steps.scope.outputs.android == 'false'
+        run: echo 'Only documentation or backend paths covered by the dedicated backup workflow changed.'
+
       # Private repositories need an enabled GitHub Dependency Review entitlement.
       - name: Dependency Review
-        if: vars.ENABLE_DEPENDENCY_REVIEW == 'true'
+        if: github.event_name == 'pull_request' && vars.ENABLE_DEPENDENCY_REVIEW == 'true'
         uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
 
       - name: Validate Gradle Wrapper
+        if: steps.scope.outputs.android == 'true'
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
 
       - name: Set up JDK
+        if: steps.scope.outputs.android == 'true'
         uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
         with:
           java-version-file: .github/.java-version
           distribution: temurin
 
       - name: Set up gradle
+        if: steps.scope.outputs.android == 'true'
         uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
 
       - name: Check code format
+        if: steps.scope.outputs.android == 'true'
         run: ./gradlew spotlessCheck
 
-      - name: Build app without telemetry
-        # Validate the app without optional APK size optimization in the PR job.
+      - name: Assemble preview APK only when requested
+        if: github.event_name == 'workflow_dispatch' && inputs.assemble_preview
+        # Manual preview uses debug signing; no upload, no official credentials.
         run: |
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
@@ -69,7 +98,8 @@ jobs:
             exit "$status"
           fi
 
-      - name: Run unit tests
+      - name: Compile Kotlin and run unit tests (no APK assembly)
+        if: steps.scope.outputs.android == 'true'
         id: unit_tests
-        run: ./gradlew testReleaseUnitTest
+        run: ./gradlew --console=plain --no-parallel --max-workers=2 :app:compileReleaseKotlin testReleaseUnitTest
 
