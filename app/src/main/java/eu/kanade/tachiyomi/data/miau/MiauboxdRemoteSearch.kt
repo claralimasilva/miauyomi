@@ -168,6 +168,16 @@ internal fun MiauboxdSearchState.handoffTarget(
     )
 }
 
+internal fun shouldStartInitialLookup(
+    initialLookupAttempted: Boolean,
+    confirming: Boolean,
+    fallbackBusy: Boolean,
+    state: MiauboxdSearchState,
+): Boolean = !initialLookupAttempted &&
+    !confirming &&
+    !fallbackBusy &&
+    state != MiauboxdSearchState.Invalidated
+
 /** Main-context coordinator; each UI action replaces the previous generation. */
 internal class MiauboxdSearchCoordinator(
     private val scope: MiauboxdSearchScope,
@@ -179,6 +189,7 @@ internal class MiauboxdSearchCoordinator(
     val state = mutableState.asStateFlow()
     private var generation = 0L
     private var closed = false
+    private var initialLookupStarted = false
     private var receipts = emptyMap<String, MiauboxdSelectionReceipt>()
 
     fun edit() {
@@ -208,6 +219,16 @@ internal class MiauboxdSearchCoordinator(
     private fun hasDuplicateReceipts(candidates: List<MiauboxdReceiptCandidate>): Boolean {
         val proofs = candidates.mapNotNull { it.receipt }
         return proofs.indices.any { i -> (0 until i).any { j -> proofs[i].sameToken(proofs[j]) } }
+    }
+
+    /** Starts at most one automatic lookup per coordinator instance using the pre-filled query. */
+    suspend fun lookupInitial(raw: String): Boolean {
+        if (closed || initialLookupStarted || (mutableState.value as? MiauboxdSearchState.Results)?.confirming == true) {
+            return false
+        }
+        initialLookupStarted = true
+        lookup(raw)
+        return true
     }
 
     suspend fun lookup(raw: String) {

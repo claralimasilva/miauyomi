@@ -233,6 +233,71 @@ class MiauboxdRemoteSearchTest {
     }
 
     @Test
+    fun `initial lookup runs once per open and never auto-selects or repeats on recomposition`(): Unit = runBlocking {
+        val fake = FixtureTransport(
+            lookupResult = MiauboxdLookupResult.Matches(listOf(row), false),
+        )
+        val coordinator = MiauboxdSearchCoordinator(scope, fake, { now }) { true }
+        coordinator.lookupInitial("Título Teste") shouldBe true
+        coordinator.lookupInitial("Título Teste") shouldBe false
+        fake.lookups shouldBe listOf(MiauboxdLookupQuery.Title("Título Teste"))
+        val results = coordinator.state.value as MiauboxdSearchState.Results
+        results.selected shouldBe null
+        coordinator.confirm()
+        fake.confirmations.size shouldBe 0
+    }
+
+    @Test
+    fun `initial lookup guard blocks rerun after rotation or while busy or invalidated`() {
+        shouldStartInitialLookup(false, false, false, MiauboxdSearchState.Ready) shouldBe true
+        shouldStartInitialLookup(true, false, false, MiauboxdSearchState.Ready) shouldBe false
+        shouldStartInitialLookup(false, true, false, MiauboxdSearchState.Ready) shouldBe false
+        shouldStartInitialLookup(false, false, true, MiauboxdSearchState.Ready) shouldBe false
+        shouldStartInitialLookup(false, false, false, MiauboxdSearchState.Invalidated) shouldBe false
+    }
+
+    @Test
+    fun `editing during initial lookup discards stale response and allows manual search`(): Unit = runBlocking {
+        val delayed = CompletableDeferred<MiauboxdLookupResult>()
+        val fake = FixtureTransport(
+            lookupResult = MiauboxdLookupResult.Matches(emptyList(), false),
+            delayedLookup = delayed,
+        )
+        val coordinator = MiauboxdSearchCoordinator(scope, fake, { now }) { true }
+        val initialJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.lookupInitial("Título Teste")
+        }
+        coordinator.state.value shouldBe MiauboxdSearchState.Loading
+        coordinator.edit()
+        delayed.complete(MiauboxdLookupResult.Matches(listOf(row), false))
+        initialJob.join()
+        coordinator.state.value shouldBe MiauboxdSearchState.Ready
+
+        val manualFake = FixtureTransport(MiauboxdLookupResult.Matches(emptyList(), false))
+        val manual = MiauboxdSearchCoordinator(scope, manualFake, { now }) { true }
+        manual.lookupInitial("Título Teste") shouldBe true
+        manual.edit()
+        manual.lookupInitial("Título Teste") shouldBe false
+        manual.lookup("Outro título")
+        manual.state.value shouldBe MiauboxdSearchState.Empty
+        manualFake.lookups shouldBe listOf(
+            MiauboxdLookupQuery.Title("Título Teste"),
+            MiauboxdLookupQuery.Title("Outro título"),
+        )
+    }
+
+    @Test
+    fun `invalidated session prevents initial lookup from calling transport`(): Unit = runBlocking {
+        val fake = FixtureTransport(MiauboxdLookupResult.Matches(listOf(row), false))
+        val coordinator = MiauboxdSearchCoordinator(scope, fake, { now }) { false }
+        coordinator.lookupInitial("Título Teste") shouldBe true
+        coordinator.state.value shouldBe MiauboxdSearchState.Invalidated
+        fake.lookups.size shouldBe 0
+        coordinator.lookupInitial("Título Teste") shouldBe false
+        fake.lookups.size shouldBe 0
+    }
+
+    @Test
     fun `403 and 409 discard receipt and require fresh lookup`(): Unit = runBlocking {
         for ((response, expected) in listOf(
             MiauboxdConfirmResult.Unavailable to MiauboxdSearchState.Unavailable,
