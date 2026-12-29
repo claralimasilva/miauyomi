@@ -1,5 +1,10 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.11
+- O monitorador Miauboxd [BETA] separa a busca na biblioteca da descoberta em catálogos públicos, com candidatos para seleção manual.
+- Ao criar uma obra personalizada pelo monitorador, o Miauboxd recebe um rascunho editável com os metadados disponíveis. O cadastro e o vínculo continuam dependendo da sua confirmação.
+- Ao retornar do Miauboxd, a busca privada é atualizada uma vez, preservando a sessão e a seleção. A sincronização de capítulos mantém o consentimento individual e o escopo da obra vinculada.
+
 ## Miauyomi 2.0.10
 - O monitorador Miauboxd segue o fluxo dos demais rastreadores: ao adicionar um vínculo, a busca começa automaticamente. A ficha vinculada pode ser aberta diretamente, e o retorno entre os dois apps preserva a biblioteca.
 - A integração individual da Conta Miau inclui o catálogo de capítulos da obra vinculada e a sincronização de novas leituras, inclusive capítulos fracionários. Vínculos, remoções e retomadas preservam o histórico já existente.
