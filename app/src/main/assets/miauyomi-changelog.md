@@ -1,5 +1,10 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.10
+- O monitorador Miauboxd segue o fluxo dos demais rastreadores: ao adicionar um vínculo, a busca começa automaticamente. A ficha vinculada pode ser aberta diretamente, e o retorno entre os dois apps preserva a biblioteca.
+- A integração individual da Conta Miau inclui o catálogo de capítulos da obra vinculada e a sincronização de novas leituras, inclusive capítulos fracionários. Vínculos, remoções e retomadas preservam o histórico já existente.
+- A sincronização remota depende do acesso autorizado ao piloto e do consentimento da conta para a obra. O catálogo importado não inventa datas de leitura, e a biblioteca local permanece preservada.
+
 ## Miauyomi 2.0.9
 - Preparação do monitorador Miauboxd: busca individual no mesmo fluxo dos demais monitoradores, fila persistente de capítulos lidos e suporte a capítulos fracionários.
 - A integração remota permanece desativada até a validação final da Conta Miau. A biblioteca local e o histórico existente são preservados.
