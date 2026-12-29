@@ -240,7 +240,7 @@ chaptersForCatalogSnapshot:
 SELECT url AS chapter_locator, name AS chapter_label, chapter_number, read AS is_read
 FROM chapters
 WHERE manga_id = :mangaId
-ORDER BY source_order DESC, _id ASC
+ORDER BY source_order ASC, _id ASC
 LIMIT 50000;
 
 insertCatalogSync:
