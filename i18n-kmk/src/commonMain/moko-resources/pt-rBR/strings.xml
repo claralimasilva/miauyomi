@@ -272,4 +272,6 @@
     <string name="miauboxd_public_catalog_selected">A obra selecionada ainda não pode ser vinculada. Adicione no Miauboxd, volte e pesquise novamente.</string>
     <string name="miauboxd_public_catalog_failed">Catálogo público indisponível. Tente pesquisar novamente.</string>
     <string name="miauboxd_public_catalog_add">Adicionar no Miauboxd</string>
+    <string name="miauboxd_public_catalog_private_unavailable">Consulta da biblioteca indisponível ou exige consentimento. Resultados públicos ainda não estão vinculados.</string>
+    <string name="miauboxd_public_catalog_custom">Criar personalizada</string>
 </resources>

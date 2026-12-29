@@ -305,4 +305,6 @@
     <string name="miauboxd_public_catalog_selected">Selected work is not yet eligible for linking. Add it in Miauboxd and return to search again.</string>
     <string name="miauboxd_public_catalog_failed">Public catalogue unavailable. Retry the search.</string>
     <string name="miauboxd_public_catalog_add">Add in Miauboxd</string>
+    <string name="miauboxd_public_catalog_private_unavailable">Private library lookup unavailable or requires consent. Public results are not linked.</string>
+    <string name="miauboxd_public_catalog_custom">Create custom work</string>
 </resources>
