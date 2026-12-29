@@ -158,7 +158,9 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                                 if (bindSearch(account, mangaId) == binding &&
                                     account.miauboxdSessionChanges.value == epoch &&
                                     account.miauboxdReferenceChanges.value == revision && stillCurrent()
-                                ) controller.lookup(lookup)
+                                ) {
+                                    controller.lookup(lookup)
+                                }
                             },
                             onCreateCustom = { expectedState ->
                                 val draft = binding.draft
@@ -504,24 +506,26 @@ private fun RemoteSearchContent(
         if (publicAllowed && customLookupTitle != null && !publicBusy) {
             TextButton(
                 onClick = {
-                    if (!fallbackBusy) coroutineScope.launch {
-                        fallbackBusy = true
-                        try {
-                            val dispatched = onCreateCustom(state)
-                            fallbackFailed = !dispatched
-                            if (dispatched) {
-                                returnEpoch++
-                                suppressPublic = true
-                                selectedPublic = null
-                                query = customLookupTitle
-                                returnLookup.arm(customLookupTitle)
+                    if (!fallbackBusy) {
+                        coroutineScope.launch {
+                            fallbackBusy = true
+                            try {
+                                val dispatched = onCreateCustom(state)
+                                fallbackFailed = !dispatched
+                                if (dispatched) {
+                                    returnEpoch++
+                                    suppressPublic = true
+                                    selectedPublic = null
+                                    query = customLookupTitle
+                                    returnLookup.arm(customLookupTitle)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                fallbackFailed = true
+                            } finally {
+                                fallbackBusy = false
                             }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            fallbackFailed = true
-                        } finally {
-                            fallbackBusy = false
                         }
                     }
                 },

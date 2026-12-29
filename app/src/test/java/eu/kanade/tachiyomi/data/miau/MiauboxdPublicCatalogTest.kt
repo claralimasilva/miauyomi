@@ -19,15 +19,18 @@ class MiauboxdPublicCatalogTest {
 
     @Test
     fun `public rows need real manga identity and rejected covers are not loaded`() {
-        val result = MiauboxdPublicCatalogCodec.parse("AniList", """
-            {"data":{"Page":{"media":[
-              {"id":42,"idMal":9,"title":{"english":"Baby Dragon"},"isAdult":false,"format":"MANGA","coverImage":{"large":"https://s4.anilist.co/file/cover.jpg"}},
-              {"id":43,"title":{"romaji":"Another"},"isAdult":false,"format":"MANGA","coverImage":{"large":"https://private.example/secret"}},
-              {"id":44,"title":{"english":"Novel"},"isAdult":false,"format":"NOVEL"},
-              {"id":45,"title":{"english":"Adult"},"isAdult":true,"format":"MANGA"},
-              {"id":"invalid","title":{"english":"Bad"},"isAdult":false,"format":"MANGA"}
-            ]}}}
-        """.trimIndent())
+        val result = MiauboxdPublicCatalogCodec.parse(
+            "AniList",
+            """
+                {"data":{"Page":{"media":[
+                  {"id":42,"idMal":9,"title":{"english":"Baby Dragon"},"isAdult":false,"format":"MANGA","coverImage":{"large":"https://s4.anilist.co/file/cover.jpg"}},
+                  {"id":43,"title":{"romaji":"Another"},"isAdult":false,"format":"MANGA","coverImage":{"large":"https://private.example/secret"}},
+                  {"id":44,"title":{"english":"Novel"},"isAdult":false,"format":"NOVEL"},
+                  {"id":45,"title":{"english":"Adult"},"isAdult":true,"format":"MANGA"},
+                  {"id":"invalid","title":{"english":"Bad"},"isAdult":false,"format":"MANGA"}
+                ]}}}
+            """.trimIndent(),
+        )
         result.map { it.id } shouldBe listOf("anilist:manga:42", "anilist:manga:43")
         result.first().aliases shouldBe setOf("mal:manga:9")
         result.first().cover shouldBe "https://s4.anilist.co/file/cover.jpg"

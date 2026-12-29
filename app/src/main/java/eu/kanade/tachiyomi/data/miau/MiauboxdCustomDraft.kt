@@ -17,8 +17,10 @@ internal data class MiauboxdCustomDraft(
         author?.let { put("author", it) }
         artist?.let { put("artist", it) }
         synopsis?.let { put("synopsis", it) }
-        if (genres.isNotEmpty()) putJsonArray("genres") {
-            genres.forEach { add(JsonPrimitive(it)) }
+        if (genres.isNotEmpty()) {
+            putJsonArray("genres") {
+                genres.forEach { add(JsonPrimitive(it)) }
+            }
         }
     }.toString()
 

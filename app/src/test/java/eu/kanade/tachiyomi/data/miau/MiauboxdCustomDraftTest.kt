@@ -9,7 +9,10 @@ class MiauboxdCustomDraftTest {
     @Test
     fun `only reviewed metadata keys and no source urls are serialized`() {
         val draft = MiauboxdCustomDraft.from(
-            "Obra", "Autor", "Artista", "<p>Sinopse</p> https://private.test/token",
+            "Obra",
+            "Autor",
+            "Artista",
+            "<p>Sinopse</p> https://private.test/token",
             listOf("Aventura", "Aventura", "Suspense"),
         )!!
         draft.title shouldBe "Obra"
