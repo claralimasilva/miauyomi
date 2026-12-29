@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +46,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.manga.components.MangaCover
@@ -59,6 +63,7 @@ import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
 import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCandidate
 import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCatalog
+import eu.kanade.tachiyomi.data.miau.MiauboxdReturnLookup
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchCoordinator
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchScope
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchState
@@ -148,7 +153,13 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                                 runCatching { MiauboxdMonitorJob.schedule(context) }
                                 navigator.pop()
                             },
-                            canCreateCustom = binding.draft != null,
+                            customLookupTitle = binding.draft?.title,
+                            onReturnLookup = { lookup, stillCurrent ->
+                                if (bindSearch(account, mangaId) == binding &&
+                                    account.miauboxdSessionChanges.value == epoch &&
+                                    account.miauboxdReferenceChanges.value == revision && stillCurrent()
+                                ) controller.lookup(lookup)
+                            },
                             onCreateCustom = { expectedState ->
                                 val draft = binding.draft
                                 if (draft == null || bindSearch(account, mangaId) != binding ||
@@ -249,7 +260,8 @@ private fun RemoteSearchContent(
     verifiedWorkId: String,
     controller: MiauboxdSearchCoordinator,
     onFallback: suspend (MiauboxdHandoffTarget, MiauboxdSearchState) -> Boolean,
-    canCreateCustom: Boolean,
+    customLookupTitle: String?,
+    onReturnLookup: suspend (String, () -> Boolean) -> Unit,
     onCreateCustom: suspend (MiauboxdSearchState) -> Boolean,
     onLinked: () -> Unit,
 ) {
@@ -262,6 +274,28 @@ private fun RemoteSearchContent(
     val results = state as? MiauboxdSearchState.Results
     val confirming = results?.confirming == true
     val active = state != MiauboxdSearchState.Invalidated
+    val returnLookup = remember(controller, bindingKey) { MiauboxdReturnLookup() }
+    var returnEpoch by remember(controller, bindingKey) { mutableStateOf(0L) }
+    var suppressPublic by remember(controller, bindingKey) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestReturnLookup by rememberUpdatedState(onReturnLookup)
+    DisposableEffect(lifecycle, controller, returnLookup) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> returnLookup.onPause()
+                Lifecycle.Event.ON_RESUME -> returnLookup.onResume()?.let { lookup ->
+                    val generation = returnEpoch
+                    coroutineScope.launch { latestReturnLookup(lookup) { returnEpoch == generation } }
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            returnLookup.cancel()
+        }
+    }
     val catalog = remember(bindingKey) { MiauboxdPublicCatalog() }
     var publicItems by remember(bindingKey) { mutableStateOf(emptyList<MiauboxdPublicCandidate>()) }
     var publicQuery by remember(bindingKey) { mutableStateOf("") }
@@ -277,12 +311,12 @@ private fun RemoteSearchContent(
         state.handoffTarget(publicSelection?.id ?: query, title, verifiedWorkId)
     }
 
-    LaunchedEffect(controller, state, query, publicSelection) {
+    LaunchedEffect(controller, state, query, publicSelection, suppressPublic) {
         publicItems = emptyList()
         publicQuery = query
         publicFailed = false
         publicBusy = false
-        if (publicAllowed && publicSelection == null &&
+        if (publicAllowed && publicSelection == null && !suppressPublic &&
             MiauboxdLookupQuery.parse(query) is MiauboxdLookupQuery.Title
         ) {
             publicBusy = true
@@ -302,6 +336,9 @@ private fun RemoteSearchContent(
     fun search() {
         val captured = query
         if (!confirming && !fallbackBusy && active) {
+            returnLookup.cancel()
+            returnEpoch++
+            suppressPublic = false
             val target = selectedPublic?.id ?: captured
             coroutineScope.launch { controller.lookup(target) }
         }
@@ -318,6 +355,9 @@ private fun RemoteSearchContent(
         OutlinedTextField(
             value = query,
             onValueChange = {
+                returnLookup.cancel()
+                returnEpoch++
+                suppressPublic = false
                 controller.edit()
                 selectedPublic = null
                 query = it
@@ -383,6 +423,8 @@ private fun RemoteSearchContent(
                             role = Role.RadioButton,
                             onClick = {
                                 if (controller.state.value == state && publicAllowed && publicQuery == query) {
+                                    returnLookup.cancel()
+                                    returnEpoch++
                                     selectedPublic = candidate
                                     coroutineScope.launch {
                                         if (selectedPublic == candidate && publicQuery == query) controller.lookup(candidate.id)
@@ -429,7 +471,13 @@ private fun RemoteSearchContent(
                     coroutineScope.launch {
                         fallbackBusy = true
                         try {
-                            fallbackFailed = !onFallback(handoff, state)
+                            val dispatched = onFallback(handoff, state)
+                            fallbackFailed = !dispatched
+                            if (dispatched && !handoff.found) {
+                                returnEpoch++
+                                suppressPublic = true
+                                returnLookup.arm(handoff.workId.takeIf { MiauboxdLookupQuery.validId(it) } ?: handoff.title)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -453,13 +501,21 @@ private fun RemoteSearchContent(
                 ),
             )
         }
-        if (publicAllowed && canCreateCustom && !publicBusy) {
+        if (publicAllowed && customLookupTitle != null && !publicBusy) {
             TextButton(
                 onClick = {
                     if (!fallbackBusy) coroutineScope.launch {
                         fallbackBusy = true
                         try {
-                            fallbackFailed = !onCreateCustom(state)
+                            val dispatched = onCreateCustom(state)
+                            fallbackFailed = !dispatched
+                            if (dispatched) {
+                                returnEpoch++
+                                suppressPublic = true
+                                selectedPublic = null
+                                query = customLookupTitle
+                                returnLookup.arm(customLookupTitle)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
