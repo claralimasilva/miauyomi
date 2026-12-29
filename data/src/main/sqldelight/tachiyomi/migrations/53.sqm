@@ -41,58 +41,58 @@ BEGIN
     INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
     SELECT owner_id, link_id
     FROM miauboxd_confirmed_link
-    WHERE manga_id = OLD._id AND revoked = 0;
+    WHERE manga_id = old._id AND revoked = 0;
 
     UPDATE miauboxd_catalog_sync
     SET state = 'suspended'
     WHERE (owner_id, link_id) IN (
         SELECT owner_id, link_id
         FROM miauboxd_confirmed_link
-        WHERE manga_id = OLD._id
+        WHERE manga_id = old._id
     );
 END;
 
 CREATE TRIGGER miauboxd_retire_on_manga_unfavorite
 AFTER UPDATE OF favorite ON mangas
-WHEN OLD.favorite = 1 AND NEW.favorite = 0
+WHEN old.favorite = 1 AND new.favorite = 0
 BEGIN
     INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
     SELECT owner_id, link_id
     FROM miauboxd_confirmed_link
-    WHERE manga_id = NEW._id AND revoked = 0;
+    WHERE manga_id = new._id AND revoked = 0;
 
     UPDATE miauboxd_catalog_sync
     SET state = 'suspended'
     WHERE (owner_id, link_id) IN (
         SELECT owner_id, link_id
         FROM miauboxd_confirmed_link
-        WHERE manga_id = NEW._id
+        WHERE manga_id = new._id
     );
 
     UPDATE miauboxd_confirmed_link
     SET revoked = 1
-    WHERE manga_id = NEW._id AND revoked = 0;
+    WHERE manga_id = new._id AND revoked = 0;
 END;
 
 CREATE TRIGGER miauboxd_retire_on_manga_locator_change
 AFTER UPDATE OF source, url ON mangas
-WHEN OLD.source != NEW.source OR OLD.url != NEW.url
+WHEN old.source != new.source OR old.url != new.url
 BEGIN
     INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
     SELECT owner_id, link_id
     FROM miauboxd_confirmed_link
-    WHERE manga_id = NEW._id AND revoked = 0;
+    WHERE manga_id = new._id AND revoked = 0;
 
     UPDATE miauboxd_catalog_sync
     SET state = 'suspended'
     WHERE (owner_id, link_id) IN (
         SELECT owner_id, link_id
         FROM miauboxd_confirmed_link
-        WHERE manga_id = NEW._id
+        WHERE manga_id = new._id
     );
 
     UPDATE miauboxd_confirmed_link
     SET revoked = 1
-    WHERE manga_id = NEW._id AND revoked = 0;
+    WHERE manga_id = new._id AND revoked = 0;
 END;
 -- KMK <--
