@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,16 +46,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.AuthenticatedMiauboxdMonitorTransport
 import eu.kanade.tachiyomi.data.miau.MiauAccount
+import eu.kanade.tachiyomi.data.miau.MiauboxdCustomDraft
 import eu.kanade.tachiyomi.data.miau.MiauboxdHandoffTarget
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLookupQuery
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
+import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCandidate
+import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCatalog
+import eu.kanade.tachiyomi.data.miau.MiauboxdReturnLookup
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchCoordinator
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchScope
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchState
@@ -143,6 +153,27 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                                 runCatching { MiauboxdMonitorJob.schedule(context) }
                                 navigator.pop()
                             },
+                            customLookupTitle = binding.draft?.title,
+                            onReturnLookup = { lookup, stillCurrent ->
+                                if (bindSearch(account, mangaId) == binding &&
+                                    account.miauboxdSessionChanges.value == epoch &&
+                                    account.miauboxdReferenceChanges.value == revision && stillCurrent()
+                                ) {
+                                    controller.lookup(lookup)
+                                }
+                            },
+                            onCreateCustom = { expectedState ->
+                                val draft = binding.draft
+                                if (draft == null || bindSearch(account, mangaId) != binding ||
+                                    controller.state.value != expectedState ||
+                                    account.miauboxdSessionChanges.value != epoch ||
+                                    account.miauboxdReferenceChanges.value != revision
+                                ) {
+                                    false
+                                } else {
+                                    openMiauboxdCustomDraft(context, draft)
+                                }
+                            },
                             onFallback = { target, expectedState ->
                                 if (bindSearch(account, mangaId) != binding ||
                                     controller.state.value != expectedState ||
@@ -168,6 +199,7 @@ private data class BoundSearch(
     val sourceId: Long,
     val sourceUrl: String,
     val verifiedWorkId: String = MiauboxdLocalReference.LOOKUP_ID,
+    val draft: MiauboxdCustomDraft? = null,
 )
 
 private suspend fun bindSearch(account: MiauAccount, mangaId: Long): BoundSearch? = withIOContext {
@@ -195,6 +227,7 @@ private suspend fun bindSearch(account: MiauAccount, mangaId: Long): BoundSearch
         sourceId = manga.source,
         sourceUrl = manga.url,
         verifiedWorkId = verifiedWorkId,
+        draft = MiauboxdCustomDraft.from(manga.title, manga.author, manga.artist, manga.description, manga.genre),
     )
 }
 
@@ -229,6 +262,9 @@ private fun RemoteSearchContent(
     verifiedWorkId: String,
     controller: MiauboxdSearchCoordinator,
     onFallback: suspend (MiauboxdHandoffTarget, MiauboxdSearchState) -> Boolean,
+    customLookupTitle: String?,
+    onReturnLookup: suspend (String, () -> Boolean) -> Unit,
+    onCreateCustom: suspend (MiauboxdSearchState) -> Boolean,
     onLinked: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
@@ -240,18 +276,80 @@ private fun RemoteSearchContent(
     val results = state as? MiauboxdSearchState.Results
     val confirming = results?.confirming == true
     val active = state != MiauboxdSearchState.Invalidated
-    val handoff = state.handoffTarget(query, title, verifiedWorkId)
+    val returnLookup = remember(controller, bindingKey) { MiauboxdReturnLookup() }
+    var returnEpoch by remember(controller, bindingKey) { mutableStateOf(0L) }
+    var suppressPublic by remember(controller, bindingKey) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestReturnLookup by rememberUpdatedState(onReturnLookup)
+    DisposableEffect(lifecycle, controller, returnLookup) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> returnLookup.onPause()
+                Lifecycle.Event.ON_RESUME -> returnLookup.onResume()?.let { lookup ->
+                    val generation = returnEpoch
+                    coroutineScope.launch { latestReturnLookup(lookup) { returnEpoch == generation } }
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            returnLookup.cancel()
+        }
+    }
+    val catalog = remember(bindingKey) { MiauboxdPublicCatalog() }
+    var publicItems by remember(bindingKey) { mutableStateOf(emptyList<MiauboxdPublicCandidate>()) }
+    var publicQuery by remember(bindingKey) { mutableStateOf("") }
+    var publicBusy by remember(bindingKey) { mutableStateOf(false) }
+    var publicFailed by remember(bindingKey) { mutableStateOf(false) }
+    var selectedPublic by remember(bindingKey) { mutableStateOf<MiauboxdPublicCandidate?>(null) }
+    val publicSelection = selectedPublic
+    val publicAllowed = state == MiauboxdSearchState.Empty || state == MiauboxdSearchState.Unavailable ||
+        state == MiauboxdSearchState.Failed || state == MiauboxdSearchState.Refine || state == MiauboxdSearchState.ReceiptTimeUnavailable
+    val handoff = if (publicSelection != null && results == null) {
+        MiauboxdHandoffTarget(publicSelection.title, publicSelection.id)
+    } else {
+        state.handoffTarget(publicSelection?.id ?: query, title, verifiedWorkId)
+    }
+
+    LaunchedEffect(controller, state, query, publicSelection, suppressPublic) {
+        publicItems = emptyList()
+        publicQuery = query
+        publicFailed = false
+        publicBusy = false
+        if (publicAllowed && publicSelection == null && !suppressPublic &&
+            MiauboxdLookupQuery.parse(query) is MiauboxdLookupQuery.Title
+        ) {
+            publicBusy = true
+            try {
+                publicItems = catalog.search(query)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                publicFailed = true
+            } finally {
+                publicBusy = false
+            }
+        }
+    }
     val canSearch = !confirming && !fallbackBusy && active && MiauboxdLookupQuery.parse(query) != null
 
     fun search() {
         val captured = query
-        if (!confirming && !fallbackBusy && active) coroutineScope.launch { controller.lookup(captured) }
+        if (!confirming && !fallbackBusy && active) {
+            returnLookup.cancel()
+            returnEpoch++
+            suppressPublic = false
+            val target = selectedPublic?.id ?: captured
+            coroutineScope.launch { controller.lookup(target) }
+        }
     }
 
     LaunchedEffect(controller, bindingKey) {
         if (shouldStartInitialLookup(initialLookupAttempted, confirming, fallbackBusy, state)) {
             initialLookupAttempted = true
-            controller.lookupInitial(title)
+            controller.lookupInitial(verifiedWorkId.takeIf { MiauboxdLookupQuery.validId(it) } ?: title)
         }
     }
 
@@ -259,7 +357,11 @@ private fun RemoteSearchContent(
         OutlinedTextField(
             value = query,
             onValueChange = {
+                returnLookup.cancel()
+                returnEpoch++
+                suppressPublic = false
                 controller.edit()
+                selectedPublic = null
                 query = it
             },
             modifier = Modifier.fillMaxWidth(),
@@ -298,7 +400,6 @@ private fun RemoteSearchContent(
                             val details = listOfNotNull(candidate.author, candidate.source, candidate.publisher, candidate.language, candidate.releaseYear)
                                 .filter { it.isNotBlank() }
                             if (details.isNotEmpty()) Text(details.joinToString(" · "))
-                            Text(candidate.recordId, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -310,12 +411,52 @@ private fun RemoteSearchContent(
             ) {
                 Text(stringResource(MR.strings.action_track))
             }
+        } else if (publicAllowed && publicBusy) {
+            CircularProgressIndicator()
+        } else if (publicAllowed && publicItems.isNotEmpty() && publicQuery == query && publicSelection == null) {
+            Text(stringResource(KMR.strings.miauboxd_public_catalog_results), style = MaterialTheme.typography.labelLarge)
+            if (state != MiauboxdSearchState.Empty) Text(stringResource(KMR.strings.miauboxd_public_catalog_private_unavailable))
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(publicItems, key = { it.id }) { candidate ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = false,
+                            enabled = !fallbackBusy,
+                            role = Role.RadioButton,
+                            onClick = {
+                                if (controller.state.value == state && publicAllowed && publicQuery == query) {
+                                    returnLookup.cancel()
+                                    returnEpoch++
+                                    selectedPublic = candidate
+                                    coroutineScope.launch {
+                                        if (selectedPublic == candidate && publicQuery == query) controller.lookup(candidate.id)
+                                    }
+                                }
+                            },
+                        ).padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MangaCover.Book(data = candidate.cover.orEmpty(), modifier = Modifier.height(64.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(candidate.title, style = MaterialTheme.typography.titleMedium)
+                            Text(candidate.provider, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
         } else {
             when (state) {
                 MiauboxdSearchState.Ready -> Text(stringResource(KMR.strings.miauboxd_remote_search_hint))
                 MiauboxdSearchState.Loading -> CircularProgressIndicator()
                 MiauboxdSearchState.Invalid -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalid))
-                MiauboxdSearchState.Empty -> Text(stringResource(KMR.strings.miauboxd_remote_search_empty))
+                MiauboxdSearchState.Empty -> Text(
+                    when {
+                        publicSelection != null -> stringResource(KMR.strings.miauboxd_public_catalog_selected)
+                        publicFailed -> stringResource(KMR.strings.miauboxd_public_catalog_failed)
+                        else -> stringResource(KMR.strings.miauboxd_remote_search_empty)
+                    },
+                )
                 MiauboxdSearchState.Refine -> Text(stringResource(KMR.strings.miauboxd_remote_search_refine))
                 MiauboxdSearchState.Unavailable -> Text(stringResource(KMR.strings.miauboxd_remote_search_unavailable))
                 MiauboxdSearchState.ReceiptTimeUnavailable -> Text(stringResource(KMR.strings.miauboxd_remote_receipt_time_unavailable))
@@ -332,7 +473,13 @@ private fun RemoteSearchContent(
                     coroutineScope.launch {
                         fallbackBusy = true
                         try {
-                            fallbackFailed = !onFallback(handoff, state)
+                            val dispatched = onFallback(handoff, state)
+                            fallbackFailed = !dispatched
+                            if (dispatched && !handoff.found) {
+                                returnEpoch++
+                                suppressPublic = true
+                                returnLookup.arm(handoff.workId.takeIf { MiauboxdLookupQuery.validId(it) } ?: handoff.title)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -346,7 +493,47 @@ private fun RemoteSearchContent(
             enabled = !confirming && !fallbackBusy && active && state != MiauboxdSearchState.Loading,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(stringResource(if (handoff.found) KMR.strings.miauboxd_reference_open else KMR.strings.miauboxd_remote_search_fallback))
+            Text(
+                stringResource(
+                    when {
+                        handoff.found -> KMR.strings.miauboxd_reference_open
+                        publicSelection != null -> KMR.strings.miauboxd_public_catalog_add
+                        else -> KMR.strings.miauboxd_remote_search_fallback
+                    },
+                ),
+            )
+        }
+        if (publicAllowed && customLookupTitle != null && !publicBusy) {
+            TextButton(
+                onClick = {
+                    if (!fallbackBusy) {
+                        coroutineScope.launch {
+                            fallbackBusy = true
+                            try {
+                                val dispatched = onCreateCustom(state)
+                                fallbackFailed = !dispatched
+                                if (dispatched) {
+                                    returnEpoch++
+                                    suppressPublic = true
+                                    selectedPublic = null
+                                    query = customLookupTitle
+                                    returnLookup.arm(customLookupTitle)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                fallbackFailed = true
+                            } finally {
+                                fallbackBusy = false
+                            }
+                        }
+                    }
+                },
+                enabled = !fallbackBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(KMR.strings.miauboxd_public_catalog_custom))
+            }
         }
         if (fallbackFailed) Text(stringResource(KMR.strings.miauboxd_reference_open_error))
     }
