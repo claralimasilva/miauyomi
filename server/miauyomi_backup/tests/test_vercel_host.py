@@ -308,9 +308,11 @@ class HostTest(unittest.TestCase):
                 self.assertEqual(body, b'{"error":"unavailable"}')
                 lines = logs.getvalue().splitlines()
                 self.assertIn("miauyomi_backup_failure stage=" + stage, lines)
-                permitted = {stage, "host_compose", "http_operation"}
-                self.assertTrue(all(line.removeprefix("miauyomi_backup_failure stage=")
-                                    in permitted for line in lines), lines)
+                permitted = {"miauyomi_backup_failure stage=" + item
+                             for item in (stage, "host_compose", "http_operation")}
+                if stage == "s3_versioning":
+                    permitted.add("miauyomi_backup_s3_versioning detail=other code=none http=none")
+                self.assertTrue(all(line in permitted for line in lines), lines)
                 self.assertNotIn(secret, logs.getvalue())
 
     def test_diagnostic_no_untrusted_stage_or_off_or_denied_logging(self):
