@@ -69,7 +69,10 @@ class MiauyomiBackupV2ClientTest {
         for (reason in listOf(BackupV2Error.CONFLICT, BackupV2Error.TRANSPORT, BackupV2Error.EXPIRED)) {
             val message = requireNotNull(BackupV2Failure(reason).message)
             assertTrue(message.contains("biblioteca local foi mantida"))
-            assertTrue(message.contains("verific"))
+            assertTrue(
+                message.contains("Não tente novamente antes da verificação") ||
+                    message.contains("verifique o backup antes de tentar novamente"),
+            )
         }
     }
 
