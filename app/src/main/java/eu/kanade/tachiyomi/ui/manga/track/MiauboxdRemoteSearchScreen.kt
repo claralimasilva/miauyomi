@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.AuthenticatedMiauboxdMonitorTransport
 import eu.kanade.tachiyomi.data.miau.MiauAccount
@@ -54,6 +56,8 @@ import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLookupQuery
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
+import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCandidate
+import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCatalog
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchCoordinator
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchScope
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchState
@@ -240,18 +244,53 @@ private fun RemoteSearchContent(
     val results = state as? MiauboxdSearchState.Results
     val confirming = results?.confirming == true
     val active = state != MiauboxdSearchState.Invalidated
-    val handoff = state.handoffTarget(query, title, verifiedWorkId)
+    val catalog = remember(bindingKey) { MiauboxdPublicCatalog() }
+    var publicItems by remember(bindingKey) { mutableStateOf(emptyList<MiauboxdPublicCandidate>()) }
+    var publicQuery by remember(bindingKey) { mutableStateOf("") }
+    var publicBusy by remember(bindingKey) { mutableStateOf(false) }
+    var publicFailed by remember(bindingKey) { mutableStateOf(false) }
+    var selectedPublic by remember(bindingKey) { mutableStateOf<MiauboxdPublicCandidate?>(null) }
+    val publicSelection = selectedPublic
+    val handoff = if (publicSelection != null && results == null) {
+        MiauboxdHandoffTarget(publicSelection.title, publicSelection.id)
+    } else {
+        state.handoffTarget(publicSelection?.id ?: query, title, verifiedWorkId)
+    }
+
+    LaunchedEffect(controller, state, query, publicSelection) {
+        publicItems = emptyList()
+        publicQuery = query
+        publicFailed = false
+        publicBusy = false
+        if (state == MiauboxdSearchState.Empty && publicSelection == null &&
+            MiauboxdLookupQuery.parse(query) is MiauboxdLookupQuery.Title
+        ) {
+            publicBusy = true
+            try {
+                publicItems = catalog.search(query)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                publicFailed = true
+            } finally {
+                publicBusy = false
+            }
+        }
+    }
     val canSearch = !confirming && !fallbackBusy && active && MiauboxdLookupQuery.parse(query) != null
 
     fun search() {
         val captured = query
-        if (!confirming && !fallbackBusy && active) coroutineScope.launch { controller.lookup(captured) }
+        if (!confirming && !fallbackBusy && active) {
+            val target = selectedPublic?.id ?: captured
+            coroutineScope.launch { controller.lookup(target) }
+        }
     }
 
     LaunchedEffect(controller, bindingKey) {
         if (shouldStartInitialLookup(initialLookupAttempted, confirming, fallbackBusy, state)) {
             initialLookupAttempted = true
-            controller.lookupInitial(title)
+            controller.lookupInitial(verifiedWorkId.takeIf { MiauboxdLookupQuery.validId(it) } ?: title)
         }
     }
 
@@ -260,6 +299,7 @@ private fun RemoteSearchContent(
             value = query,
             onValueChange = {
                 controller.edit()
+                selectedPublic = null
                 query = it
             },
             modifier = Modifier.fillMaxWidth(),
@@ -298,7 +338,6 @@ private fun RemoteSearchContent(
                             val details = listOfNotNull(candidate.author, candidate.source, candidate.publisher, candidate.language, candidate.releaseYear)
                                 .filter { it.isNotBlank() }
                             if (details.isNotEmpty()) Text(details.joinToString(" · "))
-                            Text(candidate.recordId, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -310,12 +349,49 @@ private fun RemoteSearchContent(
             ) {
                 Text(stringResource(MR.strings.action_track))
             }
+        } else if (state == MiauboxdSearchState.Empty && publicBusy) {
+            CircularProgressIndicator()
+        } else if (state == MiauboxdSearchState.Empty && publicItems.isNotEmpty() && publicQuery == query && publicSelection == null) {
+            Text(stringResource(KMR.strings.miauboxd_public_catalog_results), style = MaterialTheme.typography.labelLarge)
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(publicItems, key = { it.id }) { candidate ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = false,
+                            enabled = !fallbackBusy,
+                            role = Role.RadioButton,
+                            onClick = {
+                                if (controller.state.value == MiauboxdSearchState.Empty && publicQuery == query) {
+                                    selectedPublic = candidate
+                                    coroutineScope.launch {
+                                        if (selectedPublic == candidate && publicQuery == query) controller.lookup(candidate.id)
+                                    }
+                                }
+                            },
+                        ).padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MangaCover.Book(data = candidate.cover.orEmpty(), modifier = Modifier.height(64.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(candidate.title, style = MaterialTheme.typography.titleMedium)
+                            Text(candidate.provider, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
         } else {
             when (state) {
                 MiauboxdSearchState.Ready -> Text(stringResource(KMR.strings.miauboxd_remote_search_hint))
                 MiauboxdSearchState.Loading -> CircularProgressIndicator()
                 MiauboxdSearchState.Invalid -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalid))
-                MiauboxdSearchState.Empty -> Text(stringResource(KMR.strings.miauboxd_remote_search_empty))
+                MiauboxdSearchState.Empty -> Text(
+                    when {
+                        publicSelection != null -> stringResource(KMR.strings.miauboxd_public_catalog_selected)
+                        publicFailed -> stringResource(KMR.strings.miauboxd_public_catalog_failed)
+                        else -> stringResource(KMR.strings.miauboxd_remote_search_empty)
+                    },
+                )
                 MiauboxdSearchState.Refine -> Text(stringResource(KMR.strings.miauboxd_remote_search_refine))
                 MiauboxdSearchState.Unavailable -> Text(stringResource(KMR.strings.miauboxd_remote_search_unavailable))
                 MiauboxdSearchState.ReceiptTimeUnavailable -> Text(stringResource(KMR.strings.miauboxd_remote_receipt_time_unavailable))
@@ -346,7 +422,15 @@ private fun RemoteSearchContent(
             enabled = !confirming && !fallbackBusy && active && state != MiauboxdSearchState.Loading,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(stringResource(if (handoff.found) KMR.strings.miauboxd_reference_open else KMR.strings.miauboxd_remote_search_fallback))
+            Text(
+                stringResource(
+                    when {
+                        handoff.found -> KMR.strings.miauboxd_reference_open
+                        publicSelection != null -> KMR.strings.miauboxd_public_catalog_add
+                        else -> KMR.strings.miauboxd_remote_search_fallback
+                    },
+                ),
+            )
         }
         if (fallbackFailed) Text(stringResource(KMR.strings.miauboxd_reference_open_error))
     }

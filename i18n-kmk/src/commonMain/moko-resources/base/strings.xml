@@ -251,7 +251,7 @@
     <string name="miauboxd_search_library">Search your library</string>
     <string name="miauboxd_search_error">Could not search your library</string>
     <string name="miauboxd_search_refine">More than 50 matches. Refine your search to see more results.</string>
-    <string name="miauboxd_monitor">Miauboxd</string>
+    <string name="miauboxd_monitor">Miauboxd [BETA]</string>
     <string name="miauboxd_other_monitors">Set up other trackers</string>
     <string name="miauboxd_reference_pending">Automatic Miauboxd library lookup is not connected yet. You can open the work in Miauboxd or save a reference on this device.</string>
     <string name="miauboxd_reference_candidates">Choose an ID from your existing trackers.</string>
@@ -301,4 +301,8 @@
     <string name="miauboxd_monitor_stop">Stop monitoring</string>
     <string name="miauboxd_monitor_stop_help">Stops chapter updates on this device. History and pending events are kept. This does not revoke consent in Miauboxd.</string>
     <string name="miauboxd_monitor_relink_unavailable">This work already has an enrollment; reconnecting is not yet supported.</string>
+    <string name="miauboxd_public_catalog_results">Public catalogue</string>
+    <string name="miauboxd_public_catalog_selected">Selected work is not yet eligible for linking. Add it in Miauboxd and return to search again.</string>
+    <string name="miauboxd_public_catalog_failed">Public catalogue unavailable. Retry the search.</string>
+    <string name="miauboxd_public_catalog_add">Add in Miauboxd</string>
 </resources>
