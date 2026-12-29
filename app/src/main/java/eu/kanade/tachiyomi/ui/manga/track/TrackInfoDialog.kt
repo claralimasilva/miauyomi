@@ -48,6 +48,7 @@ import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.track.MiauboxdMonitorCard
+import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.presentation.track.TrackChapterSelector
 import eu.kanade.presentation.track.TrackDateSelector
 import eu.kanade.presentation.track.TrackInfoDialogHome
@@ -231,6 +232,15 @@ data class TrackInfoDialogHomeScreen(
                                         { navigator.push(MiauboxdRemoteSearchScreen(mangaId)) }
                                     } else {
                                         null
+                                    },
+                                    onOpenDirect = remoteProjection?.let { projection ->
+                                        {
+                                            openMiauboxdHandoff(
+                                                context,
+                                                projection.title,
+                                                MiauboxdLocalReference.LOOKUP_ID,
+                                            )
+                                        }
                                     },
                                 )
                                 if (state.trackItems.isEmpty() && navigator.parent != null) {

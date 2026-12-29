@@ -171,6 +171,7 @@ private fun MiauboxdReferenceDialogContent(
                     check(monitor.stop(mangaId, current.selection.ownerId, current.manga.source, current.manga.url, link))
                 }
                 MiauboxdMonitorJob.projectionChanges.update { it + 1 }
+                runCatching { MiauboxdMonitorJob.schedule(context) }
                 onDismiss()
             } catch (e: CancellationException) {
                 throw e

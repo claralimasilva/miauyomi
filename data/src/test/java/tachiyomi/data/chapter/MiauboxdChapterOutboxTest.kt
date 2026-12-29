@@ -79,24 +79,123 @@ class MiauboxdChapterOutboxTest {
                 assertFalse(store.stop(1, OWNER, 8, "/work", "other-link"))
                 assertEquals(event, store.next(OWNER))
                 assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
-                assertFalse(store.canConfirm(1, 8, "/work"))
+                // Under contract #264, a stopped link can be explicitly relinked with a NEW UUID.
+                assertTrue(store.canConfirm(1, 8, "/work"))
                 assertNull(store.next(OWNER))
-                assertFalse(
-                    store.confirmIfUnbound(1, 8, "/work", false) {
-                        calls++
-                        true
-                    },
-                )
-                assertEquals(0, calls)
+                assertEquals(MiauboxdLinkRetire(OWNER, LINK), store.nextRetire(OWNER))
                 scheduled = false
                 chapters.update(ChapterUpdate(2, read = true, userCompletedChapter = true))
                 assertFalse(scheduled)
                 assertTrue(checkNotNull(chapters.getChapterById(2)).read)
+                // Reusing the retired link UUID must be refused.
                 assertFalse(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                // Explicit relink with a new UUID succeeds and captures a new catalog snapshot.
+                val newLink = "33333333-3333-4333-8333-333333333333"
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, newLink))
+                assertEquals(newLink, store.link(1, OWNER, 8, "/work"))
                 assertTrue(checkNotNull(chapters.getChapterById(1)).read)
+                val catalog = checkNotNull(store.nextCatalog(OWNER))
+                assertEquals(newLink, catalog.linkId)
+                assertEquals(2L, catalog.consentEpoch)
+                assertEquals("pending", catalog.state)
+                assertEquals(3L, catalog.totalChapters)
+                assertEquals(1L, catalog.pageCount)
+                // Old chapter event from previous link stays intact in history.
+                assertEquals(listOf(1L to 0L), retainedEvents())
             }
         }
-        assertEquals(listOf(1L to 0L), retainedEvents())
+    }
+
+    @Test
+    fun `catalog snapshot preserves original order, fractions, extras, omits URLs and fences new events`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            driver.exec("UPDATE chapters SET read = 1, last_page_read = 77 WHERE _id = 1")
+            driver.exec("UPDATE chapters SET chapter_number = -1, name = 'Extra Special' WHERE _id = 3")
+            val handler = AndroidDatabaseHandler(driver.database(), driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                val workKey = "b".repeat(64)
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                val chapters = ChapterRepositoryImpl(handler, { block -> block(OWNER) }, {})
+                // Complete chapter 2 while initial catalog snapshot is still pending.
+                chapters.update(ChapterUpdate(2, read = true, lastPageRead = 40, userCompletedChapter = true))
+                // New event MUST be fenced behind catalog completion.
+                assertNull(store.next(OWNER))
+
+                val sync = checkNotNull(store.nextCatalog(OWNER))
+                assertEquals(3L, sync.totalChapters)
+                assertEquals(1L, sync.pageCount)
+                assertEquals(0L, sync.expectedRevision)
+                val page = checkNotNull(store.nextCatalogPage(sync))
+                assertEquals(0L, page.pageIndex)
+                // Must NEVER leak URLs, last_page_read, or timestamps.
+                assertFalse(page.itemsJson.contains("/three"))
+                assertFalse(page.itemsJson.contains("/work"))
+                assertFalse(page.itemsJson.contains("last_page_read"))
+                assertFalse(page.itemsJson.contains("77"))
+                assertFalse(page.itemsJson.contains("recorded_at"))
+                // Fractional and extra (null) chapter numbers preserved.
+                assertTrue(page.itemsJson.contains("12.5"))
+                assertTrue(page.itemsJson.contains("\"chapter_number\":null"))
+                assertTrue(page.itemsJson.contains("\"Extra Special\""))
+                // Verify exact contract #264 manifest digest matches page rows.
+                val lines = listOf(
+                    Triple(0, Triple(miauboxdChapterKey(8, "/work", "/three"), true, 3.0), "Capítulo 3"),
+                    Triple(1, Triple(miauboxdChapterKey(8, "/work", "/twelve-five"), false, 12.5), "Capítulo 12.5"),
+                    Triple(2, Triple(miauboxdChapterKey(8, "/work", "/unknown"), false, null), "Extra Special"),
+                ).map { (pos, meta, label) ->
+                    miauboxdCatalogDigestLine(pos, meta.first, meta.second, meta.third, label)
+                }
+                assertEquals(miauboxdCatalogManifestDigest(lines), sync.manifestDigest)
+
+                // Once catalog is marked done, the fenced completion event becomes visible.
+                store.markCatalogBegun(sync)
+                store.acknowledgeCatalogPage(page)
+                store.markCatalogDone(sync)
+                val event = checkNotNull(store.next(OWNER))
+                assertEquals("Capítulo 12.5", event.chapterLabel)
+                assertEquals(12.5, event.chapterNumber)
+            }
+        }
+    }
+
+    @Test
+    fun `delete, unfavorite and locator change enqueue retirement tombstones surviving manga removal`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            val handler = AndroidDatabaseHandler(driver.database(), driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                // Delete manga directly via SQL (outside store.stop).
+                driver.exec("DELETE FROM mangas WHERE _id = 1")
+                assertEquals(MiauboxdLinkRetire(OWNER, LINK), store.nextRetire(OWNER))
+                assertNull(store.next(OWNER))
+            }
+        }
+
+        open(create = true).use { driver ->
+            driver.seed()
+            val handler = AndroidDatabaseHandler(driver.database(), driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                driver.exec("UPDATE mangas SET favorite = 0 WHERE _id = 1")
+                assertEquals(MiauboxdLinkRetire(OWNER, LINK), store.nextRetire(OWNER))
+                assertNull(store.link(1, OWNER, 8, "/work"))
+            }
+        }
+
+        open(create = true).use { driver ->
+            driver.seed()
+            val handler = AndroidDatabaseHandler(driver.database(), driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                driver.exec("UPDATE mangas SET url = '/moved' WHERE _id = 1")
+                assertEquals(MiauboxdLinkRetire(OWNER, LINK), store.nextRetire(OWNER))
+                assertNull(store.link(1, OWNER, 8, "/moved"))
+            }
+        }
     }
 
     @Test

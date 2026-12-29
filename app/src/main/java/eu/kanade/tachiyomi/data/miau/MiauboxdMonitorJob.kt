@@ -12,13 +12,226 @@ import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonObject
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.chapter.MiauboxdCatalogSync
 import tachiyomi.data.chapter.MiauboxdMonitorStore
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 
 // KMK -->
+internal enum class MiauboxdDrainStep {
+    DONE,
+    PROGRESS,
+    RETRY,
+}
+
+/**
+ * Ordered drain fence per contract #264:
+ * 1) Retire tombstones (miauboxd_miauyomi_retire_link_v1)
+ * 2) Catalog snapshot CAS (catalog_state_v1 -> begin -> page* -> finalize)
+ * 3) New chapter completion receipts (record_chapter_v1)
+ */
+internal class MiauboxdMonitorDrainer(
+    private val store: MiauboxdMonitorStore,
+    private val post: suspend (name: String, payload: JsonObject) -> MiauboxdRpcReply,
+    private val onProjectionChanged: () -> Unit = {},
+) {
+    suspend fun drainOne(ownerId: String): MiauboxdDrainStep {
+        val retire = store.nextRetire(ownerId)
+        if (retire != null) {
+            val response = post(MiauboxdMonitorRpc.RETIRE_RPC, MiauboxdMonitorRpc.retireBody(retire))
+            return when {
+                response.status == 200 && response.body.trim() == "true" -> {
+                    store.acknowledgeRetire(retire)
+                    onProjectionChanged()
+                    MiauboxdDrainStep.PROGRESS
+                }
+                response.status == 409 -> {
+                    // Link already unknown on server or permanently unavailable; close tombstone.
+                    store.acknowledgeRetire(retire)
+                    onProjectionChanged()
+                    MiauboxdDrainStep.PROGRESS
+                }
+                response.status.isRetryable() -> MiauboxdDrainStep.RETRY
+                else -> MiauboxdDrainStep.DONE
+            }
+        }
+
+        val catalog = store.nextCatalog(ownerId)
+        if (catalog != null) {
+            return drainCatalogStep(catalog)
+        }
+
+        val event = store.next(ownerId) ?: return MiauboxdDrainStep.DONE
+        val response = post(MiauboxdMonitorRpc.RECORD_RPC, MiauboxdMonitorRpc.chapterBody(event))
+        return when {
+            response.status == 200 && response.body.trim() == "true" -> {
+                store.acknowledge(event)
+                onProjectionChanged()
+                MiauboxdDrainStep.PROGRESS
+            }
+            response.status == 409 -> {
+                // Keep history and queue; tombstone and revoke this link locally.
+                store.suspendLink(event)
+                onProjectionChanged()
+                MiauboxdDrainStep.PROGRESS
+            }
+            response.status.isRetryable() -> MiauboxdDrainStep.RETRY
+            else -> MiauboxdDrainStep.DONE // Auth/consent or malformed response: keep pending and stop.
+        }
+    }
+
+    private suspend fun drainCatalogStep(catalog: MiauboxdCatalogSync): MiauboxdDrainStep {
+        if (catalog.state == "pending") {
+            val stateReply = post(
+                MiauboxdMonitorRpc.CATALOG_STATE_RPC,
+                MiauboxdMonitorRpc.catalogStateBody(catalog.linkId),
+            )
+            if (stateReply.status == 409) {
+                store.suspendCatalogLink(catalog)
+                onProjectionChanged()
+                return MiauboxdDrainStep.PROGRESS
+            }
+            if (stateReply.status.isRetryable()) return MiauboxdDrainStep.RETRY
+            val state = MiauboxdMonitorRpc.decodeCatalogState(stateReply.status, stateReply.body)
+                ?: return MiauboxdDrainStep.DONE
+
+            if (state.manifestDigest == catalog.manifestDigest) {
+                store.markCatalogDone(catalog)
+                onProjectionChanged()
+                return MiauboxdDrainStep.PROGRESS
+            }
+
+            val effectiveSync = if (state.catalogRevision != catalog.expectedRevision) {
+                val newBatchId = store.resetCatalogBatch(catalog, state.catalogRevision)
+                catalog.copy(batchId = newBatchId, expectedRevision = state.catalogRevision)
+            } else {
+                catalog
+            }
+
+            val beginReply = post(
+                MiauboxdMonitorRpc.CATALOG_BEGIN_RPC,
+                MiauboxdMonitorRpc.catalogBeginBody(effectiveSync),
+            )
+            if (beginReply.status == 409) {
+                // Could be revision race or retired link; suspend only if state confirms unavailable on next pass.
+                val retryStateReply = post(
+                    MiauboxdMonitorRpc.CATALOG_STATE_RPC,
+                    MiauboxdMonitorRpc.catalogStateBody(effectiveSync.linkId),
+                )
+                if (retryStateReply.status == 409) {
+                    store.suspendCatalogLink(effectiveSync)
+                    onProjectionChanged()
+                    return MiauboxdDrainStep.PROGRESS
+                }
+                if (retryStateReply.status.isRetryable()) return MiauboxdDrainStep.RETRY
+                val retryState = MiauboxdMonitorRpc.decodeCatalogState(retryStateReply.status, retryStateReply.body)
+                    ?: return MiauboxdDrainStep.DONE
+                if (retryState.manifestDigest == effectiveSync.manifestDigest) {
+                    store.markCatalogDone(effectiveSync)
+                    onProjectionChanged()
+                    return MiauboxdDrainStep.PROGRESS
+                }
+                store.resetCatalogBatch(effectiveSync, retryState.catalogRevision)
+                return MiauboxdDrainStep.RETRY
+            }
+            if (beginReply.status.isRetryable()) return MiauboxdDrainStep.RETRY
+            val begun = MiauboxdMonitorRpc.decodeCatalogBegin(beginReply.status, beginReply.body, effectiveSync.batchId)
+                ?: return MiauboxdDrainStep.DONE
+            if (begun.finalizedRevision != null) {
+                store.markCatalogDone(effectiveSync)
+                onProjectionChanged()
+                return MiauboxdDrainStep.PROGRESS
+            }
+            store.markCatalogBegun(effectiveSync)
+            return MiauboxdDrainStep.PROGRESS
+        }
+
+        val page = store.nextCatalogPage(catalog)
+        if (page != null) {
+            val pageReply = post(
+                MiauboxdMonitorRpc.CATALOG_PAGE_RPC,
+                MiauboxdMonitorRpc.catalogPageBody(page),
+            )
+            return when {
+                pageReply.status == 200 && pageReply.body.trim() == "true" -> {
+                    store.acknowledgeCatalogPage(page)
+                    MiauboxdDrainStep.PROGRESS
+                }
+                pageReply.status == 409 -> {
+                    // Check if link was retired or if another session superseded the batch.
+                    val stateReply = post(
+                        MiauboxdMonitorRpc.CATALOG_STATE_RPC,
+                        MiauboxdMonitorRpc.catalogStateBody(catalog.linkId),
+                    )
+                    if (stateReply.status == 409) {
+                        store.suspendCatalogLink(catalog)
+                        onProjectionChanged()
+                        MiauboxdDrainStep.PROGRESS
+                    } else if (stateReply.status.isRetryable()) {
+                        MiauboxdDrainStep.RETRY
+                    } else {
+                        val state = MiauboxdMonitorRpc.decodeCatalogState(stateReply.status, stateReply.body)
+                            ?: return MiauboxdDrainStep.DONE
+                        if (state.manifestDigest == catalog.manifestDigest) {
+                            store.markCatalogDone(catalog)
+                            onProjectionChanged()
+                            MiauboxdDrainStep.PROGRESS
+                        } else {
+                            store.resetCatalogBatch(catalog, state.catalogRevision)
+                            MiauboxdDrainStep.RETRY
+                        }
+                    }
+                }
+                pageReply.status.isRetryable() -> MiauboxdDrainStep.RETRY
+                else -> MiauboxdDrainStep.DONE
+            }
+        }
+
+        val finalizeReply = post(
+            MiauboxdMonitorRpc.CATALOG_FINALIZE_RPC,
+            MiauboxdMonitorRpc.catalogFinalizeBody(catalog),
+        )
+        return when {
+            MiauboxdMonitorRpc.decodeCatalogFinalize(finalizeReply.status, finalizeReply.body, catalog.totalChapters) -> {
+                store.markCatalogDone(catalog)
+                onProjectionChanged()
+                MiauboxdDrainStep.PROGRESS
+            }
+            finalizeReply.status == 409 -> {
+                val stateReply = post(
+                    MiauboxdMonitorRpc.CATALOG_STATE_RPC,
+                    MiauboxdMonitorRpc.catalogStateBody(catalog.linkId),
+                )
+                if (stateReply.status == 409) {
+                    store.suspendCatalogLink(catalog)
+                    onProjectionChanged()
+                    MiauboxdDrainStep.PROGRESS
+                } else if (stateReply.status.isRetryable()) {
+                    MiauboxdDrainStep.RETRY
+                } else {
+                    val state = MiauboxdMonitorRpc.decodeCatalogState(stateReply.status, stateReply.body)
+                        ?: return MiauboxdDrainStep.DONE
+                    if (state.manifestDigest == catalog.manifestDigest) {
+                        store.markCatalogDone(catalog)
+                        onProjectionChanged()
+                        MiauboxdDrainStep.PROGRESS
+                    } else {
+                        store.resetCatalogBatch(catalog, state.catalogRevision)
+                        MiauboxdDrainStep.RETRY
+                    }
+                }
+            }
+            finalizeReply.status.isRetryable() -> MiauboxdDrainStep.RETRY
+            else -> MiauboxdDrainStep.DONE
+        }
+    }
+
+    private fun Int.isRetryable(): Boolean = this == 408 || this == 429 || this in 500..599
+}
+
 class MiauboxdMonitorJob(private val context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         if (!MiauboxdMonitorGate.enabled || runAttemptCount > 3) return Result.success()
@@ -26,32 +239,20 @@ class MiauboxdMonitorJob(private val context: Context, params: WorkerParameters)
         val store = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
         try {
             val session = account.session() ?: return Result.success()
-            repeat(16) {
-                val delivered = account.withCurrentRestoreSession(session) {
-                    val event = store.next(session.ownerId) ?: return@withCurrentRestoreSession 0
-                    val response = MiauboxdMonitorRpc.post(
-                        session,
-                        MiauboxdMonitorRpc.RECORD_RPC,
-                        MiauboxdMonitorRpc.chapterBody(event),
-                    )
-                    when {
-                        response.status == 200 && response.body.trim() == "true" -> {
-                            store.acknowledge(event)
-                            projectionChanges.update { it + 1 }
-                            1
-                        }
-                        response.status == 409 -> {
-                            // Keep history and queue; this UUID cannot be silently relinked.
-                            store.suspendLink(event)
-                            projectionChanges.update { it + 1 }
-                            1
-                        }
-                        response.status == 408 || response.status == 429 || response.status in 500..599 -> -1
-                        else -> 0 // Auth/consent or malformed response: keep pending and stop.
-                    }
+            val drainer = MiauboxdMonitorDrainer(
+                store = store,
+                post = { name, payload -> MiauboxdMonitorRpc.post(session, name, payload) },
+                onProjectionChanged = { projectionChanges.update { it + 1 } },
+            )
+            repeat(32) {
+                val step = account.withCurrentRestoreSession(session) {
+                    drainer.drainOne(session.ownerId)
                 }
-                if (delivered == 0) return Result.success()
-                if (delivered < 0) return Result.retry()
+                when (step) {
+                    MiauboxdDrainStep.DONE -> return Result.success()
+                    MiauboxdDrainStep.RETRY -> return Result.retry()
+                    MiauboxdDrainStep.PROGRESS -> Unit
+                }
             }
             return Result.retry()
         } catch (e: CancellationException) {

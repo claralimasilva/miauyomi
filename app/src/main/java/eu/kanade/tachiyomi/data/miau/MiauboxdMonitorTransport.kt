@@ -5,10 +5,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import tachiyomi.data.chapter.MiauboxdCatalogSync
+import tachiyomi.data.chapter.MiauboxdCatalogSyncPage
 import tachiyomi.data.chapter.MiauboxdChapterEvent
+import tachiyomi.data.chapter.MiauboxdLinkRetire
 import tachiyomi.data.chapter.MiauboxdMonitorStore
 import java.io.ByteArrayOutputStream
 import java.net.URL
@@ -27,9 +36,127 @@ internal data class MiauboxdRpcReply(
     val receiptClock: MiauboxdReceiptClock? = null,
 )
 
+internal data class MiauboxdCatalogStateReply(
+    val catalogRevision: Long,
+    val totalChapters: Long,
+    val manifestDigest: String?,
+)
+
+internal data class MiauboxdCatalogBeginReply(
+    val batchId: String,
+    val currentRevision: Long,
+    val finalizedRevision: Long?,
+)
+
 internal object MiauboxdMonitorRpc {
     const val RECORD_RPC = "miauboxd_miauyomi_record_chapter_v1"
-    private val methods = setOf(MiauboxdReceiptWire.MATCH_RPC, MiauboxdReceiptWire.CONFIRM_RPC, MiauboxdReceiptWire.READ_RPC, RECORD_RPC)
+    const val RETIRE_RPC = "miauboxd_miauyomi_retire_link_v1"
+    const val CATALOG_STATE_RPC = "miauboxd_miauyomi_catalog_state_v1"
+    const val CATALOG_BEGIN_RPC = "miauboxd_miauyomi_catalog_begin_v1"
+    const val CATALOG_PAGE_RPC = "miauboxd_miauyomi_catalog_page_v1"
+    const val CATALOG_FINALIZE_RPC = "miauboxd_miauyomi_catalog_finalize_v1"
+
+    private const val DEFAULT_MAX_REQUEST_BYTES = 8192
+    private const val CATALOG_PAGE_MAX_REQUEST_BYTES = 73728
+
+    private val methods = setOf(
+        MiauboxdReceiptWire.MATCH_RPC,
+        MiauboxdReceiptWire.CONFIRM_RPC,
+        MiauboxdReceiptWire.READ_RPC,
+        RECORD_RPC,
+        RETIRE_RPC,
+        CATALOG_STATE_RPC,
+        CATALOG_BEGIN_RPC,
+        CATALOG_PAGE_RPC,
+        CATALOG_FINALIZE_RPC,
+    )
+
+    private val json = Json { ignoreUnknownKeys = false }
+
+    fun retireBody(retire: MiauboxdLinkRetire): JsonObject {
+        require(UUID.fromString(retire.linkId).toString() == retire.linkId)
+        return buildJsonObject {
+            put("p_link_id", retire.linkId)
+        }
+    }
+
+    fun catalogStateBody(linkId: String): JsonObject {
+        require(UUID.fromString(linkId).toString() == linkId)
+        return buildJsonObject {
+            put("p_link_id", linkId)
+        }
+    }
+
+    fun catalogBeginBody(sync: MiauboxdCatalogSync): JsonObject {
+        require(UUID.fromString(sync.linkId).toString() == sync.linkId)
+        require(UUID.fromString(sync.batchId).toString() == sync.batchId)
+        require(sync.expectedRevision >= 0L)
+        require(sync.totalChapters in 0L..50_000L)
+        require(sync.pageCount in 0L..500L)
+        require(Regex("[0-9a-f]{64}").matches(sync.manifestDigest))
+        return buildJsonObject {
+            put("p_link_id", sync.linkId)
+            put("p_batch_id", sync.batchId)
+            put("p_expected_revision", sync.expectedRevision)
+            put("p_total_chapters", sync.totalChapters)
+            put("p_page_count", sync.pageCount)
+            put("p_manifest_digest", sync.manifestDigest)
+        }
+    }
+
+    fun catalogPageBody(page: MiauboxdCatalogSyncPage): JsonObject {
+        require(UUID.fromString(page.linkId).toString() == page.linkId)
+        require(UUID.fromString(page.batchId).toString() == page.batchId)
+        require(page.pageIndex in 0L..499L)
+        val items = json.parseToJsonElement(page.itemsJson) as? JsonArray
+            ?: throw IllegalArgumentException("Catalog page items must be a JSON array")
+        require(items.size in 1..100)
+        return buildJsonObject {
+            put("p_link_id", page.linkId)
+            put("p_batch_id", page.batchId)
+            put("p_page_index", page.pageIndex)
+            put("p_items", items)
+        }
+    }
+
+    fun catalogFinalizeBody(sync: MiauboxdCatalogSync): JsonObject {
+        require(UUID.fromString(sync.linkId).toString() == sync.linkId)
+        require(UUID.fromString(sync.batchId).toString() == sync.batchId)
+        return buildJsonObject {
+            put("p_link_id", sync.linkId)
+            put("p_batch_id", sync.batchId)
+        }
+    }
+
+    fun decodeCatalogState(status: Int, body: String): MiauboxdCatalogStateReply? {
+        if (status != 200) return null
+        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val rev = obj["catalog_revision"]?.jsonPrimitive?.longOrNull ?: return null
+        val total = obj["total_chapters"]?.jsonPrimitive?.longOrNull ?: return null
+        val digest = obj["manifest_digest"]?.jsonPrimitive?.contentOrNull
+        if (rev < 0L || total !in 0L..50_000L) return null
+        if (digest != null && !Regex("[0-9a-f]{64}").matches(digest)) return null
+        return MiauboxdCatalogStateReply(rev, total, digest)
+    }
+
+    fun decodeCatalogBegin(status: Int, body: String, expectedBatchId: String): MiauboxdCatalogBeginReply? {
+        if (status != 200) return null
+        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val batchId = obj["batch_id"]?.jsonPrimitive?.contentOrNull ?: return null
+        val currentRev = obj["current_revision"]?.jsonPrimitive?.longOrNull ?: return null
+        val finalizedRev = obj["finalized_revision"]?.jsonPrimitive?.longOrNull
+        if (batchId != expectedBatchId || currentRev < 0L) return null
+        if (finalizedRev != null && finalizedRev <= 0L) return null
+        return MiauboxdCatalogBeginReply(batchId, currentRev, finalizedRev)
+    }
+
+    fun decodeCatalogFinalize(status: Int, body: String, expectedTotal: Long): Boolean {
+        if (status != 200) return false
+        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return false
+        val rev = obj["catalog_revision"]?.jsonPrimitive?.longOrNull ?: return false
+        val total = obj["total_chapters"]?.jsonPrimitive?.longOrNull ?: return false
+        return rev > 0L && total == expectedTotal
+    }
 
     fun chapterBody(event: MiauboxdChapterEvent): JsonObject {
         require(UUID.fromString(event.linkId).toString() == event.linkId)
@@ -40,7 +167,7 @@ internal object MiauboxdMonitorRpc {
             put("p_link_id", event.linkId)
             put("p_chapter_key", event.chapterKey)
             put("p_chapter_label", event.chapterLabel)
-            event.chapterNumber?.takeIf { it.isFinite() && it >= 0.0 }?.let { put("p_chapter_number", it) }
+            event.chapterNumber?.takeIf { it.isFinite() && it >= 0.0 && it <= 1_000_000_000.0 }?.let { put("p_chapter_number", it) }
         }
     }
 
@@ -62,7 +189,8 @@ internal object MiauboxdMonitorRpc {
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("Accept", "application/json")
                 val bytes = payload.toString().encodeToByteArray()
-                require(bytes.size <= 8192)
+                val maxBytes = if (name == CATALOG_PAGE_RPC) CATALOG_PAGE_MAX_REQUEST_BYTES else DEFAULT_MAX_REQUEST_BYTES
+                require(bytes.size <= maxBytes)
                 conn.setFixedLengthStreamingMode(bytes.size)
                 conn.outputStream.use { it.write(bytes) }
                 val status = conn.responseCode
