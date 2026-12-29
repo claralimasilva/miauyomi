@@ -60,6 +60,51 @@ class MiauboxdRemoteSearchTest {
     }
 
     @Test
+    fun `handoff uses edited query or uniquely identified result but never confirms it`(): Unit = runBlocking {
+        val fake = FixtureTransport(lookupResult = MiauboxdLookupResult.Matches(listOf(row), false))
+        val coordinator = MiauboxdSearchCoordinator(scope, fake, { now }) { true }
+        coordinator.state.value.handoffTarget("Outro título", "Original") shouldBe MiauboxdHandoffTarget("Outro título")
+        coordinator.lookup("mal:manga:42")
+        val target = coordinator.state.value.handoffTarget("mal:manga:42", "Original")
+        target shouldBe MiauboxdHandoffTarget(candidate.title, "mal:manga:42", true)
+        (coordinator.state.value as MiauboxdSearchState.Results).selected shouldBe null
+        fake.confirmations.size shouldBe 0
+        coordinator.edit()
+        coordinator.state.value.handoffTarget("Novo título", "Original") shouldBe MiauboxdHandoffTarget("Novo título")
+    }
+
+    @Test
+    fun `ambiguous handoff requires explicit distinguishable candidate and never transmits record ID`() {
+        val other = candidate.copy(recordId = "private-opaque-id", externalIds = listOf("mal:manga:42"))
+        val query = MiauboxdLookupQuery.Title(candidate.title)
+        val multiple = MiauboxdSearchState.Results(query, listOf(candidate, other))
+        multiple.handoffTarget(candidate.title, "Original") shouldBe MiauboxdHandoffTarget(candidate.title)
+        multiple.copy(selected = candidate).handoffTarget(candidate.title, "Original") shouldBe
+            MiauboxdHandoffTarget(candidate.title, "anilist:manga:70", true)
+        multiple.copy(selected = other).handoffTarget(candidate.title, "Original") shouldBe MiauboxdHandoffTarget(candidate.title)
+        multiple.copy(selected = candidate).handoffTarget("Changed title", "Original") shouldBe MiauboxdHandoffTarget("Changed title")
+        MiauboxdSearchState.Empty.handoffTarget("mal:manga:42", "Original") shouldBe
+            MiauboxdHandoffTarget("Original", "mal:manga:42")
+        MiauboxdSearchState.Empty.handoffTarget("mal:manga:123456789012", "Original") shouldBe
+            MiauboxdHandoffTarget("Original")
+    }
+
+    @Test
+    fun `verified local catalog id is preferred for unedited title and rejected on conflict`() {
+        preferredMiauboxdCatalogId(listOf("mal:manga:42", "anilist:manga:70")) shouldBe "anilist:manga:70"
+        preferredMiauboxdCatalogId(listOf("kitsu:manga:9", "mal:manga:42")) shouldBe "mal:manga:42"
+        preferredMiauboxdCatalogId(listOf("anilist:manga:70", "anilist:manga:71", "mal:manga:42")) shouldBe "mal:manga:42"
+        preferredMiauboxdCatalogId(listOf("anilist:manga:70", "anilist:manga:71")) shouldBe null
+        preferredMiauboxdCatalogId(listOf("invalid:manga:1")) shouldBe null
+
+        val original = "Baby Dragon to the Duke\u2019s Rescue"
+        MiauboxdSearchState.Unavailable.handoffTarget(original, original, "anilist:manga:70") shouldBe
+            MiauboxdHandoffTarget(original, "anilist:manga:70")
+        MiauboxdSearchState.Unavailable.handoffTarget("Edited title", original, "anilist:manga:70") shouldBe
+            MiauboxdHandoffTarget("Edited title", MiauboxdLocalReference.LOOKUP_ID)
+    }
+
+    @Test
     fun `bounded exact query never falls back to broad or truncated results`(): Unit = runBlocking {
         val fake = FixtureTransport(
             lookupResult = MiauboxdLookupResult.Matches(listOf(row), true),
@@ -185,6 +230,71 @@ class MiauboxdRemoteSearchTest {
         coordinator.confirm()
         fake.confirmations.size shouldBe 2
         coordinator.state.value shouldBe MiauboxdSearchState.Refine
+    }
+
+    @Test
+    fun `initial lookup runs once per open and never auto-selects or repeats on recomposition`(): Unit = runBlocking {
+        val fake = FixtureTransport(
+            lookupResult = MiauboxdLookupResult.Matches(listOf(row), false),
+        )
+        val coordinator = MiauboxdSearchCoordinator(scope, fake, { now }) { true }
+        coordinator.lookupInitial("Título Teste") shouldBe true
+        coordinator.lookupInitial("Título Teste") shouldBe false
+        fake.lookups shouldBe listOf(MiauboxdLookupQuery.Title("Título Teste"))
+        val results = coordinator.state.value as MiauboxdSearchState.Results
+        results.selected shouldBe null
+        coordinator.confirm()
+        fake.confirmations.size shouldBe 0
+    }
+
+    @Test
+    fun `initial lookup guard blocks rerun after rotation or while busy or invalidated`() {
+        shouldStartInitialLookup(false, false, false, MiauboxdSearchState.Ready) shouldBe true
+        shouldStartInitialLookup(true, false, false, MiauboxdSearchState.Ready) shouldBe false
+        shouldStartInitialLookup(false, true, false, MiauboxdSearchState.Ready) shouldBe false
+        shouldStartInitialLookup(false, false, true, MiauboxdSearchState.Ready) shouldBe false
+        shouldStartInitialLookup(false, false, false, MiauboxdSearchState.Invalidated) shouldBe false
+    }
+
+    @Test
+    fun `editing during initial lookup discards stale response and allows manual search`(): Unit = runBlocking {
+        val delayed = CompletableDeferred<MiauboxdLookupResult>()
+        val fake = FixtureTransport(
+            lookupResult = MiauboxdLookupResult.Matches(emptyList(), false),
+            delayedLookup = delayed,
+        )
+        val coordinator = MiauboxdSearchCoordinator(scope, fake, { now }) { true }
+        val initialJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.lookupInitial("Título Teste")
+        }
+        coordinator.state.value shouldBe MiauboxdSearchState.Loading
+        coordinator.edit()
+        delayed.complete(MiauboxdLookupResult.Matches(listOf(row), false))
+        initialJob.join()
+        coordinator.state.value shouldBe MiauboxdSearchState.Ready
+
+        val manualFake = FixtureTransport(MiauboxdLookupResult.Matches(emptyList(), false))
+        val manual = MiauboxdSearchCoordinator(scope, manualFake, { now }) { true }
+        manual.lookupInitial("Título Teste") shouldBe true
+        manual.edit()
+        manual.lookupInitial("Título Teste") shouldBe false
+        manual.lookup("Outro título")
+        manual.state.value shouldBe MiauboxdSearchState.Empty
+        manualFake.lookups shouldBe listOf(
+            MiauboxdLookupQuery.Title("Título Teste"),
+            MiauboxdLookupQuery.Title("Outro título"),
+        )
+    }
+
+    @Test
+    fun `invalidated session prevents initial lookup from calling transport`(): Unit = runBlocking {
+        val fake = FixtureTransport(MiauboxdLookupResult.Matches(listOf(row), false))
+        val coordinator = MiauboxdSearchCoordinator(scope, fake, { now }) { false }
+        coordinator.lookupInitial("Título Teste") shouldBe true
+        coordinator.state.value shouldBe MiauboxdSearchState.Invalidated
+        fake.lookups.size shouldBe 0
+        coordinator.lookupInitial("Título Teste") shouldBe false
+        fake.lookups.size shouldBe 0
     }
 
     @Test

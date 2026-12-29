@@ -1,18 +1,22 @@
 package tachiyomi.data.chapter
 
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.Miauboxd_chapter_outboxQueries
+import java.util.UUID
 
 // KMK -->
 /** The link UUID is the remote proof. edition_key / consent_epoch are historical names
- * for LOCAL work key and immutable first local enrollment generation; not server epochs.
- * No replacement or relink occurs without a future explicit server contract. */
+ * for LOCAL work key and monotonically increasing enrollment generation.
+ * Explicit relink generates a new UUID and retires the previous link tombstone. */
 class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
     suspend fun canConfirm(mangaId: Long, sourceId: Long, locator: String): Boolean = handler.await {
         miauboxd_chapter_outboxQueries.canConfirmWork(mangaId, sourceId, locator).executeAsOne() == 1L
     }
 
-    // Called under the account lock, so an existing or stopped enrollment cannot
-    // trigger another server confirmation before a real relink contract exists.
     suspend fun <T> confirmIfUnbound(
         mangaId: Long,
         sourceId: Long,
@@ -27,21 +31,226 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
             val link = queries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
                 ?.takeIf { it.source_id == sourceId && it.work_locator == locator && it.link_id == linkId }
                 ?: return@await false
+            queries.enqueueRetire(ownerId, linkId)
+            queries.suspendCatalogSync(ownerId, linkId)
             queries.revoke(ownerId, linkId, link.edition_key, link.consent_epoch)
             queries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull() == null
         }
 
-    suspend fun bind(mangaId: Long, sourceId: Long, workLocator: String, ownerId: String, workKey: String, linkId: String): Boolean =
-        handler.await(inTransaction = true) {
-            val queries = miauboxd_chapter_outboxQueries
-            queries.bindConfirmed(ownerId, linkId, workKey, mangaId, sourceId, workLocator)
-            val link = queries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
-            link?.let { it.source_id == sourceId && it.work_locator == workLocator && it.edition_key == workKey && it.link_id == linkId } == true
+    suspend fun bind(
+        mangaId: Long,
+        sourceId: Long,
+        workLocator: String,
+        ownerId: String,
+        workKey: String,
+        linkId: String,
+    ): Boolean = handler.await(inTransaction = true) {
+        val queries = miauboxd_chapter_outboxQueries
+        val existing = queries.existingLinkForManga(mangaId).executeAsOneOrNull()
+        val consentEpoch = when {
+            existing == null -> {
+                if (queries.isLinkIdKnown(ownerId, linkId).executeAsOne() > 0L) return@await false
+                queries.bindConfirmed(ownerId, linkId, workKey, mangaId, sourceId, workLocator)
+                val bound = queries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
+                    ?.takeIf {
+                        it.source_id == sourceId &&
+                            it.work_locator == workLocator &&
+                            it.edition_key == workKey &&
+                            it.link_id == linkId
+                    } ?: return@await false
+                bound.consent_epoch
+            }
+            existing.revoked == 0L -> {
+                // Idempotent only when the exact active link matches.
+                return@await existing.owner_id == ownerId &&
+                    existing.source_id == sourceId &&
+                    existing.work_locator == workLocator &&
+                    existing.edition_key == workKey &&
+                    existing.link_id == linkId
+            }
+            else -> {
+                // Explicit relink: refuse any previously known link UUID.
+                if (queries.isLinkIdKnown(ownerId, linkId).executeAsOne() > 0L) return@await false
+                queries.enqueueRetire(existing.owner_id, existing.link_id)
+                queries.suspendCatalogSync(existing.owner_id, existing.link_id)
+                queries.rebindConfirmed(
+                    sourceId = sourceId,
+                    workLocator = workLocator,
+                    ownerId = ownerId,
+                    linkId = linkId,
+                    workKey = workKey,
+                    mangaId = mangaId,
+                )
+                val rebound = queries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
+                    ?.takeIf {
+                        it.source_id == sourceId &&
+                            it.work_locator == workLocator &&
+                            it.edition_key == workKey &&
+                            it.link_id == linkId &&
+                            it.consent_epoch > existing.consent_epoch
+                    } ?: return@await false
+                rebound.consent_epoch
+            }
         }
+        queries.captureCatalogSnapshot(
+            mangaId = mangaId,
+            sourceId = sourceId,
+            workLocator = workLocator,
+            ownerId = ownerId,
+            linkId = linkId,
+            workKey = workKey,
+            consentEpoch = consentEpoch,
+        )
+        true
+    }
+
+    private fun Miauboxd_chapter_outboxQueries.captureCatalogSnapshot(
+        mangaId: Long,
+        sourceId: Long,
+        workLocator: String,
+        ownerId: String,
+        linkId: String,
+        workKey: String,
+        consentEpoch: Long,
+    ) {
+        val rawChapters = chaptersForCatalogSnapshot(mangaId).executeAsList()
+        val seenKeys = HashSet<String>(rawChapters.size)
+        val items = ArrayList<CatalogItem>(rawChapters.size)
+        for (chapter in rawChapters) {
+            if (chapter.chapter_locator.isBlank()) continue
+            val key = miauboxdChapterKey(sourceId, workLocator, chapter.chapter_locator)
+            if (!seenKeys.add(key)) continue
+            items.add(
+                CatalogItem(
+                    position = items.size,
+                    chapterKey = key,
+                    chapterLabel = miauboxdChapterLabel(chapter.chapter_label),
+                    chapterNumber = miauboxdChapterNumber(chapter.chapter_number),
+                    isRead = chapter.is_read,
+                ),
+            )
+        }
+        val digestLines = items.map { item ->
+            miauboxdCatalogDigestLine(
+                position = item.position,
+                chapterKey = item.chapterKey,
+                isRead = item.isRead,
+                chapterNumber = item.chapterNumber,
+                chapterLabel = item.chapterLabel,
+            )
+        }
+        val manifestDigest = miauboxdCatalogManifestDigest(digestLines)
+        val pageCount = if (items.isEmpty()) 0 else (items.size + 99) / 100
+        val batchId = UUID.randomUUID().toString()
+        insertCatalogSync(
+            ownerId = ownerId,
+            linkId = linkId,
+            editionKey = workKey,
+            consentEpoch = consentEpoch,
+            batchId = batchId,
+            expectedRevision = 0L,
+            totalChapters = items.size.toLong(),
+            pageCount = pageCount.toLong(),
+            manifestDigest = manifestDigest,
+        )
+        for (pageIndex in 0 until pageCount) {
+            val from = pageIndex * 100
+            val to = minOf(from + 100, items.size)
+            val pageArray = buildJsonArray {
+                for (i in from until to) {
+                    val item = items[i]
+                    add(
+                        buildJsonObject {
+                            put("position", item.position)
+                            put("chapter_key", item.chapterKey)
+                            put("chapter_label", item.chapterLabel)
+                            if (item.chapterNumber != null) {
+                                put("chapter_number", item.chapterNumber)
+                            } else {
+                                put("chapter_number", JsonNull)
+                            }
+                            put("is_read", item.isRead)
+                        },
+                    )
+                }
+            }
+            insertCatalogSyncPage(
+                ownerId = ownerId,
+                linkId = linkId,
+                batchId = batchId,
+                pageIndex = pageIndex.toLong(),
+                itemsJson = pageArray.toString(),
+            )
+        }
+    }
 
     suspend fun link(mangaId: Long, ownerId: String, sourceId: Long, locator: String): String? = handler.await {
         miauboxd_chapter_outboxQueries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
             ?.takeIf { it.source_id == sourceId && it.work_locator == locator }?.link_id
+    }
+
+    suspend fun nextRetire(ownerId: String): MiauboxdLinkRetire? = handler.await {
+        miauboxd_chapter_outboxQueries.nextPendingRetire(ownerId, ::MiauboxdLinkRetire).executeAsOneOrNull()
+    }
+
+    suspend fun acknowledgeRetire(retire: MiauboxdLinkRetire) = handler.await(inTransaction = true) {
+        miauboxd_chapter_outboxQueries.acknowledgeRetire(retire.ownerId, retire.linkId)
+    }
+
+    suspend fun nextCatalog(ownerId: String): MiauboxdCatalogSync? = handler.await {
+        miauboxd_chapter_outboxQueries.nextPendingCatalog(ownerId, ::MiauboxdCatalogSync).executeAsOneOrNull()
+    }
+
+    suspend fun nextCatalogPage(sync: MiauboxdCatalogSync): MiauboxdCatalogSyncPage? = handler.await {
+        miauboxd_chapter_outboxQueries
+            .nextPendingCatalogPage(sync.ownerId, sync.linkId, sync.batchId, ::MiauboxdCatalogSyncPage)
+            .executeAsOneOrNull()
+    }
+
+    suspend fun markCatalogBegun(sync: MiauboxdCatalogSync) = handler.await(inTransaction = true) {
+        miauboxd_chapter_outboxQueries.markCatalogBegun(sync.ownerId, sync.linkId, sync.batchId)
+    }
+
+    suspend fun resetCatalogBatch(sync: MiauboxdCatalogSync, newExpectedRevision: Long): String =
+        handler.await(inTransaction = true) {
+            val newBatchId = UUID.randomUUID().toString()
+            val queries = miauboxd_chapter_outboxQueries
+            queries.resetCatalogBatch(
+                newBatchId = newBatchId,
+                expectedRevision = newExpectedRevision,
+                ownerId = sync.ownerId,
+                linkId = sync.linkId,
+                oldBatchId = sync.batchId,
+            )
+            queries.retargetCatalogPageBatch(
+                newBatchId = newBatchId,
+                ownerId = sync.ownerId,
+                linkId = sync.linkId,
+                oldBatchId = sync.batchId,
+            )
+            newBatchId
+        }
+
+    suspend fun acknowledgeCatalogPage(page: MiauboxdCatalogSyncPage) = handler.await(inTransaction = true) {
+        miauboxd_chapter_outboxQueries.acknowledgeCatalogPage(
+            ownerId = page.ownerId,
+            linkId = page.linkId,
+            batchId = page.batchId,
+            pageIndex = page.pageIndex,
+        )
+    }
+
+    suspend fun markCatalogDone(sync: MiauboxdCatalogSync) = handler.await(inTransaction = true) {
+        val queries = miauboxd_chapter_outboxQueries
+        queries.markCatalogDone(sync.ownerId, sync.linkId, sync.batchId)
+        queries.deleteCatalogPagesForBatch(sync.ownerId, sync.linkId, sync.batchId)
+    }
+
+    suspend fun suspendCatalogLink(sync: MiauboxdCatalogSync) = handler.await(inTransaction = true) {
+        val queries = miauboxd_chapter_outboxQueries
+        queries.enqueueRetire(sync.ownerId, sync.linkId)
+        queries.suspendCatalogSync(sync.ownerId, sync.linkId)
+        queries.revoke(sync.ownerId, sync.linkId, sync.editionKey, sync.consentEpoch)
     }
 
     suspend fun next(ownerId: String): MiauboxdChapterEvent? = handler.await {
@@ -56,7 +265,18 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
     }
 
     suspend fun suspendLink(event: MiauboxdChapterEvent) = handler.await(inTransaction = true) {
-        miauboxd_chapter_outboxQueries.revoke(event.ownerId, event.linkId, event.editionKey, event.consentEpoch)
+        val queries = miauboxd_chapter_outboxQueries
+        queries.enqueueRetire(event.ownerId, event.linkId)
+        queries.suspendCatalogSync(event.ownerId, event.linkId)
+        queries.revoke(event.ownerId, event.linkId, event.editionKey, event.consentEpoch)
     }
+
+    private data class CatalogItem(
+        val position: Int,
+        val chapterKey: String,
+        val chapterLabel: String,
+        val chapterNumber: Double?,
+        val isRead: Boolean,
+    )
 }
 // KMK <--

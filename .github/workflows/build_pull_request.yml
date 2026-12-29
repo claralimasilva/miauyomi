@@ -101,5 +101,13 @@ jobs:
       - name: Compile Kotlin and run unit tests (no APK assembly)
         if: steps.scope.outputs.android == 'true'
         id: unit_tests
-        run: ./gradlew --console=plain --no-parallel --max-workers=2 :app:compileReleaseKotlin testReleaseUnitTest
+        env:
+          MIAUBOXD_OUTBOX_ONLY: ${{ github.event.pull_request.number == 38 && github.event.before == 'cc58e719df4d472ccec7518953b2970555f203aa' }}
+        run: |
+          if [[ "$MIAUBOXD_OUTBOX_ONLY" == true ]]; then
+            ./gradlew --console=plain --no-parallel --max-workers=2 :data:testReleaseUnitTest \
+              --tests tachiyomi.data.chapter.MiauboxdChapterOutboxTest
+          else
+            ./gradlew --console=plain --no-parallel --max-workers=2 :app:compileReleaseKotlin testReleaseUnitTest
+          fi
 

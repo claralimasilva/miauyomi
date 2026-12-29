@@ -121,6 +121,7 @@ jobs:
 
       - name: Compile release Kotlin
         env:
+          MIAUYOMI_MIAUBOXD_MONITOR_ENABLED: 'true'
           MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
           MIAUYOMI_SUPABASE_URL: ${{ vars.MIAUYOMI_SUPABASE_URL }}
           MIAUYOMI_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MIAUYOMI_SUPABASE_PUBLISHABLE_KEY }}
@@ -135,6 +136,7 @@ jobs:
 
       - name: Assemble minified release APKs
         env:
+          MIAUYOMI_MIAUBOXD_MONITOR_ENABLED: 'true'
           MIAUYOMI_UPDATES_CLIENT_ID: ${{ vars.MIAUYOMI_UPDATES_CLIENT_ID }}
           MIAUYOMI_SUPABASE_URL: ${{ vars.MIAUYOMI_SUPABASE_URL }}
           MIAUYOMI_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MIAUYOMI_SUPABASE_PUBLISHABLE_KEY }}

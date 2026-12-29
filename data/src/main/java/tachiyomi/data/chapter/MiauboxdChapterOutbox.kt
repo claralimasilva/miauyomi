@@ -3,6 +3,8 @@ package tachiyomi.data.chapter
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import tachiyomi.data.Database
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -13,6 +15,51 @@ internal data class MiauboxdFixtureSession(
     val sessionId: String,
     val consentEpoch: Long,
 )
+
+internal fun miauboxdChapterKey(sourceId: Long, workLocator: String, chapterLocator: String): String {
+    val chapterIdentity = buildJsonArray {
+        add(sourceId.toString())
+        add(workLocator)
+        add(chapterLocator)
+    }
+    return MessageDigest.getInstance("SHA-256")
+        .digest(chapterIdentity.toString().encodeToByteArray())
+        .toHexString()
+}
+
+internal fun miauboxdChapterLabel(rawLabel: String): String {
+    val label = rawLabel.filterNot(Char::isISOControl).trim().ifEmpty { "Capítulo" }
+    val labelLength = label.codePointCount(0, label.length).coerceAtMost(160)
+    return label.substring(0, label.offsetByCodePoints(0, labelLength))
+}
+
+internal fun miauboxdChapterNumber(rawNumber: Double): Double? =
+    rawNumber.takeIf { it.isFinite() && it >= 0.0 && it <= 1_000_000_000.0 }
+
+internal fun miauboxdCatalogDigestLine(
+    position: Int,
+    chapterKey: String,
+    isRead: Boolean,
+    chapterNumber: Double?,
+    chapterLabel: String,
+): String {
+    val numberPart = chapterNumber?.let {
+        BigDecimal.valueOf(it)
+            .multiply(BigDecimal(1000))
+            .setScale(0, RoundingMode.HALF_UP)
+            .toLong()
+            .toString()
+    }.orEmpty()
+    val labelHash = MessageDigest.getInstance("SHA-256")
+        .digest(chapterLabel.encodeToByteArray())
+        .toHexString()
+    return "$position|$chapterKey|${if (isRead) "1" else "0"}|$numberPart|$labelHash"
+}
+
+internal fun miauboxdCatalogManifestDigest(digestLines: List<String>): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(digestLines.joinToString("\n").encodeToByteArray())
+        .toHexString()
 
 /** Called inside the chapter write transaction, before the unread-to-read transition. */
 internal fun Database.enqueueMiauboxdCompletion(chapterId: Long, session: MiauboxdFixtureSession) =
@@ -27,25 +74,15 @@ internal fun Database.enqueueMiauboxdCompletion(chapterId: Long, ownerId: String
     ).executeAsOneOrNull() ?: return
     if (completion.chapter_locator.isBlank()) return
 
-    val chapterIdentity = buildJsonArray {
-        add(completion.source_id.toString())
-        add(completion.work_locator)
-        add(completion.chapter_locator)
-    }
-    val chapterKey = MessageDigest.getInstance("SHA-256")
-        .digest(chapterIdentity.toString().encodeToByteArray())
-        .toHexString()
-    val label = completion.chapter_label.filterNot(Char::isISOControl).trim().ifEmpty { "Capítulo" }
-    val labelLength = label.codePointCount(0, label.length).coerceAtMost(160)
     outbox.enqueue(
         eventId = UUID.randomUUID().toString(),
         ownerId = completion.owner_id,
         linkId = completion.link_id,
         editionKey = completion.edition_key,
         consentEpoch = completion.consent_epoch,
-        chapterKey = chapterKey,
-        chapterLabel = label.substring(0, label.offsetByCodePoints(0, labelLength)),
-        chapterNumber = completion.chapter_number.takeIf { it.isFinite() && it >= 0.0 },
+        chapterKey = miauboxdChapterKey(completion.source_id, completion.work_locator, completion.chapter_locator),
+        chapterLabel = miauboxdChapterLabel(completion.chapter_label),
+        chapterNumber = miauboxdChapterNumber(completion.chapter_number),
     )
 }
 
@@ -58,6 +95,32 @@ data class MiauboxdChapterEvent(
     val chapterKey: String,
     val chapterLabel: String,
     val chapterNumber: Double? = null,
+)
+
+data class MiauboxdLinkRetire(
+    val ownerId: String,
+    val linkId: String,
+)
+
+data class MiauboxdCatalogSync(
+    val ownerId: String,
+    val linkId: String,
+    val editionKey: String,
+    val consentEpoch: Long,
+    val batchId: String,
+    val expectedRevision: Long,
+    val totalChapters: Long,
+    val pageCount: Long,
+    val manifestDigest: String,
+    val state: String,
+)
+
+data class MiauboxdCatalogSyncPage(
+    val ownerId: String,
+    val linkId: String,
+    val batchId: String,
+    val pageIndex: Long,
+    val itemsJson: String,
 )
 
 /**

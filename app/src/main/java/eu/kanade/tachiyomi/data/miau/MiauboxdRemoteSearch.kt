@@ -101,6 +101,7 @@ internal sealed interface MiauboxdSearchState {
     data object Empty : MiauboxdSearchState
     data object Refine : MiauboxdSearchState
     data object Unavailable : MiauboxdSearchState
+    data object ReceiptTimeUnavailable : MiauboxdSearchState
     data object Failed : MiauboxdSearchState
     data object Invalidated : MiauboxdSearchState
     data class Results(
@@ -115,6 +116,68 @@ internal sealed interface MiauboxdSearchState {
     data object Linked : MiauboxdSearchState
 }
 
+/** Navigation only: no private record ID, receipt or work key leaves this app. */
+internal data class MiauboxdHandoffTarget(
+    val title: String,
+    val workId: String = MiauboxdLocalReference.LOOKUP_ID,
+    val found: Boolean = false,
+)
+
+private val handoffCatalogId = Regex("(anilist|mal|kitsu):manga:[1-9][0-9]{0,8}")
+
+/** Returns the highest-priority canonical ID (AniList > MAL > Kitsu) if unambiguous per provider. */
+internal fun preferredMiauboxdCatalogId(externalIds: Iterable<String>): String? {
+    val valid = externalIds.filter(handoffCatalogId::matches).distinct()
+    val byProvider = valid.groupBy { it.substringBefore(':') }
+    for (provider in listOf("anilist", "mal", "kitsu")) {
+        val ids = byProvider[provider] ?: continue
+        if (ids.size == 1) return ids.single()
+    }
+    return null
+}
+
+internal fun MiauboxdSearchState.handoffTarget(
+    rawQuery: String,
+    originalTitle: String,
+    fallbackWorkId: String = MiauboxdLocalReference.LOOKUP_ID,
+): MiauboxdHandoffTarget {
+    val query = MiauboxdLookupQuery.parse(rawQuery)
+    val results = (this as? MiauboxdSearchState.Results)?.takeIf { !it.confirming && it.query == query }
+    val candidate = results?.let { it.selected ?: it.items.singleOrNull() }
+    val fallbackTitle = (query as? MiauboxdLookupQuery.Title)?.value ?: originalTitle
+    val requestedId = (query as? MiauboxdLookupQuery.CatalogId)?.value?.takeIf(handoffCatalogId::matches)
+    val verifiedFallback = fallbackWorkId.takeIf(handoffCatalogId::matches)
+    val matchesOriginalTitle = query is MiauboxdLookupQuery.Title &&
+        MiauboxdLookupQuery.normalizedTitle(query.value) == MiauboxdLookupQuery.normalizedTitle(originalTitle)
+    if (candidate == null || results == null) {
+        val workId = requestedId
+            ?: (if (matchesOriginalTitle) verifiedFallback else null)
+            ?: MiauboxdLocalReference.LOOKUP_ID
+        return MiauboxdHandoffTarget(fallbackTitle, workId)
+    }
+    // A shared alias is not a distinct destination. Prefer the user's queried
+    // ID only when it identifies this candidate uniquely among these results.
+    val uniqueAliases = candidate.externalIds.filter { id ->
+        handoffCatalogId.matches(id) && results.items.count { id in it.externalIds } == 1
+    }
+    val id = requestedId?.takeIf { it in uniqueAliases } ?: uniqueAliases.firstOrNull()
+    return MiauboxdHandoffTarget(
+        title = candidate.title,
+        workId = id ?: MiauboxdLocalReference.LOOKUP_ID,
+        found = results.items.size == 1 || id != null,
+    )
+}
+
+internal fun shouldStartInitialLookup(
+    initialLookupAttempted: Boolean,
+    confirming: Boolean,
+    fallbackBusy: Boolean,
+    state: MiauboxdSearchState,
+): Boolean = !initialLookupAttempted &&
+    !confirming &&
+    !fallbackBusy &&
+    state != MiauboxdSearchState.Invalidated
+
 /** Main-context coordinator; each UI action replaces the previous generation. */
 internal class MiauboxdSearchCoordinator(
     private val scope: MiauboxdSearchScope,
@@ -126,6 +189,7 @@ internal class MiauboxdSearchCoordinator(
     val state = mutableState.asStateFlow()
     private var generation = 0L
     private var closed = false
+    private var initialLookupStarted = false
     private var receipts = emptyMap<String, MiauboxdSelectionReceipt>()
 
     fun edit() {
@@ -155,6 +219,16 @@ internal class MiauboxdSearchCoordinator(
     private fun hasDuplicateReceipts(candidates: List<MiauboxdReceiptCandidate>): Boolean {
         val proofs = candidates.mapNotNull { it.receipt }
         return proofs.indices.any { i -> (0 until i).any { j -> proofs[i].sameToken(proofs[j]) } }
+    }
+
+    /** Starts at most one automatic lookup per coordinator instance using the pre-filled query. */
+    suspend fun lookupInitial(raw: String): Boolean {
+        if (closed || initialLookupStarted || (mutableState.value as? MiauboxdSearchState.Results)?.confirming == true) {
+            return false
+        }
+        initialLookupStarted = true
+        lookup(raw)
+        return true
     }
 
     suspend fun lookup(raw: String) {
@@ -194,6 +268,11 @@ internal class MiauboxdSearchCoordinator(
         } catch (e: CancellationException) {
             if (active(token)) close()
             throw e
+        } catch (_: MiauboxdReceiptTimeUnavailable) {
+            if (active(token)) {
+                receipts = emptyMap()
+                mutableState.value = MiauboxdSearchState.ReceiptTimeUnavailable
+            }
         } catch (_: Exception) {
             if (active(token)) {
                 receipts = emptyMap()

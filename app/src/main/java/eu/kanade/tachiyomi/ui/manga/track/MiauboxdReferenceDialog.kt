@@ -60,12 +60,17 @@ import java.util.UUID
 
 // KMK -->
 @Composable
-internal fun MiauboxdReferenceDialog(mangaId: Long, onDismiss: () -> Unit, onSearch: () -> Unit) {
+internal fun MiauboxdReferenceDialog(
+    mangaId: Long,
+    onDismiss: () -> Unit,
+    onSearch: () -> Unit,
+    projection: MiauboxdLinkProjection? = null,
+) {
     val context = LocalContext.current
     val account = remember(context) { MiauAccount.get(context) }
     val sessionEpoch by account.miauboxdSessionChanges.collectAsState()
     key(mangaId, account, sessionEpoch) {
-        MiauboxdReferenceDialogContent(mangaId, account, onDismiss, onSearch)
+        MiauboxdReferenceDialogContent(mangaId, account, onDismiss, onSearch, projection)
     }
 }
 
@@ -75,6 +80,7 @@ private fun MiauboxdReferenceDialogContent(
     account: MiauAccount,
     onDismiss: () -> Unit,
     onSearch: () -> Unit,
+    projection: MiauboxdLinkProjection?,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -115,12 +121,13 @@ private fun MiauboxdReferenceDialogContent(
     var failedSave by remember(mangaId) { mutableStateOf(false) }
     var failedOpen by remember(mangaId) { mutableStateOf(false) }
 
-    val handoffId = (chosen ?: options?.selection?.reference)?.handoffId() ?: MiauboxdLocalReference.LOOKUP_ID
+    val verifiedTitle = projection?.title?.takeIf { options?.activeLink != null && chosen == null }
+    val handoffId = if (verifiedTitle != null) MiauboxdLocalReference.LOOKUP_ID else (chosen ?: options?.selection?.reference)?.handoffId() ?: MiauboxdLocalReference.LOOKUP_ID
 
-    fun openInMiauboxd(workId: String) {
+    fun openInMiauboxd(workId: String, title: String? = null) {
         val current = options ?: return
         if (saving) return
-        failedOpen = !openMiauboxdHandoff(context, current.manga.title, workId)
+        failedOpen = !openMiauboxdHandoff(context, title ?: current.manga.title, workId)
     }
 
     fun save(reference: MiauboxdLocalReference?) {
@@ -164,6 +171,7 @@ private fun MiauboxdReferenceDialogContent(
                     check(monitor.stop(mangaId, current.selection.ownerId, current.manga.source, current.manga.url, link))
                 }
                 MiauboxdMonitorJob.projectionChanges.update { it + 1 }
+                runCatching { MiauboxdMonitorJob.schedule(context) }
                 onDismiss()
             } catch (e: CancellationException) {
                 throw e
@@ -256,8 +264,8 @@ private fun MiauboxdReferenceDialogContent(
                                 Text(stringResource(KMR.strings.miauboxd_remote_search_open))
                             }
                         }
-                        TextButton(onClick = { openInMiauboxd(handoffId) }, enabled = !saving) {
-                            Text(stringResource(KMR.strings.miauboxd_reference_open))
+                        TextButton(onClick = { openInMiauboxd(handoffId, verifiedTitle) }, enabled = !saving) {
+                            Text(stringResource(if (verifiedTitle != null) KMR.strings.miauboxd_reference_open else KMR.strings.miauboxd_remote_search_fallback))
                         }
                         if (handoffId != MiauboxdLocalReference.LOOKUP_ID) {
                             TextButton(onClick = { openInMiauboxd(MiauboxdLocalReference.LOOKUP_ID) }, enabled = !saving) {
@@ -447,7 +455,12 @@ internal fun openMiauboxdHandoff(context: Context, rawTitle: String, workId: Str
         .appendQueryParameter("k", "book")
         .appendQueryParameter("t", boundedTitle)
         .build()
-    val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.clara.miauboxd")
+    // Launch Miauboxd in its own task so Android never pushes it onto Miauyomi's
+    // task stack; otherwise a return search sees a foreign topActivity and
+    // MiauboxdSearchTaskRouter rejects it. SINGLE_TOP reuses a live instance.
+    val intent = Intent(Intent.ACTION_VIEW, uri)
+        .setPackage("com.clara.miauboxd")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     return try {
         context.startActivity(intent)
         true

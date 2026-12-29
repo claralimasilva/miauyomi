@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -22,6 +24,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +62,57 @@ internal fun MiauboxdMonitorCard(
     onManage: () -> Unit,
     remote: MiauboxdLinkProjection? = null,
     onSearch: (() -> Unit)? = null,
+    onOpenDirect: (() -> Unit)? = null,
+    onStop: (() -> Unit)? = null,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    @Composable
+    fun MenuButton() {
+        IconButton(onClick = { menuExpanded = true }) {
+            Icon(Icons.Filled.MoreVert, stringResource(KMR.strings.miauboxd_reference_manage))
+        }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+        ) {
+            if (onOpenDirect != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(KMR.strings.miauboxd_reference_open)) },
+                    onClick = {
+                        menuExpanded = false
+                        onOpenDirect()
+                    },
+                )
+            }
+            if (onSearch != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(KMR.strings.miauboxd_remote_search_open)) },
+                    onClick = {
+                        menuExpanded = false
+                        onSearch()
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(KMR.strings.miauboxd_reference_manage)) },
+                onClick = {
+                    menuExpanded = false
+                    onManage()
+                },
+            )
+            if (onStop != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(KMR.strings.miauboxd_monitor_stop)) },
+                    onClick = {
+                        menuExpanded = false
+                        onStop()
+                    },
+                )
+            }
+        }
+    }
+
     if (onSearch != null && remote == null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             MiauboxdLogoIcon()
@@ -67,9 +123,7 @@ internal fun MiauboxdMonitorCard(
                 Text(stringResource(MR.strings.add_tracking))
             }
             VerticalDivider()
-            IconButton(onClick = onManage) {
-                Icon(Icons.Filled.MoreVert, stringResource(KMR.strings.miauboxd_reference_manage))
-            }
+            MenuButton()
         }
         return
     }
@@ -79,7 +133,7 @@ internal fun MiauboxdMonitorCard(
             Column(
                 modifier = Modifier.weight(1f)
                     .heightIn(min = 48.dp)
-                    .clickable(onClick = onManage)
+                    .clickable(onClick = onOpenDirect ?: onManage)
                     .padding(start = 16.dp),
             ) {
                 Text(
@@ -94,9 +148,7 @@ internal fun MiauboxdMonitorCard(
                 )
             }
             VerticalDivider()
-            IconButton(onClick = onManage) {
-                Icon(Icons.Filled.MoreVert, stringResource(KMR.strings.miauboxd_reference_manage))
-            }
+            MenuButton()
         }
         Column(
             modifier = Modifier

@@ -44,8 +44,21 @@ internal sealed interface MiauboxdSearchRequest : Serializable {
         }
 
         fun title(value: String): Title? {
-            if (value.length > MAX_TITLE_LENGTH || invalidTitleCharacters.containsMatchIn(value)) return null
+            if (value.length > MAX_TITLE_LENGTH || invalidTitleCharacters.containsMatchIn(value) || !validUtf16(value)) return null
             return value.trim().takeIf { it.isNotEmpty() }?.let(::Title)
+        }
+
+        private fun validUtf16(value: String): Boolean {
+            var i = 0
+            while (i < value.length) {
+                val unit = value[i++]
+                if (unit.isHighSurrogate()) {
+                    if (i >= value.length || !value[i++].isLowSurrogate()) return false
+                } else if (unit.isLowSurrogate()) {
+                    return false
+                }
+            }
+            return true
         }
 
         fun restore(kind: String?, value: String?): MiauboxdSearchRequest? = when (kind) {

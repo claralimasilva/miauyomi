@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -34,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.AuthenticatedMiauboxdMonitorTransport
 import eu.kanade.tachiyomi.data.miau.MiauAccount
+import eu.kanade.tachiyomi.data.miau.MiauboxdHandoffTarget
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLookupQuery
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
@@ -54,6 +58,10 @@ import eu.kanade.tachiyomi.data.miau.MiauboxdSearchCoordinator
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchScope
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchState
 import eu.kanade.tachiyomi.data.miau.UnavailableMiauboxdSearchTransport
+import eu.kanade.tachiyomi.data.miau.handoffTarget
+import eu.kanade.tachiyomi.data.miau.preferredMiauboxdCatalogId
+import eu.kanade.tachiyomi.data.miau.shouldStartInitialLookup
+import eu.kanade.tachiyomi.data.track.TrackerManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -62,6 +70,7 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.data.chapter.MiauboxdMonitorStore
 import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -116,21 +125,33 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                         DisposableEffect(controller) {
                             onDispose { controller.close() }
                         }
+                        val bindingKey = remember(binding.scope) {
+                            listOf(
+                                binding.scope.ownerId,
+                                binding.scope.storageKey,
+                                binding.scope.sessionEpoch.toString(),
+                                binding.scope.referenceGeneration.orEmpty(),
+                                binding.scope.workKey,
+                            ).joinToString("|")
+                        }
                         RemoteSearchContent(
+                            bindingKey = bindingKey,
                             title = binding.title,
+                            verifiedWorkId = binding.verifiedWorkId,
                             controller = controller,
                             onLinked = {
                                 runCatching { MiauboxdMonitorJob.schedule(context) }
                                 navigator.pop()
                             },
-                            onFallback = {
+                            onFallback = { target, expectedState ->
                                 if (bindSearch(account, mangaId) != binding ||
+                                    controller.state.value != expectedState ||
                                     account.miauboxdSessionChanges.value != epoch ||
                                     account.miauboxdReferenceChanges.value != revision
                                 ) {
                                     false
                                 } else {
-                                    openMiauboxdHandoff(context, binding.title, MiauboxdLocalReference.LOOKUP_ID)
+                                    openMiauboxdHandoff(context, target.title, target.workId)
                                 }
                             },
                         )
@@ -141,11 +162,29 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
     }
 }
 
-private data class BoundSearch(val scope: MiauboxdSearchScope, val title: String, val sourceId: Long, val sourceUrl: String)
+private data class BoundSearch(
+    val scope: MiauboxdSearchScope,
+    val title: String,
+    val sourceId: Long,
+    val sourceUrl: String,
+    val verifiedWorkId: String = MiauboxdLocalReference.LOOKUP_ID,
+)
 
 private suspend fun bindSearch(account: MiauAccount, mangaId: Long): BoundSearch? = withIOContext {
     val manga = Injekt.get<GetManga>().await(mangaId)?.takeIf { it.favorite } ?: return@withIOContext null
     val selection = account.readMiauboxdReference(manga.source, manga.url) ?: return@withIOContext null
+    val trackIds = runCatching { Injekt.get<GetTracks>().await(mangaId) }
+        .getOrDefault(emptyList())
+        .mapNotNull { track ->
+            val provider = when (track.trackerId) {
+                TrackerManager.ANILIST -> "anilist"
+                TrackerManager.MYANIMELIST -> "mal"
+                TrackerManager.KITSU -> "kitsu"
+                else -> return@mapNotNull null
+            }
+            if (track.remoteId in 1L..999_999_999L) "$provider:manga:${track.remoteId}" else null
+        }
+    val verifiedWorkId = preferredMiauboxdCatalogId(trackIds) ?: MiauboxdLocalReference.LOOKUP_ID
     // #238: SHA-256 of a UTF-8 JSON identity tuple, retained as an opaque
     // candidate key in this pilot; no source URL is sent over a network.
     val tuple = JsonArray(listOf(JsonPrimitive(manga.source.toString()), JsonPrimitive(manga.url)))
@@ -155,6 +194,7 @@ private suspend fun bindSearch(account: MiauAccount, mangaId: Long): BoundSearch
         title = manga.title,
         sourceId = manga.source,
         sourceUrl = manga.url,
+        verifiedWorkId = verifiedWorkId,
     )
 }
 
@@ -184,23 +224,35 @@ private fun SearchFrame(onBack: () -> Unit, content: @Composable () -> Unit) {
 
 @Composable
 private fun RemoteSearchContent(
+    bindingKey: String,
     title: String,
+    verifiedWorkId: String,
     controller: MiauboxdSearchCoordinator,
-    onFallback: suspend () -> Boolean,
+    onFallback: suspend (MiauboxdHandoffTarget, MiauboxdSearchState) -> Boolean,
     onLinked: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
-    var query by remember(title) { mutableStateOf(title) }
+    var query by rememberSaveable(bindingKey) { mutableStateOf(title) }
+    var initialLookupAttempted by rememberSaveable(bindingKey) { mutableStateOf(false) }
     var fallbackFailed by remember { mutableStateOf(false) }
     var fallbackBusy by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val results = state as? MiauboxdSearchState.Results
     val confirming = results?.confirming == true
     val active = state != MiauboxdSearchState.Invalidated
+    val handoff = state.handoffTarget(query, title, verifiedWorkId)
+    val canSearch = !confirming && !fallbackBusy && active && MiauboxdLookupQuery.parse(query) != null
 
     fun search() {
         val captured = query
-        if (!confirming && active) coroutineScope.launch { controller.lookup(captured) }
+        if (!confirming && !fallbackBusy && active) coroutineScope.launch { controller.lookup(captured) }
+    }
+
+    LaunchedEffect(controller, bindingKey) {
+        if (shouldStartInitialLookup(initialLookupAttempted, confirming, fallbackBusy, state)) {
+            initialLookupAttempted = true
+            controller.lookupInitial(title)
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,17 +265,18 @@ private fun RemoteSearchContent(
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(KMR.strings.miauboxd_remote_search_query)) },
             singleLine = true,
-            enabled = !confirming && active,
+            enabled = !confirming && !fallbackBusy && active,
+            trailingIcon = {
+                IconButton(onClick = { search() }, enabled = canSearch) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = stringResource(MR.strings.action_search),
+                    )
+                }
+            },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }),
         )
-        Button(
-            onClick = { search() },
-            enabled = !confirming && active && MiauboxdLookupQuery.parse(query) != null,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(MR.strings.action_search))
-        }
         if (results != null) {
             LazyColumn(
                 modifier = Modifier.weight(1f).selectableGroup(),
@@ -233,13 +286,13 @@ private fun RemoteSearchContent(
                     Row(
                         modifier = Modifier.fillMaxWidth().selectable(
                             selected = candidate == results.selected,
-                            enabled = !confirming,
+                            enabled = !confirming && !fallbackBusy,
                             role = Role.RadioButton,
                             onClick = { controller.select(candidate) },
                         ).padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = candidate == results.selected, onClick = null, enabled = !confirming)
+                        RadioButton(selected = candidate == results.selected, onClick = null, enabled = !confirming && !fallbackBusy)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(candidate.title, style = MaterialTheme.typography.titleMedium)
                             val details = listOfNotNull(candidate.author, candidate.source, candidate.publisher, candidate.language, candidate.releaseYear)
@@ -252,7 +305,7 @@ private fun RemoteSearchContent(
             }
             Button(
                 onClick = { coroutineScope.launch { controller.confirm() } },
-                enabled = results.selected != null && !confirming,
+                enabled = results.selected != null && !confirming && !fallbackBusy,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(MR.strings.action_track))
@@ -265,6 +318,7 @@ private fun RemoteSearchContent(
                 MiauboxdSearchState.Empty -> Text(stringResource(KMR.strings.miauboxd_remote_search_empty))
                 MiauboxdSearchState.Refine -> Text(stringResource(KMR.strings.miauboxd_remote_search_refine))
                 MiauboxdSearchState.Unavailable -> Text(stringResource(KMR.strings.miauboxd_remote_search_unavailable))
+                MiauboxdSearchState.ReceiptTimeUnavailable -> Text(stringResource(KMR.strings.miauboxd_remote_receipt_time_unavailable))
                 MiauboxdSearchState.Failed -> Text(stringResource(KMR.strings.miauboxd_remote_search_failed))
                 MiauboxdSearchState.Invalidated -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalidated))
                 MiauboxdSearchState.FixtureAcknowledged -> Text(stringResource(KMR.strings.miauboxd_remote_search_not_linked))
@@ -278,7 +332,7 @@ private fun RemoteSearchContent(
                     coroutineScope.launch {
                         fallbackBusy = true
                         try {
-                            fallbackFailed = !onFallback()
+                            fallbackFailed = !onFallback(handoff, state)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -289,10 +343,10 @@ private fun RemoteSearchContent(
                     }
                 }
             },
-            enabled = !confirming && !fallbackBusy && active,
+            enabled = !confirming && !fallbackBusy && active && state != MiauboxdSearchState.Loading,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(stringResource(KMR.strings.miauboxd_remote_search_fallback))
+            Text(stringResource(if (handoff.found) KMR.strings.miauboxd_reference_open else KMR.strings.miauboxd_remote_search_fallback))
         }
         if (fallbackFailed) Text(stringResource(KMR.strings.miauboxd_reference_open_error))
     }

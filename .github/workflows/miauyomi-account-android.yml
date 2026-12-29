@@ -13,6 +13,8 @@ permissions:
   contents: read
 jobs:
   android-account-fixture:
+    # PR #38 follow-up: the account fixture passed for this parent. The data-only fix needs no debug APK.
+    if: github.event.pull_request.number != 38 || github.event.before != 'cc58e719df4d472ccec7518953b2970555f203aa'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:

@@ -28,6 +28,103 @@ CREATE TABLE miauboxd_chapter_event (
 CREATE INDEX miauboxd_pending_chapter_events
 ON miauboxd_chapter_event(owner_id, link_id, edition_key, consent_epoch, sequence) WHERE acknowledged = 0;
 
+CREATE TABLE miauboxd_link_retire (
+    sequence INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL,
+    link_id TEXT NOT NULL,
+    acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+    UNIQUE(owner_id, link_id)
+);
+
+CREATE INDEX miauboxd_pending_link_retires
+ON miauboxd_link_retire(owner_id, sequence) WHERE acknowledged = 0;
+
+CREATE TABLE miauboxd_catalog_sync (
+    owner_id TEXT NOT NULL,
+    link_id TEXT NOT NULL,
+    edition_key TEXT NOT NULL,
+    consent_epoch INTEGER NOT NULL CHECK (consent_epoch > 0),
+    batch_id TEXT NOT NULL,
+    expected_revision INTEGER NOT NULL CHECK (expected_revision >= 0),
+    total_chapters INTEGER NOT NULL CHECK (total_chapters BETWEEN 0 AND 50000),
+    page_count INTEGER NOT NULL CHECK (page_count BETWEEN 0 AND 500),
+    manifest_digest TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'begun', 'done', 'suspended')),
+    PRIMARY KEY (owner_id, link_id)
+);
+
+CREATE TABLE miauboxd_catalog_sync_page (
+    owner_id TEXT NOT NULL,
+    link_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    page_index INTEGER NOT NULL CHECK (page_index >= 0 AND page_index < 500),
+    items_json TEXT NOT NULL,
+    acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+    PRIMARY KEY (owner_id, link_id, batch_id, page_index),
+    FOREIGN KEY (owner_id, link_id) REFERENCES miauboxd_catalog_sync(owner_id, link_id) ON DELETE CASCADE
+);
+
+CREATE TRIGGER miauboxd_retire_on_manga_delete
+BEFORE DELETE ON mangas
+BEGIN
+    INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
+    SELECT owner_id, link_id
+    FROM miauboxd_confirmed_link
+    WHERE manga_id = old._id AND revoked = 0;
+
+    UPDATE miauboxd_catalog_sync
+    SET state = 'suspended'
+    WHERE (owner_id, link_id) IN (
+        SELECT owner_id, link_id
+        FROM miauboxd_confirmed_link
+        WHERE manga_id = old._id
+    );
+END;
+
+CREATE TRIGGER miauboxd_retire_on_manga_unfavorite
+AFTER UPDATE OF favorite ON mangas
+WHEN old.favorite = 1 AND new.favorite = 0
+BEGIN
+    INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
+    SELECT owner_id, link_id
+    FROM miauboxd_confirmed_link
+    WHERE manga_id = new._id AND revoked = 0;
+
+    UPDATE miauboxd_catalog_sync
+    SET state = 'suspended'
+    WHERE (owner_id, link_id) IN (
+        SELECT owner_id, link_id
+        FROM miauboxd_confirmed_link
+        WHERE manga_id = new._id
+    );
+
+    UPDATE miauboxd_confirmed_link
+    SET revoked = 1
+    WHERE manga_id = new._id AND revoked = 0;
+END;
+
+CREATE TRIGGER miauboxd_retire_on_manga_locator_change
+AFTER UPDATE OF source, url ON mangas
+WHEN old.source != new.source OR old.url != new.url
+BEGIN
+    INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
+    SELECT owner_id, link_id
+    FROM miauboxd_confirmed_link
+    WHERE manga_id = new._id AND revoked = 0;
+
+    UPDATE miauboxd_catalog_sync
+    SET state = 'suspended'
+    WHERE (owner_id, link_id) IN (
+        SELECT owner_id, link_id
+        FROM miauboxd_confirmed_link
+        WHERE manga_id = new._id
+    );
+
+    UPDATE miauboxd_confirmed_link
+    SET revoked = 1
+    WHERE manga_id = new._id AND revoked = 0;
+END;
+
 findCompletion:
 SELECT link.owner_id, link.link_id, link.edition_key, link.consent_epoch, link.source_id, link.work_locator,
        chapter.url AS chapter_locator, chapter.name AS chapter_label, chapter.chapter_number AS chapter_number
@@ -65,18 +162,64 @@ UPDATE miauboxd_confirmed_link SET revoked = 1
 WHERE owner_id = :ownerId AND link_id = :linkId AND edition_key = :editionKey
   AND consent_epoch = :consentEpoch;
 
+enqueueRetire:
+INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
+VALUES (:ownerId, :linkId);
+
+nextPendingRetire:
+SELECT owner_id, link_id
+FROM miauboxd_link_retire
+WHERE owner_id = :ownerId AND acknowledged = 0
+ORDER BY sequence
+LIMIT 1;
+
+acknowledgeRetire:
+UPDATE miauboxd_link_retire
+SET acknowledged = 1
+WHERE owner_id = :ownerId AND link_id = :linkId;
+
 acknowledge:
 UPDATE miauboxd_chapter_event SET acknowledged = 1 WHERE event_id = :eventId;
+
 canConfirmWork:
 SELECT COUNT(*) FROM mangas
 WHERE _id = :mangaId AND source = :sourceId AND url = :workLocator AND favorite = 1
-  AND NOT EXISTS (SELECT 1 FROM miauboxd_confirmed_link WHERE manga_id = :mangaId);
+  AND NOT EXISTS (SELECT 1 FROM miauboxd_confirmed_link WHERE manga_id = :mangaId AND revoked = 0);
 
--- Only locally scoped confirmation; server edition/consent epochs are held by the UUID.
+isLinkIdKnown:
+SELECT COUNT(*) FROM (
+    SELECT 1 FROM miauboxd_confirmed_link WHERE owner_id = :ownerId AND link_id = :linkId
+    UNION ALL
+    SELECT 1 FROM miauboxd_link_retire WHERE owner_id = :ownerId AND link_id = :linkId
+    UNION ALL
+    SELECT 1 FROM miauboxd_chapter_event WHERE owner_id = :ownerId AND link_id = :linkId
+    UNION ALL
+    SELECT 1 FROM miauboxd_catalog_sync WHERE owner_id = :ownerId AND link_id = :linkId
+);
+
+existingLinkForManga:
+SELECT * FROM miauboxd_confirmed_link WHERE manga_id = :mangaId;
+
+-- Initial locally scoped confirmation; server edition/consent epochs are held by the UUID.
 bindConfirmed:
 INSERT OR IGNORE INTO miauboxd_confirmed_link(manga_id, source_id, work_locator, owner_id, link_id, edition_key, consent_epoch)
 SELECT _id, source, url, :ownerId, :linkId, :workKey, 1
 FROM mangas WHERE _id = :mangaId AND source = :sourceId AND url = :workLocator AND favorite = 1;
+
+rebindConfirmed:
+UPDATE miauboxd_confirmed_link
+SET source_id = :sourceId,
+    work_locator = :workLocator,
+    owner_id = :ownerId,
+    link_id = :linkId,
+    edition_key = :workKey,
+    consent_epoch = consent_epoch + 1,
+    revoked = 0
+WHERE manga_id = :mangaId AND revoked = 1
+  AND EXISTS (
+      SELECT 1 FROM mangas
+      WHERE _id = :mangaId AND source = :sourceId AND url = :workLocator AND favorite = 1
+  );
 
 confirmedForWork:
 SELECT link.*
@@ -93,6 +236,91 @@ WHERE chapter._id = :chapterId AND chapter.read = 0 AND manga.favorite = 1
   AND link.source_id = manga.source AND link.work_locator = manga.url
   AND link.owner_id = :ownerId AND link.revoked = 0;
 
+chaptersForCatalogSnapshot:
+SELECT url AS chapter_locator, name AS chapter_label, chapter_number, read AS is_read
+FROM chapters
+WHERE manga_id = :mangaId
+ORDER BY source_order ASC, _id ASC
+LIMIT 50000;
+
+insertCatalogSync:
+INSERT INTO miauboxd_catalog_sync(
+    owner_id, link_id, edition_key, consent_epoch, batch_id,
+    expected_revision, total_chapters, page_count, manifest_digest, state
+)
+VALUES (:ownerId, :linkId, :editionKey, :consentEpoch, :batchId, :expectedRevision, :totalChapters, :pageCount, :manifestDigest, 'pending');
+
+insertCatalogSyncPage:
+INSERT INTO miauboxd_catalog_sync_page(owner_id, link_id, batch_id, page_index, items_json, acknowledged)
+VALUES (:ownerId, :linkId, :batchId, :pageIndex, :itemsJson, 0);
+
+nextPendingCatalog:
+SELECT sync.owner_id, sync.link_id, sync.edition_key, sync.consent_epoch,
+       sync.batch_id, sync.expected_revision, sync.total_chapters, sync.page_count,
+       sync.manifest_digest, sync.state
+FROM miauboxd_catalog_sync AS sync
+JOIN miauboxd_confirmed_link AS link
+    ON link.owner_id = sync.owner_id AND link.link_id = sync.link_id
+       AND link.edition_key = sync.edition_key AND link.consent_epoch = sync.consent_epoch
+JOIN mangas AS manga
+    ON manga._id = link.manga_id AND manga.source = link.source_id AND manga.url = link.work_locator
+WHERE sync.owner_id = :ownerId AND sync.state IN ('pending', 'begun')
+  AND link.revoked = 0 AND manga.favorite = 1
+ORDER BY sync.consent_epoch, sync.link_id
+LIMIT 1;
+
+nextPendingCatalogPage:
+SELECT owner_id, link_id, batch_id, page_index, items_json
+FROM miauboxd_catalog_sync_page
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :batchId AND acknowledged = 0
+ORDER BY page_index ASC
+LIMIT 1;
+
+markCatalogBegun:
+UPDATE miauboxd_catalog_sync
+SET state = 'begun'
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :batchId AND state = 'pending';
+
+resetCatalogBatch:
+UPDATE miauboxd_catalog_sync
+SET batch_id = :newBatchId, expected_revision = :expectedRevision, state = 'pending'
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :oldBatchId;
+
+deleteCatalogPagesForBatch:
+DELETE FROM miauboxd_catalog_sync_page
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :batchId;
+
+retargetCatalogPageBatch:
+UPDATE miauboxd_catalog_sync_page
+SET batch_id = :newBatchId, acknowledged = 0
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :oldBatchId;
+
+acknowledgeCatalogPage:
+UPDATE miauboxd_catalog_sync_page
+SET acknowledged = 1
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :batchId AND page_index = :pageIndex;
+
+markCatalogDone:
+UPDATE miauboxd_catalog_sync
+SET state = 'done'
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :batchId;
+
+suspendCatalogSync:
+UPDATE miauboxd_catalog_sync
+SET state = 'suspended'
+WHERE owner_id = :ownerId AND link_id = :linkId;
+
+hasPendingCatalogForOwner:
+SELECT COUNT(*)
+FROM miauboxd_catalog_sync AS sync
+JOIN miauboxd_confirmed_link AS link
+    ON link.owner_id = sync.owner_id AND link.link_id = sync.link_id
+       AND link.edition_key = sync.edition_key AND link.consent_epoch = sync.consent_epoch
+JOIN mangas AS manga
+    ON manga._id = link.manga_id AND manga.source = link.source_id AND manga.url = link.work_locator
+WHERE sync.owner_id = :ownerId AND sync.state IN ('pending', 'begun')
+  AND link.revoked = 0 AND manga.favorite = 1;
+
 nextPendingForOwner:
 SELECT event.event_id, event.owner_id, event.link_id, event.edition_key,
        event.consent_epoch, event.chapter_key, event.chapter_label, event.chapter_number
@@ -102,7 +330,10 @@ JOIN miauboxd_confirmed_link AS link
        AND link.consent_epoch = event.consent_epoch
 JOIN mangas AS manga
     ON manga._id = link.manga_id AND manga.source = link.source_id AND manga.url = link.work_locator
+LEFT JOIN miauboxd_catalog_sync AS sync
+    ON sync.owner_id = event.owner_id AND sync.link_id = event.link_id
 WHERE event.owner_id = :ownerId AND event.acknowledged = 0 AND link.revoked = 0 AND manga.favorite = 1
+  AND (sync.state IS NULL OR sync.state = 'done')
 ORDER BY event.sequence
 LIMIT 1;
 -- KMK <--

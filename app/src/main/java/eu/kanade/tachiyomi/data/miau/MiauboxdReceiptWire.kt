@@ -10,18 +10,52 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
+import java.time.Duration
 import java.time.Instant
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 // KMK -->
+/** A bounded HTTPS Date sample. Never trust the handset wall clock for server receipts. */
+internal class MiauboxdReceiptClock(
+    dateHeader: String?,
+    private val requestStartedMs: Long,
+    private val responseReceivedMs: Long,
+    private val elapsedNow: () -> Long,
+) {
+    private val serverDate = dateHeader?.takeIf { it.endsWith(" GMT") }?.let {
+        runCatching { ZonedDateTime.parse(it, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }.getOrNull()
+    }
+
+    fun deadline(expiresAt: Instant): () -> Boolean {
+        val date = serverDate ?: throw MiauboxdReceiptTimeUnavailable()
+        val roundTrip = responseReceivedMs - requestStartedMs
+        if (requestStartedMs < 0 || roundTrip !in 0L..30_000L) throw MiauboxdReceiptTimeUnavailable()
+        // HTTP Date has second precision. Its next second plus the full round
+        // trip is a conservative upper bound on server time at receipt.
+        val upper = date.plusSeconds(1)
+        if (expiresAt.isAfter(upper.plusSeconds(300))) throw MiauboxdReceiptTimeUnavailable()
+        val remaining = Duration.between(upper.plusMillis(roundTrip), expiresAt).toMillis()
+        if (remaining !in 1L..300_000L) throw MiauboxdReceiptTimeUnavailable()
+        return {
+            val elapsed = elapsedNow() - responseReceivedMs
+            elapsed in 0L until remaining
+        }
+    }
+}
+
+internal class MiauboxdReceiptTimeUnavailable : IllegalArgumentException("Monitor receipt time unavailable")
+
 /** A short-lived, opaque selection proof. Never put it in UI state, logs or disk. */
 internal class MiauboxdSelectionReceipt private constructor(
     private val token: String,
     private val expiresAt: Instant,
     private val scope: MiauboxdSearchScope,
+    private val serverDeadline: (() -> Boolean)?,
 ) {
     fun validAt(now: Instant, expected: MiauboxdSearchScope): Boolean =
-        scope == expected && expiresAt.isAfter(now) && !expiresAt.isAfter(now.plusSeconds(300))
+        scope == expected && (serverDeadline?.invoke() ?: (expiresAt.isAfter(now) && !expiresAt.isAfter(now.plusSeconds(300))))
 
     fun sameToken(other: MiauboxdSelectionReceipt): Boolean = token == other.token
 
@@ -36,14 +70,21 @@ internal class MiauboxdSelectionReceipt private constructor(
     override fun toString(): String = "MiauboxdSelectionReceipt(redacted)"
 
     companion object {
-        fun parse(token: String, expiresAt: String, scope: MiauboxdSearchScope, now: Instant): MiauboxdSelectionReceipt {
+        fun parse(
+            token: String,
+            expiresAt: String,
+            scope: MiauboxdSearchScope,
+            now: Instant,
+            clock: MiauboxdReceiptClock? = null,
+        ): MiauboxdSelectionReceipt {
             require(MiauboxdReceiptWire.validScope(scope) && Regex("[0-9a-f]{64}").matches(token))
             val expiry = try {
                 Instant.parse(expiresAt)
             } catch (_: Exception) {
+                if (clock != null) throw MiauboxdReceiptTimeUnavailable()
                 throw IllegalArgumentException("Selection receipt unavailable")
             }
-            return MiauboxdSelectionReceipt(token, expiry, scope).also {
+            return MiauboxdSelectionReceipt(token, expiry, scope, clock?.deadline(expiry)).also {
                 require(it.validAt(now, scope)) { "Selection receipt unavailable" }
             }
         }
@@ -173,6 +214,7 @@ internal object MiauboxdReceiptWire {
         scope: MiauboxdSearchScope,
         query: MiauboxdLookupQuery,
         now: Instant,
+        clock: MiauboxdReceiptClock? = null,
     ): MiauboxdLookupResult {
         if (httpStatus != 200) return MiauboxdLookupResult.Unavailable
         require(validScope(scope))
@@ -207,7 +249,7 @@ internal object MiauboxdReceiptWire {
             val expiry = row.optionalString("receipt_expires_at")
             require((token == null) == (expiry == null))
             val receipt = if (token != null && expiry != null) {
-                MiauboxdSelectionReceipt.parse(token, expiry, scope, now)
+                MiauboxdSelectionReceipt.parse(token, expiry, scope, now, clock)
             } else {
                 null
             }

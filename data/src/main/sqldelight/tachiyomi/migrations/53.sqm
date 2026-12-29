@@ -1,0 +1,98 @@
+-- KMK -->
+CREATE TABLE miauboxd_link_retire (
+    sequence INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL,
+    link_id TEXT NOT NULL,
+    acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+    UNIQUE(owner_id, link_id)
+);
+
+CREATE INDEX miauboxd_pending_link_retires
+ON miauboxd_link_retire(owner_id, sequence) WHERE acknowledged = 0;
+
+CREATE TABLE miauboxd_catalog_sync (
+    owner_id TEXT NOT NULL,
+    link_id TEXT NOT NULL,
+    edition_key TEXT NOT NULL,
+    consent_epoch INTEGER NOT NULL CHECK (consent_epoch > 0),
+    batch_id TEXT NOT NULL,
+    expected_revision INTEGER NOT NULL CHECK (expected_revision >= 0),
+    total_chapters INTEGER NOT NULL CHECK (total_chapters BETWEEN 0 AND 50000),
+    page_count INTEGER NOT NULL CHECK (page_count BETWEEN 0 AND 500),
+    manifest_digest TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'begun', 'done', 'suspended')),
+    PRIMARY KEY (owner_id, link_id)
+);
+
+CREATE TABLE miauboxd_catalog_sync_page (
+    owner_id TEXT NOT NULL,
+    link_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    page_index INTEGER NOT NULL CHECK (page_index >= 0 AND page_index < 500),
+    items_json TEXT NOT NULL,
+    acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+    PRIMARY KEY (owner_id, link_id, batch_id, page_index),
+    FOREIGN KEY (owner_id, link_id) REFERENCES miauboxd_catalog_sync(owner_id, link_id) ON DELETE CASCADE
+);
+
+CREATE TRIGGER miauboxd_retire_on_manga_delete
+BEFORE DELETE ON mangas
+BEGIN
+    INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
+    SELECT owner_id, link_id
+    FROM miauboxd_confirmed_link
+    WHERE manga_id = old._id AND revoked = 0;
+
+    UPDATE miauboxd_catalog_sync
+    SET state = 'suspended'
+    WHERE (owner_id, link_id) IN (
+        SELECT owner_id, link_id
+        FROM miauboxd_confirmed_link
+        WHERE manga_id = old._id
+    );
+END;
+
+CREATE TRIGGER miauboxd_retire_on_manga_unfavorite
+AFTER UPDATE OF favorite ON mangas
+WHEN old.favorite = 1 AND new.favorite = 0
+BEGIN
+    INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
+    SELECT owner_id, link_id
+    FROM miauboxd_confirmed_link
+    WHERE manga_id = new._id AND revoked = 0;
+
+    UPDATE miauboxd_catalog_sync
+    SET state = 'suspended'
+    WHERE (owner_id, link_id) IN (
+        SELECT owner_id, link_id
+        FROM miauboxd_confirmed_link
+        WHERE manga_id = new._id
+    );
+
+    UPDATE miauboxd_confirmed_link
+    SET revoked = 1
+    WHERE manga_id = new._id AND revoked = 0;
+END;
+
+CREATE TRIGGER miauboxd_retire_on_manga_locator_change
+AFTER UPDATE OF source, url ON mangas
+WHEN old.source != new.source OR old.url != new.url
+BEGIN
+    INSERT OR IGNORE INTO miauboxd_link_retire(owner_id, link_id)
+    SELECT owner_id, link_id
+    FROM miauboxd_confirmed_link
+    WHERE manga_id = new._id AND revoked = 0;
+
+    UPDATE miauboxd_catalog_sync
+    SET state = 'suspended'
+    WHERE (owner_id, link_id) IN (
+        SELECT owner_id, link_id
+        FROM miauboxd_confirmed_link
+        WHERE manga_id = new._id
+    );
+
+    UPDATE miauboxd_confirmed_link
+    SET revoked = 1
+    WHERE manga_id = new._id AND revoked = 0;
+END;
+-- KMK <--

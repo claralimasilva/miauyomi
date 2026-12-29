@@ -55,6 +55,7 @@ import eu.kanade.presentation.track.TrackScoreSelector
 import eu.kanade.presentation.track.TrackStatusSelector
 import eu.kanade.presentation.track.TrackerSearch
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
@@ -232,6 +233,15 @@ data class TrackInfoDialogHomeScreen(
                                     } else {
                                         null
                                     },
+                                    onOpenDirect = remoteProjection?.let { projection ->
+                                        {
+                                            openMiauboxdHandoff(
+                                                context,
+                                                projection.title,
+                                                MiauboxdLocalReference.LOOKUP_ID,
+                                            )
+                                        }
+                                    },
                                 )
                                 if (state.trackItems.isEmpty() && navigator.parent != null) {
                                     TextButton(
@@ -254,6 +264,7 @@ data class TrackInfoDialogHomeScreen(
         if (showMiauboxdReference) {
             MiauboxdReferenceDialog(
                 mangaId = mangaId,
+                projection = remoteProjection,
                 onDismiss = { showMiauboxdReference = false },
                 onSearch = {
                     showMiauboxdReference = false

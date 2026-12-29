@@ -154,6 +154,13 @@
             </intent-filter>
         </activity>
 
+        <!-- KMK: one-work, caller-verified local presence; no URI grants or writes. -->
+        <provider
+            android:name=".ui.miauboxd.MiauboxdPresenceProvider"
+            android:authorities="${applicationId}.miauboxd-presence.v1"
+            android:exported="true"
+            android:grantUriPermissions="false" />
+
         <activity
             android:name=".ui.miauboxd.MiauboxdSearchActivity"
             android:exported="false"
