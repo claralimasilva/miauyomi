@@ -12,6 +12,8 @@ class MiauboxdSearchRequestTest {
             MiauboxdSearchRequest.Title("漫畫 & A+B=%20#")
         parse("title=anilist%3Amanga%3A42") shouldBe MiauboxdSearchRequest.Title("anilist:manga:42")
         parse("title=${"a".repeat(200)}") shouldBe MiauboxdSearchRequest.Title("a".repeat(200))
+        parse("title=Baby%20Dragon%20to%20the%20Duke%E2%80%99s%20Rescue") shouldBe
+            MiauboxdSearchRequest.Title("Baby Dragon to the Duke\u2019s Rescue")
     }
 
     @Test

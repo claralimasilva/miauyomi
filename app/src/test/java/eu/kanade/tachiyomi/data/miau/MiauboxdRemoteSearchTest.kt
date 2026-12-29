@@ -90,6 +90,21 @@ class MiauboxdRemoteSearchTest {
     }
 
     @Test
+    fun `verified local catalog id is preferred for unedited title and rejected on conflict`() {
+        preferredMiauboxdCatalogId(listOf("mal:manga:42", "anilist:manga:70")) shouldBe "anilist:manga:70"
+        preferredMiauboxdCatalogId(listOf("kitsu:manga:9", "mal:manga:42")) shouldBe "mal:manga:42"
+        preferredMiauboxdCatalogId(listOf("anilist:manga:70", "anilist:manga:71", "mal:manga:42")) shouldBe "mal:manga:42"
+        preferredMiauboxdCatalogId(listOf("anilist:manga:70", "anilist:manga:71")) shouldBe null
+        preferredMiauboxdCatalogId(listOf("invalid:manga:1")) shouldBe null
+
+        val original = "Baby Dragon to the Duke\u2019s Rescue"
+        MiauboxdSearchState.Unavailable.handoffTarget(original, original, "anilist:manga:70") shouldBe
+            MiauboxdHandoffTarget(original, "anilist:manga:70")
+        MiauboxdSearchState.Unavailable.handoffTarget("Edited title", original, "anilist:manga:70") shouldBe
+            MiauboxdHandoffTarget("Edited title", MiauboxdLocalReference.LOOKUP_ID)
+    }
+
+    @Test
     fun `bounded exact query never falls back to broad or truncated results`(): Unit = runBlocking {
         val fake = FixtureTransport(
             lookupResult = MiauboxdLookupResult.Matches(listOf(row), true),

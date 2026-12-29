@@ -125,14 +125,35 @@ internal data class MiauboxdHandoffTarget(
 
 private val handoffCatalogId = Regex("(anilist|mal|kitsu):manga:[1-9][0-9]{0,8}")
 
-internal fun MiauboxdSearchState.handoffTarget(rawQuery: String, originalTitle: String): MiauboxdHandoffTarget {
+/** Returns the highest-priority canonical ID (AniList > MAL > Kitsu) if unambiguous per provider. */
+internal fun preferredMiauboxdCatalogId(externalIds: Iterable<String>): String? {
+    val valid = externalIds.filter(handoffCatalogId::matches).distinct()
+    val byProvider = valid.groupBy { it.substringBefore(':') }
+    for (provider in listOf("anilist", "mal", "kitsu")) {
+        val ids = byProvider[provider] ?: continue
+        if (ids.size == 1) return ids.single()
+    }
+    return null
+}
+
+internal fun MiauboxdSearchState.handoffTarget(
+    rawQuery: String,
+    originalTitle: String,
+    fallbackWorkId: String = MiauboxdLocalReference.LOOKUP_ID,
+): MiauboxdHandoffTarget {
     val query = MiauboxdLookupQuery.parse(rawQuery)
     val results = (this as? MiauboxdSearchState.Results)?.takeIf { !it.confirming && it.query == query }
     val candidate = results?.let { it.selected ?: it.items.singleOrNull() }
     val fallbackTitle = (query as? MiauboxdLookupQuery.Title)?.value ?: originalTitle
     val requestedId = (query as? MiauboxdLookupQuery.CatalogId)?.value?.takeIf(handoffCatalogId::matches)
+    val verifiedFallback = fallbackWorkId.takeIf(handoffCatalogId::matches)
+    val matchesOriginalTitle = query is MiauboxdLookupQuery.Title &&
+        MiauboxdLookupQuery.normalizedTitle(query.value) == MiauboxdLookupQuery.normalizedTitle(originalTitle)
     if (candidate == null || results == null) {
-        return MiauboxdHandoffTarget(fallbackTitle, requestedId ?: MiauboxdLocalReference.LOOKUP_ID)
+        val workId = requestedId
+            ?: (if (matchesOriginalTitle) verifiedFallback else null)
+            ?: MiauboxdLocalReference.LOOKUP_ID
+        return MiauboxdHandoffTarget(fallbackTitle, workId)
     }
     // A shared alias is not a distinct destination. Prefer the user's queried
     // ID only when it identifies this candidate uniquely among these results.

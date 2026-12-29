@@ -455,7 +455,12 @@ internal fun openMiauboxdHandoff(context: Context, rawTitle: String, workId: Str
         .appendQueryParameter("k", "book")
         .appendQueryParameter("t", boundedTitle)
         .build()
-    val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.clara.miauboxd")
+    // Launch Miauboxd in its own task so Android never pushes it onto Miauyomi's
+    // task stack; otherwise a return search sees a foreign topActivity and
+    // MiauboxdSearchTaskRouter rejects it. SINGLE_TOP reuses a live instance.
+    val intent = Intent(Intent.ACTION_VIEW, uri)
+        .setPackage("com.clara.miauboxd")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     return try {
         context.startActivity(intent)
         true

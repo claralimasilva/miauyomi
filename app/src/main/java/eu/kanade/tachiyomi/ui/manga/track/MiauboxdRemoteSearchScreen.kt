@@ -47,6 +47,7 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.AuthenticatedMiauboxdMonitorTransport
 import eu.kanade.tachiyomi.data.miau.MiauAccount
 import eu.kanade.tachiyomi.data.miau.MiauboxdHandoffTarget
+import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLookupQuery
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
@@ -55,6 +56,8 @@ import eu.kanade.tachiyomi.data.miau.MiauboxdSearchScope
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchState
 import eu.kanade.tachiyomi.data.miau.UnavailableMiauboxdSearchTransport
 import eu.kanade.tachiyomi.data.miau.handoffTarget
+import eu.kanade.tachiyomi.data.miau.preferredMiauboxdCatalogId
+import eu.kanade.tachiyomi.data.track.TrackerManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -63,6 +66,7 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.data.chapter.MiauboxdMonitorStore
 import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -119,6 +123,7 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                         }
                         RemoteSearchContent(
                             title = binding.title,
+                            verifiedWorkId = binding.verifiedWorkId,
                             controller = controller,
                             onLinked = {
                                 runCatching { MiauboxdMonitorJob.schedule(context) }
@@ -143,11 +148,29 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
     }
 }
 
-private data class BoundSearch(val scope: MiauboxdSearchScope, val title: String, val sourceId: Long, val sourceUrl: String)
+private data class BoundSearch(
+    val scope: MiauboxdSearchScope,
+    val title: String,
+    val sourceId: Long,
+    val sourceUrl: String,
+    val verifiedWorkId: String = MiauboxdLocalReference.LOOKUP_ID,
+)
 
 private suspend fun bindSearch(account: MiauAccount, mangaId: Long): BoundSearch? = withIOContext {
     val manga = Injekt.get<GetManga>().await(mangaId)?.takeIf { it.favorite } ?: return@withIOContext null
     val selection = account.readMiauboxdReference(manga.source, manga.url) ?: return@withIOContext null
+    val trackIds = runCatching { Injekt.get<GetTracks>().await(mangaId) }
+        .getOrDefault(emptyList())
+        .mapNotNull { track ->
+            val provider = when (track.trackerId) {
+                TrackerManager.ANILIST -> "anilist"
+                TrackerManager.MYANIMELIST -> "mal"
+                TrackerManager.KITSU -> "kitsu"
+                else -> return@mapNotNull null
+            }
+            if (track.remoteId in 1L..999_999_999L) "$provider:manga:${track.remoteId}" else null
+        }
+    val verifiedWorkId = preferredMiauboxdCatalogId(trackIds) ?: MiauboxdLocalReference.LOOKUP_ID
     // #238: SHA-256 of a UTF-8 JSON identity tuple, retained as an opaque
     // candidate key in this pilot; no source URL is sent over a network.
     val tuple = JsonArray(listOf(JsonPrimitive(manga.source.toString()), JsonPrimitive(manga.url)))
@@ -157,6 +180,7 @@ private suspend fun bindSearch(account: MiauAccount, mangaId: Long): BoundSearch
         title = manga.title,
         sourceId = manga.source,
         sourceUrl = manga.url,
+        verifiedWorkId = verifiedWorkId,
     )
 }
 
@@ -187,6 +211,7 @@ private fun SearchFrame(onBack: () -> Unit, content: @Composable () -> Unit) {
 @Composable
 private fun RemoteSearchContent(
     title: String,
+    verifiedWorkId: String,
     controller: MiauboxdSearchCoordinator,
     onFallback: suspend (MiauboxdHandoffTarget, MiauboxdSearchState) -> Boolean,
     onLinked: () -> Unit,
@@ -199,7 +224,7 @@ private fun RemoteSearchContent(
     val results = state as? MiauboxdSearchState.Results
     val confirming = results?.confirming == true
     val active = state != MiauboxdSearchState.Invalidated
-    val handoff = state.handoffTarget(query, title)
+    val handoff = state.handoffTarget(query, title, verifiedWorkId)
 
     fun search() {
         val captured = query
