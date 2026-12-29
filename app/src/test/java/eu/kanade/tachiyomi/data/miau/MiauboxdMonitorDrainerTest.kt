@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.miau
 
+import app.cash.sqldelight.db.QueryResult
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -100,10 +101,13 @@ class MiauboxdMonitorDrainerTest {
         coEvery { store.next(owner) } returns event
 
         val calls = mutableListOf<Pair<String, JsonObject>>()
-        val drainer = MiauboxdMonitorDrainer(store) { name, payload ->
-            calls.add(name to payload)
-            MiauboxdRpcReply(200, "true")
-        }
+        val drainer = MiauboxdMonitorDrainer(
+            store,
+            post = { name, payload ->
+                calls.add(name to payload)
+                MiauboxdRpcReply(200, "true")
+            },
+        )
 
         drainer.drainOne(owner) shouldBe MiauboxdDrainStep.PROGRESS
         calls.map { it.first } shouldBe listOf(MiauboxdMonitorRpc.RETIRE_RPC)
@@ -125,26 +129,36 @@ class MiauboxdMonitorDrainerTest {
         coEvery { store.next(owner) } answers { if (currentCatalog == null) currentEvent else null }
         coEvery { store.markCatalogBegun(any()) } answers {
             currentCatalog = currentCatalog?.copy(state = "begun")
+            QueryResult.Value(1L)
         }
-        coEvery { store.acknowledgeCatalogPage(any()) } answers { currentPage = null }
-        coEvery { store.markCatalogDone(any()) } answers { currentCatalog = null }
+        coEvery { store.acknowledgeCatalogPage(any()) } answers {
+            currentPage = null
+            QueryResult.Value(1L)
+        }
+        coEvery { store.markCatalogDone(any()) } answers {
+            currentCatalog = null
+            QueryResult.Value(1L)
+        }
         coEvery { store.acknowledge(any()) } answers { currentEvent = null }
 
         val calls = mutableListOf<String>()
-        val drainer = MiauboxdMonitorDrainer(store) { name, _ ->
-            calls.add(name)
-            when (name) {
-                MiauboxdMonitorRpc.CATALOG_STATE_RPC ->
-                    MiauboxdRpcReply(200, """{"catalog_revision":0,"total_chapters":0,"manifest_digest":null}""")
-                MiauboxdMonitorRpc.CATALOG_BEGIN_RPC ->
-                    MiauboxdRpcReply(200, """{"batch_id":"$batchId","current_revision":0,"finalized_revision":null}""")
-                MiauboxdMonitorRpc.CATALOG_PAGE_RPC -> MiauboxdRpcReply(200, "true")
-                MiauboxdMonitorRpc.CATALOG_FINALIZE_RPC ->
-                    MiauboxdRpcReply(200, """{"catalog_revision":1,"total_chapters":1}""")
-                MiauboxdMonitorRpc.RECORD_RPC -> MiauboxdRpcReply(200, "true")
-                else -> error("Unexpected RPC $name")
-            }
-        }
+        val drainer = MiauboxdMonitorDrainer(
+            store,
+            post = { name, _ ->
+                calls.add(name)
+                when (name) {
+                    MiauboxdMonitorRpc.CATALOG_STATE_RPC ->
+                        MiauboxdRpcReply(200, """{"catalog_revision":0,"total_chapters":0,"manifest_digest":null}""")
+                    MiauboxdMonitorRpc.CATALOG_BEGIN_RPC ->
+                        MiauboxdRpcReply(200, """{"batch_id":"$batchId","current_revision":0,"finalized_revision":null}""")
+                    MiauboxdMonitorRpc.CATALOG_PAGE_RPC -> MiauboxdRpcReply(200, "true")
+                    MiauboxdMonitorRpc.CATALOG_FINALIZE_RPC ->
+                        MiauboxdRpcReply(200, """{"catalog_revision":1,"total_chapters":1}""")
+                    MiauboxdMonitorRpc.RECORD_RPC -> MiauboxdRpcReply(200, "true")
+                    else -> error("Unexpected RPC $name")
+                }
+            },
+        )
 
         drainer.drainOne(owner) shouldBe MiauboxdDrainStep.PROGRESS // state + begin
         drainer.drainOne(owner) shouldBe MiauboxdDrainStep.PROGRESS // page
@@ -168,10 +182,13 @@ class MiauboxdMonitorDrainerTest {
         coEvery { store.nextCatalog(owner) } returns sync
 
         val calls = mutableListOf<String>()
-        val drainer = MiauboxdMonitorDrainer(store) { name, _ ->
-            calls.add(name)
-            MiauboxdRpcReply(200, """{"catalog_revision":3,"total_chapters":1,"manifest_digest":"$digest"}""")
-        }
+        val drainer = MiauboxdMonitorDrainer(
+            store,
+            post = { name, _ ->
+                calls.add(name)
+                MiauboxdRpcReply(200, """{"catalog_revision":3,"total_chapters":1,"manifest_digest":"$digest"}""")
+            },
+        )
 
         drainer.drainOne(owner) shouldBe MiauboxdDrainStep.PROGRESS
         calls shouldBe listOf(MiauboxdMonitorRpc.CATALOG_STATE_RPC)
@@ -184,11 +201,11 @@ class MiauboxdMonitorDrainerTest {
         coEvery { store.nextRetire(owner) } returns null
         coEvery { store.nextCatalog(owner) } returns sync
 
-        val retryDrainer = MiauboxdMonitorDrainer(store) { _, _ -> MiauboxdRpcReply(503, "") }
+        val retryDrainer = MiauboxdMonitorDrainer(store, post = { _, _ -> MiauboxdRpcReply(503, "") })
         retryDrainer.drainOne(owner) shouldBe MiauboxdDrainStep.RETRY
         coVerify(exactly = 0) { store.suspendCatalogLink(any()) }
 
-        val deletedDrainer = MiauboxdMonitorDrainer(store) { _, _ -> MiauboxdRpcReply(409, "") }
+        val deletedDrainer = MiauboxdMonitorDrainer(store, post = { _, _ -> MiauboxdRpcReply(409, "") })
         deletedDrainer.drainOne(owner) shouldBe MiauboxdDrainStep.PROGRESS
         coVerify(exactly = 1) { store.suspendCatalogLink(sync) }
     }
@@ -200,13 +217,16 @@ class MiauboxdMonitorDrainerTest {
         coEvery { store.nextCatalog(owner) } returns null
         coEvery { store.next(owner) } returns event
 
-        val drainer = MiauboxdMonitorDrainer(store) { name, payload ->
-            name shouldBe MiauboxdMonitorRpc.RECORD_RPC
-            payload shouldBe Json.parseToJsonElement(
-                """{"p_link_id":"$linkId","p_chapter_key":"$chapterKey","p_chapter_label":"Cap 2","p_chapter_number":2.0}""",
-            )
-            MiauboxdRpcReply(409, "")
-        }
+        val drainer = MiauboxdMonitorDrainer(
+            store,
+            post = { name, payload ->
+                name shouldBe MiauboxdMonitorRpc.RECORD_RPC
+                payload shouldBe Json.parseToJsonElement(
+                    """{"p_link_id":"$linkId","p_chapter_key":"$chapterKey","p_chapter_label":"Cap 2","p_chapter_number":2.0}""",
+                )
+                MiauboxdRpcReply(409, "")
+            },
+        )
 
         drainer.drainOne(owner) shouldBe MiauboxdDrainStep.PROGRESS
         coVerify(exactly = 1) { store.suspendLink(event) }
