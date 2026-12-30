@@ -63,6 +63,8 @@ internal object MiauboxdMonitorRpc {
         MiauboxdReceiptWire.MATCH_RPC,
         MiauboxdReceiptWire.CONFIRM_RPC,
         MiauboxdReceiptWire.READ_RPC,
+        MiauboxdNativeAddWire.PREPARE,
+        MiauboxdNativeAddWire.COMMIT,
         RECORD_RPC,
         RETIRE_RPC,
         CATALOG_STATE_RPC,
@@ -172,12 +174,22 @@ internal object MiauboxdMonitorRpc {
     }
 
     /** Exact configured account origin only; no redirects, retries, logs or arbitrary host. */
-    suspend fun post(session: MiauSession, name: String, payload: JsonObject): MiauboxdRpcReply =
+    suspend fun post(session: MiauSession, name: String, payload: JsonObject): MiauboxdRpcReply {
+        require(name in methods)
+        return postPath(session, "/rest/v1/rpc/$name", name, payload)
+    }
+
+    suspend fun verifyCatalog(session: MiauSession, selection: MiauboxdNativeSelection.Catalog): Boolean {
+        val reply = postPath(session, "/functions/v1/miau-catalog", "native_catalog_verify", MiauboxdNativeAddWire.verifyBody(selection))
+        return MiauboxdNativeAddWire.verified(reply.status, reply.body, selection)
+    }
+
+    private suspend fun postPath(session: MiauSession, path: String, name: String, payload: JsonObject): MiauboxdRpcReply =
         withContext(Dispatchers.IO) {
             check(MiauboxdMonitorGate.enabled)
-            require(name in methods && Regex("https://[a-z0-9-]+\\.supabase\\.co").matches(session.supabaseUrl))
+            require(Regex("https://[a-z0-9-]+\\.supabase\\.co").matches(session.supabaseUrl))
             val startedMs = android.os.SystemClock.elapsedRealtime()
-            val conn = URL("${session.supabaseUrl}/rest/v1/rpc/$name").openConnection() as HttpsURLConnection
+            val conn = URL("${session.supabaseUrl}$path").openConnection() as HttpsURLConnection
             try {
                 conn.instanceFollowRedirects = false
                 conn.requestMethod = "POST"
@@ -189,7 +201,11 @@ internal object MiauboxdMonitorRpc {
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("Accept", "application/json")
                 val bytes = payload.toString().encodeToByteArray()
-                val maxBytes = if (name == CATALOG_PAGE_RPC) CATALOG_PAGE_MAX_REQUEST_BYTES else DEFAULT_MAX_REQUEST_BYTES
+                val maxBytes = when (name) {
+                    CATALOG_PAGE_RPC -> CATALOG_PAGE_MAX_REQUEST_BYTES
+                    MiauboxdNativeAddWire.PREPARE -> 16384
+                    else -> DEFAULT_MAX_REQUEST_BYTES
+                }
                 require(bytes.size <= maxBytes)
                 conn.setFixedLengthStreamingMode(bytes.size)
                 conn.outputStream.use { it.write(bytes) }
@@ -278,6 +294,90 @@ internal class AuthenticatedMiauboxdMonitorTransport(
                 }
                 MiauboxdMonitorJob.projectionChanges.update { it + 1 }
                 MiauboxdConfirmResult.Confirmed
+            }
+        }
+    }
+}
+
+/** Narrow native add RPC access, never a Boxd snapshot writer or generic route. */
+internal class AuthenticatedMiauboxdNativeAddTransport(
+    private val account: MiauAccount,
+    private val store: MiauboxdMonitorStore,
+    private val scope: MiauboxdSearchScope,
+    private val mangaId: Long,
+    private val sourceId: Long,
+    private val sourceUrl: String,
+) : MiauboxdNativeAddTransport {
+    // The token is retained only in the current in-memory operation; even a
+    // refresh between consent preparation and commit requires preparation again.
+    private var preparedSession: MiauSession? = null
+    private var preparedRequest: UUID? = null
+
+    private suspend fun session(): MiauSession? =
+        if (!MiauboxdMonitorGate.enabled) {
+            null
+        } else {
+            account.session()?.takeIf { it.ownerId == scope.ownerId && it.localGeneration == scope.sessionEpoch }
+        }
+
+    override suspend fun prepare(
+        requestId: UUID,
+        selection: MiauboxdNativeSelection,
+        distinct: Boolean,
+        accountConsent: Boolean,
+    ): MiauboxdNativePrepared {
+        preparedSession = null
+        preparedRequest = null
+        val session = session() ?: return MiauboxdNativePrepared.Unavailable
+        return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
+            if (selection is MiauboxdNativeSelection.Catalog && !MiauboxdMonitorRpc.verifyCatalog(session, selection)) {
+                return@withConfirmedMonitorScope MiauboxdNativePrepared.Unavailable
+            }
+            val reply = MiauboxdMonitorRpc.post(
+                session,
+                MiauboxdNativeAddWire.PREPARE,
+                MiauboxdNativeAddWire.prepareBody(scope.workKey, requestId, selection, distinct, accountConsent),
+            )
+            val result = MiauboxdNativeAddWire.prepared(reply.status, reply.body)
+            if (result is MiauboxdNativePrepared.Choices) {
+                preparedSession = session
+                preparedRequest = requestId
+            }
+            result
+        }
+    }
+
+    override suspend fun commit(
+        requestId: UUID,
+        candidate: MiauboxdNativeCandidate,
+        accountConsent: Boolean,
+    ): MiauboxdNativeCommitted {
+        val session = session() ?: return MiauboxdNativeCommitted.Unavailable
+        if (preparedRequest != requestId || preparedSession?.accessToken != session.accessToken) {
+            return MiauboxdNativeCommitted.Conflict
+        }
+        return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
+            store.confirmIfUnbound<MiauboxdNativeCommitted>(mangaId, sourceId, sourceUrl, MiauboxdNativeCommitted.Conflict) {
+                val reply = MiauboxdMonitorRpc.post(
+                    session,
+                    MiauboxdNativeAddWire.COMMIT,
+                    MiauboxdNativeAddWire.commitBody(scope.workKey, requestId, candidate.receipt, accountConsent),
+                )
+                val result = MiauboxdNativeAddWire.committed(reply.status, reply.body)
+                if (result !is MiauboxdNativeCommitted.Linked) return@confirmIfUnbound result
+                val read = MiauboxdMonitorRpc.post(session, MiauboxdReceiptWire.READ_RPC, MiauboxdReceiptWire.readBody(result.linkId))
+                if (read.status == 408 || read.status == 429 || read.status in 500..599) {
+                    return@confirmIfUnbound MiauboxdNativeCommitted.Retryable
+                }
+                val projection = MiauboxdReceiptWire.decodeProjection(read.status, read.body)
+                if (projection == null || projection.title != result.title) {
+                    return@confirmIfUnbound MiauboxdNativeCommitted.Conflict
+                }
+                if (!store.bind(mangaId, sourceId, sourceUrl, scope.ownerId, scope.workKey, result.linkId.toString())) {
+                    return@confirmIfUnbound MiauboxdNativeCommitted.Conflict
+                }
+                MiauboxdMonitorJob.projectionChanges.update { it + 1 }
+                result
             }
         }
     }

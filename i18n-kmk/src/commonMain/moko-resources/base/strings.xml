@@ -288,9 +288,9 @@
     <string name="miauboxd_remote_search_query">Title or qualified manga ID</string>
     <string name="miauboxd_remote_search_hint">Search one work by its full title or an official AniList, MAL or Kitsu ID.</string>
     <string name="miauboxd_remote_search_invalid">Enter an exact title or valid qualified ID.</string>
-    <string name="miauboxd_remote_search_empty">No match in this search. Search in Miauboxd or create a custom work there.</string>
+    <string name="miauboxd_remote_search_empty">No match. Refine the search or create a custom work.</string>
     <string name="miauboxd_remote_search_refine">Too many matches. Refine the search.</string>
-    <string name="miauboxd_remote_search_unavailable">Private lookup is not yet available. You can search and create the work in Miauboxd.</string>
+    <string name="miauboxd_remote_search_unavailable">Library lookup unavailable. Retry the search.</string>
     <string name="miauboxd_remote_receipt_time_unavailable">Could not verify the selection expiry. Search again. (MIAU-TIME)</string>
     <string name="miauboxd_remote_search_failed">Could not verify the search or selection. Try again.</string>
     <string name="miauboxd_remote_search_invalidated">Account or work changed. Reopen this screen.</string>
@@ -307,4 +307,22 @@
     <string name="miauboxd_public_catalog_add">Add in Miauboxd</string>
     <string name="miauboxd_public_catalog_private_unavailable">Private library lookup unavailable or requires consent. Public results are not linked.</string>
     <string name="miauboxd_public_catalog_custom">Create custom work</string>
+    <string name="miauboxd_native_title">Title</string>
+    <string name="miauboxd_native_author">Author</string>
+    <string name="miauboxd_native_artist">Artist</string>
+    <string name="miauboxd_native_synopsis">Synopsis</string>
+    <string name="miauboxd_native_genres">Genres (comma separated)</string>
+    <string name="miauboxd_native_edition">Exact edition (publisher · language · year)</string>
+    <string name="miauboxd_native_confirm_title">Track in Miauboxd</string>
+    <string name="miauboxd_native_account_consent">Allow Miauyomi integration with your Miau Account. Only works you confirm individually will be synchronized.</string>
+    <string name="miauboxd_native_refine">Too many matching editions. Enter the exact edition to refine the selection.</string>
+    <string name="miauboxd_native_refine_action">Refine</string>
+    <string name="miauboxd_native_unavailable">Could not prepare this work. Your library is unchanged. Close and try another search or custom work.</string>
+    <string name="miauboxd_native_work_consent">Confirm the chosen work to create or reuse its record and synchronize its chapters with Miauboxd. Previously read chapters will be imported without fabricated dates.</string>
+    <string name="miauboxd_native_existing">Existing work</string>
+    <string name="miauboxd_native_new">New work</string>
+    <string name="miauboxd_native_distinct">Create a distinct edition</string>
+    <string name="miauboxd_native_commit_unknown">The link could not be confirmed. Your local reading is preserved. Retry only if the button remains available, or close and search again.</string>
+    <string name="miauboxd_native_allow">Allow</string>
+    <string name="miauboxd_native_draft_notice">Review the details that will be sent to prepare the record. It is created only when you confirm tracking.</string>
 </resources>

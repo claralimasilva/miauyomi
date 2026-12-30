@@ -8,13 +8,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,7 +40,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,31 +48,31 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.miau.AuthenticatedMiauboxdMonitorTransport
+import eu.kanade.tachiyomi.data.miau.AuthenticatedMiauboxdNativeAddTransport
 import eu.kanade.tachiyomi.data.miau.MiauAccount
 import eu.kanade.tachiyomi.data.miau.MiauboxdCustomDraft
-import eu.kanade.tachiyomi.data.miau.MiauboxdHandoffTarget
 import eu.kanade.tachiyomi.data.miau.MiauboxdLocalReference
 import eu.kanade.tachiyomi.data.miau.MiauboxdLookupQuery
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorGate
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
+import eu.kanade.tachiyomi.data.miau.MiauboxdNativeAddCoordinator
+import eu.kanade.tachiyomi.data.miau.MiauboxdNativeAddWire
+import eu.kanade.tachiyomi.data.miau.MiauboxdNativeCandidate
+import eu.kanade.tachiyomi.data.miau.MiauboxdNativeCommitted
+import eu.kanade.tachiyomi.data.miau.MiauboxdNativePrepared
+import eu.kanade.tachiyomi.data.miau.MiauboxdNativeSelection
 import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCandidate
 import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCatalog
-import eu.kanade.tachiyomi.data.miau.MiauboxdReturnLookup
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchCoordinator
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchScope
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchState
 import eu.kanade.tachiyomi.data.miau.UnavailableMiauboxdSearchTransport
-import eu.kanade.tachiyomi.data.miau.handoffTarget
 import eu.kanade.tachiyomi.data.miau.preferredMiauboxdCatalogId
-import eu.kanade.tachiyomi.data.miau.shouldStartInitialLookup
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -132,8 +134,27 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                                     account.miauboxdReferenceChanges.value == revision
                             }
                         }
-                        DisposableEffect(controller) {
-                            onDispose { controller.close() }
+                        val native = remember(binding) {
+                            MiauboxdNativeAddCoordinator(
+                                AuthenticatedMiauboxdNativeAddTransport(
+                                    account,
+                                    MiauboxdMonitorStore(Injekt.get<DatabaseHandler>()),
+                                    binding.scope,
+                                    mangaId,
+                                    binding.sourceId,
+                                    binding.sourceUrl,
+                                ),
+                            ) {
+                                bindSearch(account, mangaId) == binding &&
+                                    account.miauboxdSessionChanges.value == epoch &&
+                                    account.miauboxdReferenceChanges.value == revision
+                            }
+                        }
+                        DisposableEffect(controller, native) {
+                            onDispose {
+                                controller.close()
+                                native.cancel()
+                            }
                         }
                         val bindingKey = remember(binding.scope) {
                             listOf(
@@ -149,41 +170,11 @@ internal data class MiauboxdRemoteSearchScreen(private val mangaId: Long) : Scre
                             title = binding.title,
                             verifiedWorkId = binding.verifiedWorkId,
                             controller = controller,
+                            native = native,
+                            draft = binding.draft,
                             onLinked = {
                                 runCatching { MiauboxdMonitorJob.schedule(context) }
                                 navigator.pop()
-                            },
-                            customLookupTitle = binding.draft?.title,
-                            onReturnLookup = { lookup, stillCurrent ->
-                                if (bindSearch(account, mangaId) == binding &&
-                                    account.miauboxdSessionChanges.value == epoch &&
-                                    account.miauboxdReferenceChanges.value == revision && stillCurrent()
-                                ) {
-                                    controller.lookup(lookup)
-                                }
-                            },
-                            onCreateCustom = { expectedState ->
-                                val draft = binding.draft
-                                if (draft == null || bindSearch(account, mangaId) != binding ||
-                                    controller.state.value != expectedState ||
-                                    account.miauboxdSessionChanges.value != epoch ||
-                                    account.miauboxdReferenceChanges.value != revision
-                                ) {
-                                    false
-                                } else {
-                                    openMiauboxdCustomDraft(context, draft)
-                                }
-                            },
-                            onFallback = { target, expectedState ->
-                                if (bindSearch(account, mangaId) != binding ||
-                                    controller.state.value != expectedState ||
-                                    account.miauboxdSessionChanges.value != epoch ||
-                                    account.miauboxdReferenceChanges.value != revision
-                                ) {
-                                    false
-                                } else {
-                                    openMiauboxdHandoff(context, target.title, target.workId)
-                                }
                             },
                         )
                     }
@@ -261,66 +252,35 @@ private fun RemoteSearchContent(
     title: String,
     verifiedWorkId: String,
     controller: MiauboxdSearchCoordinator,
-    onFallback: suspend (MiauboxdHandoffTarget, MiauboxdSearchState) -> Boolean,
-    customLookupTitle: String?,
-    onReturnLookup: suspend (String, () -> Boolean) -> Unit,
-    onCreateCustom: suspend (MiauboxdSearchState) -> Boolean,
+    native: MiauboxdNativeAddCoordinator,
+    draft: MiauboxdCustomDraft?,
     onLinked: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     var query by rememberSaveable(bindingKey) { mutableStateOf(title) }
-    var initialLookupAttempted by rememberSaveable(bindingKey) { mutableStateOf(false) }
-    var fallbackFailed by remember { mutableStateOf(false) }
-    var fallbackBusy by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val results = state as? MiauboxdSearchState.Results
     val confirming = results?.confirming == true
     val active = state != MiauboxdSearchState.Invalidated
-    val returnLookup = remember(controller, bindingKey) { MiauboxdReturnLookup() }
-    var returnEpoch by remember(controller, bindingKey) { mutableStateOf(0L) }
-    var suppressPublic by remember(controller, bindingKey) { mutableStateOf(false) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val latestReturnLookup by rememberUpdatedState(onReturnLookup)
-    DisposableEffect(lifecycle, controller, returnLookup) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> returnLookup.onPause()
-                Lifecycle.Event.ON_RESUME -> returnLookup.onResume()?.let { lookup ->
-                    val generation = returnEpoch
-                    coroutineScope.launch { latestReturnLookup(lookup) { returnEpoch == generation } }
-                }
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            returnLookup.cancel()
-        }
-    }
     val catalog = remember(bindingKey) { MiauboxdPublicCatalog() }
     var publicItems by remember(bindingKey) { mutableStateOf(emptyList<MiauboxdPublicCandidate>()) }
     var publicQuery by remember(bindingKey) { mutableStateOf("") }
     var publicBusy by remember(bindingKey) { mutableStateOf(false) }
     var publicFailed by remember(bindingKey) { mutableStateOf(false) }
     var selectedPublic by remember(bindingKey) { mutableStateOf<MiauboxdPublicCandidate?>(null) }
-    val publicSelection = selectedPublic
+    var nativeSelection by remember(bindingKey) { mutableStateOf<MiauboxdNativeSelection?>(null) }
+    var customEditor by remember(bindingKey) { mutableStateOf(false) }
+    var draftInput by remember(bindingKey) { mutableStateOf(draft?.let { NativeDraftInput.from(it) }) }
     val publicAllowed = state == MiauboxdSearchState.Empty || state == MiauboxdSearchState.Unavailable ||
         state == MiauboxdSearchState.Failed || state == MiauboxdSearchState.Refine || state == MiauboxdSearchState.ReceiptTimeUnavailable
-    val handoff = if (publicSelection != null && results == null) {
-        MiauboxdHandoffTarget(publicSelection.title, publicSelection.id)
-    } else {
-        state.handoffTarget(publicSelection?.id ?: query, title, verifiedWorkId)
-    }
 
-    LaunchedEffect(controller, state, query, publicSelection, suppressPublic) {
+    LaunchedEffect(controller, state, query) {
         publicItems = emptyList()
+        selectedPublic = null
         publicQuery = query
         publicFailed = false
         publicBusy = false
-        if (publicAllowed && publicSelection == null && !suppressPublic &&
-            MiauboxdLookupQuery.parse(query) is MiauboxdLookupQuery.Title
-        ) {
+        if (publicAllowed && MiauboxdLookupQuery.parse(query) is MiauboxdLookupQuery.Title) {
             publicBusy = true
             try {
                 publicItems = catalog.search(query)
@@ -333,33 +293,28 @@ private fun RemoteSearchContent(
             }
         }
     }
-    val canSearch = !confirming && !fallbackBusy && active && MiauboxdLookupQuery.parse(query) != null
+    val canSearch = !confirming && active && MiauboxdLookupQuery.parse(query) != null
 
     fun search() {
-        val captured = query
-        if (!confirming && !fallbackBusy && active) {
-            returnLookup.cancel()
-            returnEpoch++
-            suppressPublic = false
-            val target = selectedPublic?.id ?: captured
-            coroutineScope.launch { controller.lookup(target) }
+        if (canSearch) {
+            native.cancel()
+            val captured = query
+            coroutineScope.launch { controller.lookup(captured) }
         }
     }
 
     LaunchedEffect(controller, bindingKey) {
-        if (shouldStartInitialLookup(initialLookupAttempted, confirming, fallbackBusy, state)) {
-            initialLookupAttempted = true
-            controller.lookupInitial(verifiedWorkId.takeIf { MiauboxdLookupQuery.validId(it) } ?: title)
-        }
+        controller.lookupInitial(verifiedWorkId.takeIf { MiauboxdLookupQuery.validId(it) } ?: title)
+    }
+    LaunchedEffect(state) {
+        if (state == MiauboxdSearchState.Linked) onLinked()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = query,
             onValueChange = {
-                returnLookup.cancel()
-                returnEpoch++
-                suppressPublic = false
+                native.cancel()
                 controller.edit()
                 selectedPublic = null
                 query = it
@@ -367,13 +322,10 @@ private fun RemoteSearchContent(
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(KMR.strings.miauboxd_remote_search_query)) },
             singleLine = true,
-            enabled = !confirming && !fallbackBusy && active,
+            enabled = !confirming && active,
             trailingIcon = {
                 IconButton(onClick = { search() }, enabled = canSearch) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = stringResource(MR.strings.action_search),
-                    )
+                    Icon(Icons.Outlined.Search, stringResource(MR.strings.action_search))
                 }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -388,13 +340,13 @@ private fun RemoteSearchContent(
                     Row(
                         modifier = Modifier.fillMaxWidth().selectable(
                             selected = candidate == results.selected,
-                            enabled = !confirming && !fallbackBusy,
+                            enabled = !confirming,
                             role = Role.RadioButton,
                             onClick = { controller.select(candidate) },
                         ).padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = candidate == results.selected, onClick = null, enabled = !confirming && !fallbackBusy)
+                        RadioButton(selected = candidate == results.selected, onClick = null, enabled = !confirming)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(candidate.title, style = MaterialTheme.typography.titleMedium)
                             val details = listOfNotNull(candidate.author, candidate.source, candidate.publisher, candidate.language, candidate.releaseYear)
@@ -406,31 +358,23 @@ private fun RemoteSearchContent(
             }
             Button(
                 onClick = { coroutineScope.launch { controller.confirm() } },
-                enabled = results.selected != null && !confirming && !fallbackBusy,
+                enabled = results.selected != null && !confirming,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(MR.strings.action_track))
             }
         } else if (publicAllowed && publicBusy) {
             CircularProgressIndicator()
-        } else if (publicAllowed && publicItems.isNotEmpty() && publicQuery == query && publicSelection == null) {
-            Text(stringResource(KMR.strings.miauboxd_public_catalog_results), style = MaterialTheme.typography.labelLarge)
-            if (state != MiauboxdSearchState.Empty) Text(stringResource(KMR.strings.miauboxd_public_catalog_private_unavailable))
-            LazyColumn(modifier = Modifier.weight(1f)) {
+        } else if (publicAllowed && publicItems.isNotEmpty() && publicQuery == query) {
+            LazyColumn(modifier = Modifier.weight(1f).selectableGroup()) {
                 items(publicItems, key = { it.id }) { candidate ->
                     Row(
                         modifier = Modifier.fillMaxWidth().selectable(
-                            selected = false,
-                            enabled = !fallbackBusy,
+                            selected = candidate == selectedPublic,
                             role = Role.RadioButton,
                             onClick = {
-                                if (controller.state.value == state && publicAllowed && publicQuery == query) {
-                                    returnLookup.cancel()
-                                    returnEpoch++
+                                if (controller.state.value == state && publicQuery == query) {
                                     selectedPublic = candidate
-                                    coroutineScope.launch {
-                                        if (selectedPublic == candidate && publicQuery == query) controller.lookup(candidate.id)
-                                    }
                                 }
                             },
                         ).padding(vertical = 8.dp),
@@ -442,8 +386,19 @@ private fun RemoteSearchContent(
                             Text(candidate.title, style = MaterialTheme.typography.titleMedium)
                             Text(candidate.provider, style = MaterialTheme.typography.labelMedium)
                         }
+                        RadioButton(selected = candidate == selectedPublic, onClick = null)
                     }
                 }
+            }
+            Button(
+                onClick = {
+                    nativeSelection = selectedPublic?.id?.let { MiauboxdNativeSelection.catalog(it) }
+                },
+                enabled = selectedPublic != null &&
+                    MiauboxdNativeSelection.catalog(selectedPublic?.id.orEmpty()) != null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(MR.strings.action_track))
             }
         } else {
             when (state) {
@@ -451,11 +406,9 @@ private fun RemoteSearchContent(
                 MiauboxdSearchState.Loading -> CircularProgressIndicator()
                 MiauboxdSearchState.Invalid -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalid))
                 MiauboxdSearchState.Empty -> Text(
-                    when {
-                        publicSelection != null -> stringResource(KMR.strings.miauboxd_public_catalog_selected)
-                        publicFailed -> stringResource(KMR.strings.miauboxd_public_catalog_failed)
-                        else -> stringResource(KMR.strings.miauboxd_remote_search_empty)
-                    },
+                    stringResource(
+                        if (publicFailed) KMR.strings.miauboxd_public_catalog_failed else KMR.strings.miauboxd_remote_search_empty,
+                    ),
                 )
                 MiauboxdSearchState.Refine -> Text(stringResource(KMR.strings.miauboxd_remote_search_refine))
                 MiauboxdSearchState.Unavailable -> Text(stringResource(KMR.strings.miauboxd_remote_search_unavailable))
@@ -463,79 +416,240 @@ private fun RemoteSearchContent(
                 MiauboxdSearchState.Failed -> Text(stringResource(KMR.strings.miauboxd_remote_search_failed))
                 MiauboxdSearchState.Invalidated -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalidated))
                 MiauboxdSearchState.FixtureAcknowledged -> Text(stringResource(KMR.strings.miauboxd_remote_search_not_linked))
-                MiauboxdSearchState.Linked -> Button(onClick = onLinked) { Text(stringResource(KMR.strings.miauboxd_remote_link_confirmed)) }
+                MiauboxdSearchState.Linked -> CircularProgressIndicator()
                 is MiauboxdSearchState.Results -> Unit
             }
+            val exact = MiauboxdNativeSelection.catalog(query)
+            if (publicAllowed && exact != null) {
+                Button(onClick = { nativeSelection = exact }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(MR.strings.action_track))
+                }
+            }
         }
-        TextButton(
-            onClick = {
-                if (!fallbackBusy) {
-                    coroutineScope.launch {
-                        fallbackBusy = true
-                        try {
-                            val dispatched = onFallback(handoff, state)
-                            fallbackFailed = !dispatched
-                            if (dispatched && !handoff.found) {
-                                returnEpoch++
-                                suppressPublic = true
-                                returnLookup.arm(handoff.workId.takeIf { MiauboxdLookupQuery.validId(it) } ?: handoff.title)
+        if (active && !confirming && !publicBusy && state != MiauboxdSearchState.Loading && draft != null) {
+            TextButton(onClick = { customEditor = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(KMR.strings.miauboxd_public_catalog_custom))
+            }
+        }
+    }
+    val input = draftInput
+    if (customEditor && input != null) {
+        NativeDraftDialog(
+            input = input,
+            onInput = { draftInput = it },
+            onDismiss = { customEditor = false },
+            onContinue = {
+                customEditor = false
+                nativeSelection = it
+            },
+        )
+    }
+    nativeSelection?.let { selection ->
+        NativeAddDialog(
+            selection = selection,
+            coordinator = native,
+            onDismiss = {
+                native.cancel()
+                nativeSelection = null
+            },
+            onLinked = {
+                nativeSelection = null
+                onLinked()
+            },
+        )
+    }
+}
+
+private data class NativeDraftInput(
+    val title: String,
+    val author: String,
+    val artist: String,
+    val synopsis: String,
+    val genres: String,
+) {
+    companion object {
+        fun from(draft: MiauboxdCustomDraft) = NativeDraftInput(
+            draft.title,
+            draft.author.orEmpty(),
+            draft.artist.orEmpty(),
+            draft.synopsis.orEmpty(),
+            draft.genres.joinToString(", "),
+        )
+    }
+}
+
+@Composable
+private fun NativeDraftDialog(
+    input: NativeDraftInput,
+    onInput: (NativeDraftInput) -> Unit,
+    onDismiss: () -> Unit,
+    onContinue: (MiauboxdNativeSelection.Custom) -> Unit,
+) {
+    val cleaned = MiauboxdCustomDraft.from(input.title, input.author, input.artist, input.synopsis, input.genres.split(","))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(KMR.strings.miauboxd_public_catalog_custom)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(KMR.strings.miauboxd_native_draft_notice))
+                OutlinedTextField(input.title, { onInput(input.copy(title = it.take(320))) }, label = { Text(stringResource(KMR.strings.miauboxd_native_title)) }, singleLine = true)
+                OutlinedTextField(input.author, { onInput(input.copy(author = it.take(320))) }, label = { Text(stringResource(KMR.strings.miauboxd_native_author)) }, singleLine = true)
+                OutlinedTextField(input.artist, { onInput(input.copy(artist = it.take(320))) }, label = { Text(stringResource(KMR.strings.miauboxd_native_artist)) }, singleLine = true)
+                OutlinedTextField(input.synopsis, { onInput(input.copy(synopsis = it.take(4800))) }, label = { Text(stringResource(KMR.strings.miauboxd_native_synopsis)) }, minLines = 3)
+                OutlinedTextField(input.genres, { onInput(input.copy(genres = it.take(1440))) }, label = { Text(stringResource(KMR.strings.miauboxd_native_genres)) })
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { cleaned?.let { onContinue(MiauboxdNativeSelection.Custom(it)) } },
+                enabled = cleaned != null,
+            ) { Text(stringResource(MR.strings.action_track)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(MR.strings.action_cancel)) } },
+    )
+}
+
+@Composable
+private fun NativeAddDialog(
+    selection: MiauboxdNativeSelection,
+    coordinator: MiauboxdNativeAddCoordinator,
+    onDismiss: () -> Unit,
+    onLinked: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var busy by remember(selection) { mutableStateOf(true) }
+    var currentSelection by remember(selection) { mutableStateOf(selection) }
+    var editionQualifier by remember(selection) { mutableStateOf("") }
+    var accountConsent by remember(selection) { mutableStateOf(false) }
+    var distinct by remember(selection) { mutableStateOf(false) }
+    var prepared by remember(selection) { mutableStateOf<MiauboxdNativePrepared?>(null) }
+    var chosen by remember(selection) { mutableStateOf<MiauboxdNativeCandidate?>(null) }
+    var commitResult by remember(selection) { mutableStateOf<MiauboxdNativeCommitted?>(null) }
+
+    suspend fun prepare() {
+        busy = true
+        chosen = null
+        commitResult = null
+        try {
+            val result = coordinator.prepare(currentSelection, distinct, accountConsent)
+            prepared = result
+            chosen = (result as? MiauboxdNativePrepared.Choices)?.candidates?.singleOrNull()
+        } finally {
+            busy = false
+        }
+    }
+
+    LaunchedEffect(selection) { prepare() }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(stringResource(KMR.strings.miauboxd_native_confirm_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (busy) {
+                    CircularProgressIndicator()
+                } else {
+                    when (val result = prepared) {
+                        MiauboxdNativePrepared.AccountConsentRequired -> Text(stringResource(KMR.strings.miauboxd_native_account_consent))
+                        MiauboxdNativePrepared.Refine -> {
+                            Text(stringResource(KMR.strings.miauboxd_native_refine))
+                            OutlinedTextField(
+                                editionQualifier,
+                                { editionQualifier = it.take(160) },
+                                label = { Text(stringResource(KMR.strings.miauboxd_native_edition)) },
+                                singleLine = true,
+                            )
+                        }
+                        MiauboxdNativePrepared.Unavailable, null -> Text(stringResource(KMR.strings.miauboxd_native_unavailable))
+                        is MiauboxdNativePrepared.Choices -> {
+                            Text(stringResource(KMR.strings.miauboxd_native_work_consent))
+                            result.candidates.forEach { candidate ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().selectable(
+                                        selected = chosen == candidate,
+                                        enabled = commitResult == null,
+                                        role = Role.RadioButton,
+                                        onClick = { chosen = candidate },
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(chosen == candidate, onClick = null)
+                                    Column {
+                                        Text(candidate.title, style = MaterialTheme.typography.titleMedium)
+                                        val details = listOfNotNull(candidate.author, candidate.edition)
+                                        if (details.isNotEmpty()) Text(details.joinToString(" · "))
+                                        Text(
+                                            stringResource(
+                                                if (candidate.existing) KMR.strings.miauboxd_native_existing else KMR.strings.miauboxd_native_new,
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                }
                             }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            fallbackFailed = true
-                        } finally {
-                            fallbackBusy = false
+                            if (selection is MiauboxdNativeSelection.Custom && result.candidates.any { it.existing } &&
+                                !distinct && commitResult == null
+                            ) {
+                                TextButton(onClick = {
+                                    distinct = true
+                                    busy = true
+                                    scope.launch { prepare() }
+                                }) { Text(stringResource(KMR.strings.miauboxd_native_distinct)) }
+                            }
+                            if (commitResult != null) {
+                                Text(stringResource(KMR.strings.miauboxd_native_commit_unknown))
+                            }
                         }
                     }
                 }
-            },
-            enabled = !confirming && !fallbackBusy && active && state != MiauboxdSearchState.Loading,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                stringResource(
-                    when {
-                        handoff.found -> KMR.strings.miauboxd_reference_open
-                        publicSelection != null -> KMR.strings.miauboxd_public_catalog_add
-                        else -> KMR.strings.miauboxd_remote_search_fallback
-                    },
-                ),
-            )
-        }
-        if (publicAllowed && customLookupTitle != null && !publicBusy) {
+            }
+        },
+        confirmButton = {
+            val needsAccount = prepared == MiauboxdNativePrepared.AccountConsentRequired && !accountConsent
+            val refine = prepared == MiauboxdNativePrepared.Refine
+            val qualifier = MiauboxdNativeAddWire.safeText(editionQualifier.trim(), 80)
+            val canCommit = chosen != null && (commitResult == null || commitResult == MiauboxdNativeCommitted.Retryable)
             TextButton(
+                enabled = !busy && (needsAccount || canCommit || (refine && qualifier != null)),
                 onClick = {
-                    if (!fallbackBusy) {
-                        coroutineScope.launch {
-                            fallbackBusy = true
-                            try {
-                                val dispatched = onCreateCustom(state)
-                                fallbackFailed = !dispatched
-                                if (dispatched) {
-                                    returnEpoch++
-                                    suppressPublic = true
-                                    selectedPublic = null
-                                    query = customLookupTitle
-                                    returnLookup.arm(customLookupTitle)
+                    if (needsAccount) {
+                        accountConsent = true
+                        busy = true
+                        scope.launch { prepare() }
+                    } else if (refine && qualifier != null) {
+                        currentSelection = when (val previous = currentSelection) {
+                            is MiauboxdNativeSelection.Catalog -> previous.copy(editionQualifier = qualifier)
+                            is MiauboxdNativeSelection.Custom -> previous.copy(editionQualifier = qualifier)
+                        }
+                        busy = true
+                        scope.launch { prepare() }
+                    } else {
+                        val candidate = chosen
+                        if (candidate != null) {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val result = coordinator.commit(candidate)
+                                    if (result is MiauboxdNativeCommitted.Linked) onLinked() else commitResult = result
+                                } finally {
+                                    busy = false
                                 }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                fallbackFailed = true
-                            } finally {
-                                fallbackBusy = false
                             }
                         }
                     }
                 },
-                enabled = !fallbackBusy,
-                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(KMR.strings.miauboxd_public_catalog_custom))
+                Text(
+                    stringResource(
+                        when {
+                            needsAccount -> KMR.strings.miauboxd_native_allow
+                            refine -> KMR.strings.miauboxd_native_refine_action
+                            else -> MR.strings.action_track
+                        },
+                    ),
+                )
             }
-        }
-        if (fallbackFailed) Text(stringResource(KMR.strings.miauboxd_reference_open_error))
-    }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(MR.strings.action_cancel)) } },
+    )
 }
 // KMK <--

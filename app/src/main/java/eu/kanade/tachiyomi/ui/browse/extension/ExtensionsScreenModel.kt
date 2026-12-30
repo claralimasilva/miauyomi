@@ -45,7 +45,7 @@ class ExtensionsScreenModel(
     private val extensionManager: ExtensionManager = Injekt.get(),
     private val getExtensions: GetExtensionsByType = Injekt.get(),
     private val missingSourceId: Long? = null,
-) : StateScreenModel<ExtensionsScreenModel.State>(State()) {
+) : StateScreenModel<ExtensionsScreenModel.State>(State(isMissingSourceLookup = missingSourceId != null)) {
 
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
 
@@ -91,9 +91,10 @@ class ExtensionsScreenModel(
                     .debounce(SEARCH_DEBOUNCE_MILLIS),
                 // KMK <--
                 currentDownloads,
-                getExtensions.subscribe(),
-            ) { predicate, nsfwOnly, downloads, (_updates, _installed, _available, _untrusted) ->
-                buildMap {
+                getExtensions.subscribe(missingSourceId),
+            ) { predicate, nsfwOnly, downloads, extensions ->
+                val (_updates, _installed, _available, _untrusted) = extensions
+                val groups = buildMap<ExtensionUiModel.Header, List<ExtensionUiModel.Item>> {
                     val updates = _updates.filter(predicate).map(extensionMapper(downloads))
                         // KMK -->
                         .filter { !nsfwOnly || it.extension.isNsfw }
@@ -131,17 +132,19 @@ class ExtensionsScreenModel(
 
                     // KMK -->
                     // Show "More..." header if no available extensions
-                    if (_available.isEmpty()) {
+                    if (_available.isEmpty() && missingSourceId == null) {
                         put(ExtensionUiModel.Header.Resource(KMR.strings.extensions_page_more), emptyList())
                     }
                     // KMK <--
                 }
+                groups to extensions.missingSourceConflict
             }
-                .collectLatest { items ->
+                .collectLatest { (items, missingSourceConflict) ->
                     mutableState.update { state ->
                         state.copy(
                             isLoading = false,
                             items = items,
+                            missingSourceConflict = missingSourceConflict,
                         )
                     }
                 }
@@ -314,6 +317,8 @@ class ExtensionsScreenModel(
         // KMK -->
         val nsfwOnly: Boolean = false,
         // KMK <--
+        val isMissingSourceLookup: Boolean = false,
+        val missingSourceConflict: Boolean = false,
     ) {
         val isEmpty = items.isEmpty()
     }

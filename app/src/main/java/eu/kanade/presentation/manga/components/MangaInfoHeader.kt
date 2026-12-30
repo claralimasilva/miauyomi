@@ -117,6 +117,7 @@ import uy.kohesive.injekt.api.get
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
+import androidx.compose.ui.res.stringResource as androidStringResource
 import tachiyomi.domain.manga.model.MangaCover as DomainMangaCover
 
 @Composable
@@ -842,27 +843,8 @@ private fun ColumnScope.MangaContentInfo(
                 )
             }
             // KMK <--
-            DotSeparatorText()
-            if (isStubSource) {
-                Row(
-                    modifier = Modifier.clickableNoIndication(onClick = onSourceClick),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Warning,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(16.dp),
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                    Text(
-                        text = sourceName,
-                        overflow = TextOverflow.Ellipsis,
-                        maxLines = 1,
-                    )
-                }
-            } else {
+            if (!isStubSource) {
+                DotSeparatorText()
                 Text(
                     text = sourceName,
                     modifier = Modifier.clickableNoIndication(
@@ -880,6 +862,30 @@ private fun ColumnScope.MangaContentInfo(
                     maxLines = 1,
                 )
             }
+        }
+    }
+
+    if (isStubSource) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.error,
+            )
+            Text(
+                text = androidStringResource(R.string.miauyomi_missing_extension_label, sourceName),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(onClick = onSourceClick) {
+            Text(androidStringResource(R.string.miauyomi_missing_extension_install))
         }
     }
 }
