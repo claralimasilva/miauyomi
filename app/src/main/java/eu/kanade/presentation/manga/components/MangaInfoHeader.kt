@@ -1077,9 +1077,11 @@ private fun RowScope.MangaActionButton(
                     }
                 },
                 color = color,
-                softWrap = title == semanticTitle,
-                maxLines = if (title == semanticTitle) Int.MAX_VALUE else 2,
-                overflow = if (title == semanticTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
+                // Explicit tracker line breaks must still allow text to wrap
+                // when accessibility text size or a narrow action row needs it.
+                softWrap = true,
+                maxLines = Int.MAX_VALUE,
+                overflow = TextOverflow.Clip,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
             )
