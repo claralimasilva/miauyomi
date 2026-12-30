@@ -55,6 +55,16 @@ class SyncChaptersWithSource(
         source: Source,
         manualFetch: Boolean = false,
         fetchWindow: Pair<Long, Long> = Pair(0, 0),
+    ): List<Chapter> = sourceWriteFence.withManga(manga.id) {
+        awaitSerialized(rawSourceChapters, manga, source, manualFetch, fetchWindow)
+    }
+
+    private suspend fun awaitSerialized(
+        rawSourceChapters: List<SChapter>,
+        manga: Manga,
+        source: Source,
+        manualFetch: Boolean,
+        fetchWindow: Pair<Long, Long>,
     ): List<Chapter> {
         if (rawSourceChapters.isEmpty() && !source.isLocal()) {
             throw NoChaptersException()
@@ -279,5 +289,11 @@ class SyncChaptersWithSource(
         } catch (_: Exception) {
             // The normal chapter refresh remains authoritative locally.
         }
+    }
+
+
+    private companion object {
+        // Factories may create distinct interactors; the write fence is shared.
+        val sourceWriteFence = MangaChapterSyncFence()
     }
 }
