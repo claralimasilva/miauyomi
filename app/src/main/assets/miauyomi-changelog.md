@@ -1,5 +1,10 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.13
+- O monitorador Miauboxd [BETA] usa o mesmo painel dos outros monitoradores, com status, nota disponível e número do capítulo, em vez da contagem de recibos de leitura.
+- O progresso local permanece visível mesmo sem conexão, com indicação quando a sincronização está pendente ou ainda não foi confirmada.
+- A busca mantém o estado de carregamento até a consulta ao catálogo terminar. Falhas de verificação e preparação têm mensagens específicas e opções de nova tentativa, sem criar ou vincular obras automaticamente.
+
 ## Miauyomi 2.0.12
 - O monitorador Miauboxd [BETA] permite buscar, selecionar ou cadastrar uma obra personalizada e confirmar o vínculo sem sair do Miauyomi. A criação nativa depende da liberação do beta e do consentimento explícito.
 - A sincronização preserva o histórico e o vínculo individual, incluindo a importação dos capítulos anteriores sem inventar datas de leitura.

@@ -46,8 +46,8 @@ android {
         // Manga Swipe fork: use an independent install identity.
         applicationId = "app.clarals.mangaswipe"
 
-        versionCode = 95
-        versionName = "2.0.12"
+        versionCode = 96
+        versionName = "2.0.13"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
