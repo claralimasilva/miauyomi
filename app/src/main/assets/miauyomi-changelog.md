@@ -1,5 +1,9 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.16
+- O monitorador Miauboxd [BETA] atualiza automaticamente o catálogo das obras vinculadas após a atualização normal da biblioteca, incluindo os capítulos novos ainda não lidos.
+- O revínculo conclui a remoção pendente do vínculo anterior antes de confirmar um novo, preservando o histórico e o consentimento individual.
+
 ## Miauyomi 2.0.15
 - O contador de monitoradores na ficha da obra permite a quebra do texto sem reticências, mantendo a contagem e a descrição acessível.
 
