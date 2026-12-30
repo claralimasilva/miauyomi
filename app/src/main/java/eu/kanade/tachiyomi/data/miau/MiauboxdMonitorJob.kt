@@ -44,13 +44,7 @@ internal class MiauboxdMonitorDrainer(
         if (retire != null) {
             val response = post(MiauboxdMonitorRpc.RETIRE_RPC, MiauboxdMonitorRpc.retireBody(retire))
             return when {
-                response.status == 200 && response.body.trim() == "true" -> {
-                    store.acknowledgeRetire(retire)
-                    onProjectionChanged()
-                    MiauboxdDrainStep.PROGRESS
-                }
-                response.status == 409 -> {
-                    // Link already unknown on server or permanently unavailable; close tombstone.
+                response.retireAcknowledged() -> {
                     store.acknowledgeRetire(retire)
                     onProjectionChanged()
                     MiauboxdDrainStep.PROGRESS

@@ -291,7 +291,6 @@ class SyncChaptersWithSource(
         }
     }
 
-
     private companion object {
         // Factories may create distinct interactors; the write fence is shared.
         val sourceWriteFence = MangaChapterSyncFence()

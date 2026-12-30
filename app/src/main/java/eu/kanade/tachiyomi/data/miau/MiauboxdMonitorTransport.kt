@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -23,6 +24,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
@@ -260,6 +262,87 @@ internal object MiauboxdMonitorRpc {
         }
 }
 
+/** A stop is local first; the old remote UUID must be retired before a new
+ * receipt is prepared. The normal owner worker may still have it queued.
+ * Retire only already authorized tombstones for this exact work, never an
+ * active or unrelated link. A failed retirement stays durable/offline. */
+internal enum class MiauboxdRelinkReadiness {
+    READY,
+    PENDING,
+    AUTH,
+    CHANGED,
+}
+
+internal fun MiauboxdRpcReply.retireAcknowledged(): Boolean {
+    if (status == 200) return body.trim() == "true"
+    if (status != 409) return false
+    val failure = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return false
+    if (!failure.keys.all { it in setOf("code", "message", "details", "hint") }) return false
+    val code = failure["code"] as? JsonPrimitive ?: return false
+    val message = failure["message"] as? JsonPrimitive ?: return false
+    // The retire RPC raises precisely this PT409 only when its exact own
+    // link row is absent. The owner/session OAuth lock uses 42501, not PT409.
+    return code.isString && code.content == "PT409" &&
+        message.isString && message.content == "Monitor link unavailable"
+}
+
+internal fun miauboxdRelinkWorkKeyMatches(workKey: String, sourceId: Long, sourceUrl: String): Boolean {
+    val tuple = JsonArray(listOf(JsonPrimitive(sourceId.toString()), JsonPrimitive(sourceUrl)))
+    val exactKey = MessageDigest.getInstance("SHA-256").digest(tuple.toString().encodeToByteArray()).toHexString()
+    return workKey == exactKey
+}
+
+internal suspend fun drainMiauboxdRelinkRetires(
+    current: suspend () -> Boolean,
+    next: suspend () -> MiauboxdLinkRetire?,
+    post: suspend (MiauboxdLinkRetire) -> MiauboxdRpcReply,
+    acknowledge: suspend (MiauboxdLinkRetire) -> Unit,
+): MiauboxdRelinkReadiness {
+    // Bounded work-local cleanup, not a library-wide drain or a retry loop.
+    repeat(4) {
+        if (!current()) return MiauboxdRelinkReadiness.CHANGED
+        val retire = next() ?: return if (current()) MiauboxdRelinkReadiness.READY else MiauboxdRelinkReadiness.CHANGED
+        if (!current()) return MiauboxdRelinkReadiness.CHANGED
+        val reply = try {
+            post(retire)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return MiauboxdRelinkReadiness.PENDING
+        }
+        if (!current()) return MiauboxdRelinkReadiness.CHANGED
+        when {
+            reply.retireAcknowledged() -> acknowledge(retire)
+            reply.status == 401 || reply.status == 403 -> return MiauboxdRelinkReadiness.AUTH
+            else -> return MiauboxdRelinkReadiness.PENDING
+        }
+    }
+    if (!current()) return MiauboxdRelinkReadiness.CHANGED
+    return if (next() == null) MiauboxdRelinkReadiness.READY else MiauboxdRelinkReadiness.PENDING
+}
+
+private suspend fun finishPriorMiauboxdRetires(
+    session: MiauSession,
+    store: MiauboxdMonitorStore,
+    scope: MiauboxdSearchScope,
+    mangaId: Long,
+    sourceId: Long,
+    sourceUrl: String,
+): MiauboxdRelinkReadiness {
+    // The catalog/event fallback is keyed by the same opaque source tuple
+    // used by bindSearch. Do not trust an unrelated hash supplied to scope.
+    if (!miauboxdRelinkWorkKeyMatches(scope.workKey, sourceId, sourceUrl)) return MiauboxdRelinkReadiness.CHANGED
+    return drainMiauboxdRelinkRetires(
+        current = { store.canConfirm(mangaId, sourceId, sourceUrl) },
+        next = { store.pendingRetireForWork(mangaId, scope.ownerId, sourceId, sourceUrl, scope.workKey) },
+        post = { MiauboxdMonitorRpc.post(session, MiauboxdMonitorRpc.RETIRE_RPC, MiauboxdMonitorRpc.retireBody(it)) },
+        acknowledge = {
+            store.acknowledgeRetire(it)
+            MiauboxdMonitorJob.projectionChanges.update { count -> count + 1 }
+        },
+    )
+}
+
 /** Real configured client. A confirmation is linked only after fresh remote read
  * and local transaction bind the exact owner, work and server-issued UUID. */
 internal class AuthenticatedMiauboxdMonitorTransport(
@@ -280,6 +363,8 @@ internal class AuthenticatedMiauboxdMonitorTransport(
     override suspend fun lookup(scope: MiauboxdSearchScope, query: MiauboxdLookupQuery): MiauboxdLookupResult {
         val session = session(scope) ?: return MiauboxdLookupResult.Unavailable
         return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
+            val readiness = finishPriorMiauboxdRetires(session, store, scope, mangaId, sourceId, sourceUrl)
+            if (readiness != MiauboxdRelinkReadiness.READY) return@withConfirmedMonitorScope MiauboxdLookupResult.Unavailable
             val reply = MiauboxdMonitorRpc.post(session, MiauboxdReceiptWire.MATCH_RPC, MiauboxdReceiptWire.matchBody(scope, query))
             val clock = if (reply.status == 200) requireNotNull(reply.receiptClock) else null
             MiauboxdReceiptWire.decodeLookup(reply.status, reply.body, scope, query, Instant.now(), clock)
@@ -290,6 +375,9 @@ internal class AuthenticatedMiauboxdMonitorTransport(
         val session = session(scope) ?: return MiauboxdConfirmResult.Unavailable
         return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
             store.confirmIfUnbound<MiauboxdConfirmResult>(mangaId, sourceId, sourceUrl, MiauboxdConfirmResult.Conflict) {
+                if (store.pendingRetireForWork(mangaId, scope.ownerId, sourceId, sourceUrl, scope.workKey) != null) {
+                    return@confirmIfUnbound MiauboxdConfirmResult.Conflict
+                }
                 val reply = try {
                     MiauboxdMonitorRpc.post(session, MiauboxdReceiptWire.CONFIRM_RPC, receipt.confirmationBody(scope, Instant.now()))
                 } catch (e: CancellationException) {
@@ -350,11 +438,22 @@ internal class AuthenticatedMiauboxdNativeAddTransport(
         if (!MiauboxdMonitorGate.enabled) return MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_UNAVAILABLE)
         val session = session() ?: return MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_AUTH)
         return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
+            when (finishPriorMiauboxdRetires(session, store, scope, mangaId, sourceId, sourceUrl)) {
+                MiauboxdRelinkReadiness.READY -> Unit
+                MiauboxdRelinkReadiness.PENDING -> return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_RETIRE_PENDING)
+                MiauboxdRelinkReadiness.AUTH -> return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_AUTH)
+                MiauboxdRelinkReadiness.CHANGED -> return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_CONFLICT)
+            }
             if (selection is MiauboxdNativeSelection.Catalog) {
                 val verification = MiauboxdMonitorRpc.verifyCatalog(session, selection)
                 if (verification is MiauboxdCatalogVerification.Failed) {
                     return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(verification.reason)
                 }
+            }
+            if (!store.canConfirm(mangaId, sourceId, sourceUrl) ||
+                store.pendingRetireForWork(mangaId, scope.ownerId, sourceId, sourceUrl, scope.workKey) != null
+            ) {
+                return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_CONFLICT)
             }
             val reply = try {
                 MiauboxdMonitorRpc.post(
@@ -392,6 +491,9 @@ internal class AuthenticatedMiauboxdNativeAddTransport(
         }
         return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
             store.confirmIfUnbound<MiauboxdNativeCommitted>(mangaId, sourceId, sourceUrl, MiauboxdNativeCommitted.Conflict) {
+                if (store.pendingRetireForWork(mangaId, scope.ownerId, sourceId, sourceUrl, scope.workKey) != null) {
+                    return@confirmIfUnbound MiauboxdNativeCommitted.Conflict
+                }
                 val reply = MiauboxdMonitorRpc.post(
                     session,
                     MiauboxdNativeAddWire.COMMIT,
