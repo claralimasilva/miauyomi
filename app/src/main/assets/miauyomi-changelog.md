@@ -1,5 +1,10 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.12
+- O monitorador Miauboxd [BETA] permite buscar, selecionar ou cadastrar uma obra personalizada e confirmar o vínculo sem sair do Miauyomi. A criação nativa depende da liberação do beta e do consentimento explícito.
+- A sincronização preserva o histórico e o vínculo individual, incluindo a importação dos capítulos anteriores sem inventar datas de leitura.
+- Após restaurar a biblioteca, obras com extensão ausente exibem uma forma de localizar a extensão correspondente quando o identificador é conhecido, sem instalar nada automaticamente nem alterar as preferências de segurança.
+
 ## Miauyomi 2.0.11
 - O monitorador Miauboxd [BETA] separa a busca na biblioteca da descoberta em catálogos públicos, com candidatos para seleção manual.
 - Ao criar uma obra personalizada pelo monitorador, o Miauboxd recebe um rascunho editável com os metadados disponíveis. O cadastro e o vínculo continuam dependendo da sua confirmação.
