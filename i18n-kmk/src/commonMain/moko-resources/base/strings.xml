@@ -355,4 +355,8 @@
     <string name="miauboxd_native_verifying">Verifying the catalogue and preparing the link…</string>
     <string name="miauboxd_native_preparing">Preparing the work…</string>
     <string name="miauboxd_native_confirming">Confirming tracking…</string>
+    <string name="miauboxd_existing_search">Find in my library</string>
+    <string name="miauboxd_existing_heading">Your Miauboxd library</string>
+    <string name="miauboxd_public_heading">Public catalogs</string>
+    <string name="miauboxd_existing_not_found">No eligible existing work was found. Check the saved title, account, and sync in Miauboxd. No new record was created.</string>
 </resources>

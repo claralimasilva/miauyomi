@@ -322,4 +322,8 @@
     <string name="miauboxd_native_verifying">Verificando o catálogo e preparando o vínculo…</string>
     <string name="miauboxd_native_preparing">Preparando a obra…</string>
     <string name="miauboxd_native_confirming">Confirmando rastreamento…</string>
+    <string name="miauboxd_existing_search">Buscar na minha biblioteca</string>
+    <string name="miauboxd_existing_heading">Sua biblioteca do Miauboxd</string>
+    <string name="miauboxd_public_heading">Catálogos públicos</string>
+    <string name="miauboxd_existing_not_found">Nenhuma obra existente elegível foi encontrada. Confira o título, a conta e a sincronização no Miauboxd. Nenhuma ficha foi criada.</string>
 </resources>

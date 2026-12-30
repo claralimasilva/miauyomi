@@ -24,6 +24,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -274,6 +275,7 @@ private fun RemoteSearchContent(
     var publicSnapshot by remember(bindingKey) { mutableStateOf<MiauboxdPublicFallbackSnapshot?>(null) }
     var selectedPublic by remember(bindingKey) { mutableStateOf<MiauboxdPublicCandidate?>(null) }
     var nativeSelection by remember(bindingKey) { mutableStateOf<MiauboxdNativeSelection?>(null) }
+    var existingOnly by remember(bindingKey) { mutableStateOf(false) }
     var customEditor by remember(bindingKey) { mutableStateOf(false) }
     var draftInput by remember(bindingKey) { mutableStateOf(draft?.let { NativeDraftInput.from(it) }) }
     val publicAllowed = miauboxdPublicFallbackAllowed(state)
@@ -362,9 +364,23 @@ private fun RemoteSearchContent(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }),
         )
+        val existingDraft = (MiauboxdLookupQuery.parse(query) as? MiauboxdLookupQuery.Title)
+            ?.let { MiauboxdCustomDraft.from(it.value, null, null, null, emptyList()) }
+        if (active && !confirming && !privatePending && results == null && publicAllowed && existingDraft != null) {
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    existingOnly = true
+                    nativeSelection = MiauboxdNativeSelection.Custom(existingDraft)
+                },
+            ) {
+                Text(stringResource(KMR.strings.miauboxd_existing_search))
+            }
+        }
         if (privatePending || publicView == MiauboxdPublicFallbackView.Pending) {
             CircularProgressIndicator()
         } else if (results != null) {
+            Text(stringResource(KMR.strings.miauboxd_existing_heading), style = MaterialTheme.typography.labelLarge)
             LazyColumn(
                 modifier = Modifier.weight(1f).selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -397,6 +413,7 @@ private fun RemoteSearchContent(
                 Text(stringResource(MR.strings.action_track))
             }
         } else if (publicView is MiauboxdPublicFallbackView.Found) {
+            Text(stringResource(KMR.strings.miauboxd_public_heading), style = MaterialTheme.typography.labelLarge)
             LazyColumn(modifier = Modifier.weight(1f).selectableGroup()) {
                 items(publicItems, key = { it.id }) { candidate ->
                     Row(
@@ -492,13 +509,16 @@ private fun RemoteSearchContent(
     nativeSelection?.let { selection ->
         NativeAddDialog(
             selection = selection,
+            existingOnly = existingOnly,
             coordinator = native,
             onDismiss = {
                 native.cancel()
                 nativeSelection = null
+                existingOnly = false
             },
             onLinked = {
                 nativeSelection = null
+                existingOnly = false
                 onLinked()
             },
         )
@@ -574,6 +594,7 @@ private fun nativeFailureMessage(reason: MiauboxdNativeFailure) = when (reason) 
 @Composable
 private fun NativeAddDialog(
     selection: MiauboxdNativeSelection,
+    existingOnly: Boolean,
     coordinator: MiauboxdNativeAddCoordinator,
     onDismiss: () -> Unit,
     onLinked: () -> Unit,
@@ -593,7 +614,7 @@ private fun NativeAddDialog(
         chosen = null
         commitResult = null
         try {
-            val result = coordinator.prepare(currentSelection, distinct, accountConsent)
+            val result = coordinator.prepare(currentSelection, distinct, accountConsent, existingOnly = existingOnly)
             prepared = result
             chosen = (result as? MiauboxdNativePrepared.Choices)?.candidates?.singleOrNull()
         } finally {
@@ -624,6 +645,7 @@ private fun NativeAddDialog(
                 } else {
                     when (val result = prepared) {
                         MiauboxdNativePrepared.AccountConsentRequired -> Text(stringResource(KMR.strings.miauboxd_native_account_consent))
+                        MiauboxdNativePrepared.NoExistingWork -> Text(stringResource(KMR.strings.miauboxd_existing_not_found))
                         MiauboxdNativePrepared.Refine -> {
                             Text(stringResource(KMR.strings.miauboxd_native_refine))
                             OutlinedTextField(
@@ -664,7 +686,7 @@ private fun NativeAddDialog(
                                     }
                                 }
                             }
-                            if (selection is MiauboxdNativeSelection.Custom && result.candidates.any { it.existing } &&
+                            if (!existingOnly && selection is MiauboxdNativeSelection.Custom && result.candidates.any { it.existing } &&
                                 !distinct && commitResult == null
                             ) {
                                 TextButton(onClick = {
