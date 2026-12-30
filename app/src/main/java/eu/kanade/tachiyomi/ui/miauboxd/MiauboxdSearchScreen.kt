@@ -33,6 +33,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.library.components.GlobalSearchItem
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.data.miau.MiauAccount
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchRequest
 import eu.kanade.tachiyomi.data.miau.boundedMiauboxdSearchPage
 import eu.kanade.tachiyomi.data.miau.miauboxdSourceSearchTitle
@@ -62,6 +63,7 @@ internal suspend fun resolveUniqueMiauboxdFavorite(request: MiauboxdSearchReques
                 mangasQueries.findUniqueMiauboxdFavoriteByTitle(request.value)
             is MiauboxdSearchRequest.CatalogId ->
                 mangasQueries.findUniqueMiauboxdFavoriteByCatalogId(request.trackerId, request.remoteId)
+            is MiauboxdSearchRequest.OpenLink -> emptyList()
         }
     }
     return uniqueMiauboxdFavoriteId(ids)
@@ -71,6 +73,10 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
 
     @Composable
     override fun Content() {
+        if (request is MiauboxdSearchRequest.OpenLink) {
+            LinkedContent(request)
+            return
+        }
         val navigator = LocalNavigator.currentOrThrow
         var query by rememberSaveable { mutableStateOf(request.value) }
         var directAttempted by rememberSaveable { mutableStateOf(false) }
@@ -156,6 +162,59 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
     }
 
     @Composable
+    private fun LinkedContent(link: MiauboxdSearchRequest.OpenLink) {
+        val navigator = LocalNavigator.currentOrThrow
+        val context = LocalContext.current
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        var failed by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(link, lifecycle) {
+            if (failed) return@LaunchedEffect
+            val state = lifecycle.currentStateFlow.first {
+                it == Lifecycle.State.RESUMED || it == Lifecycle.State.DESTROYED
+            }
+            if (state != Lifecycle.State.RESUMED || !context.hasMiauboxdSearchAccess()) {
+                failed = true
+                return@LaunchedEffect
+            }
+            val account = MiauAccount.get(context)
+            val ticket = try {
+                MiauboxdLinkedOpen.consume(account, link.value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (ticket != null && account.miauboxdSessionChanges.value == ticket.sessionEpoch &&
+                context.hasMiauboxdSearchAccess() &&
+                navigator.lastItem === this@MiauboxdSearchScreen &&
+                lifecycle.currentState == Lifecycle.State.RESUMED
+            ) {
+                navigator.replace(MangaScreen(ticket.target.mangaId, localHandoff = true))
+            } else {
+                failed = true
+            }
+        }
+        Scaffold(
+            topBar = { scrollBehavior ->
+                AppBar(
+                    title = stringResource(KMR.strings.miauboxd_search_library),
+                    navigateUp = navigator::pop,
+                    scrollBehavior = scrollBehavior,
+                )
+            },
+        ) { padding ->
+            if (failed) {
+                Text(
+                    stringResource(KMR.strings.miauboxd_search_error),
+                    modifier = Modifier.padding(padding).padding(16.dp),
+                )
+            } else {
+                LoadingScreen()
+            }
+        }
+    }
+
+    @Composable
     private fun SearchResults(search: MiauboxdSearchRequest) {
         val result by produceState<Result<List<Candidate>>?>(initialValue = null) {
             if (search != request) delay(250)
@@ -167,6 +226,7 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
                             mangasQueries.searchMiauboxdFavoritesByTitle(search.value, ::Candidate)
                         is MiauboxdSearchRequest.CatalogId ->
                             mangasQueries.searchMiauboxdFavoritesByCatalogId(search.trackerId, search.remoteId, ::Candidate)
+                        is MiauboxdSearchRequest.OpenLink -> emptyList()
                     }
                 }
                 Result.success(candidates)

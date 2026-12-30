@@ -86,7 +86,7 @@ import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.manga.merged.EditMergedSettingsDialog
 import eu.kanade.tachiyomi.ui.manga.notes.MangaNotesScreen
 import eu.kanade.tachiyomi.ui.manga.track.TrackInfoDialogHomeScreen
-import eu.kanade.tachiyomi.ui.manga.track.rememberMiauboxdLocalSelection
+import eu.kanade.tachiyomi.ui.manga.track.rememberMiauboxdConfirmedLink
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
@@ -320,14 +320,15 @@ class MangaScreen(
             null
         }
 
-        val localReference = rememberMiauboxdLocalSelection(
+        val miauboxdMonitorLinked = rememberMiauboxdConfirmedLink(
+            mangaId = successState.manga.id,
             sourceId = successState.manga.source,
             sourceUrl = successState.manga.url,
             enabled = successState.manga.favorite,
-        )?.reference
+        )
         MangaScreen(
             state = successState,
-            localMiauboxdReference = localReference != null,
+            miauboxdMonitorLinked = miauboxdMonitorLinked,
             missingExtensionName = missingExtensionName,
             snackbarHostState = screenModel.snackbarHostState,
             nextUpdate = successState.manga.expectedNextUpdate,

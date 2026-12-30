@@ -2,7 +2,12 @@ package tachiyomi.data.chapter
 
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -111,6 +116,73 @@ class MiauboxdChapterOutboxTest {
                 assertEquals(1L, catalog.pageCount)
                 // Old chapter event from previous link stays intact in history.
                 assertEquals(listOf(1L to 0L), retainedEvents())
+            }
+        }
+    }
+
+    @Test
+    fun `header observes only current confirmed owner link across stop and relink`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            val store = MiauboxdMonitorStore(AndroidDatabaseHandler(driver.database(), driver))
+            runBlocking {
+                val events = Channel<String?>(Channel.UNLIMITED)
+                val collector = launch {
+                    store.observeLink(1, OWNER, 8, "/work").collect { events.send(it) }
+                }
+                suspend fun nextLink(): String? = withTimeout(5_000) { events.receive() }
+                try {
+                    // Mere eligibility is not a confirmed monitor.
+                    assertTrue(store.canConfirm(1, 8, "/work"))
+                    assertNull(nextLink())
+                    val workKey = "a".repeat(64)
+                    assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                    assertEquals(LINK, nextLink())
+                    // A pending catalog may follow a valid confirmation, but
+                    // other owners, locators and works must not appear linked.
+                    assertNull(store.observeLink(1, "other", 8, "/work").first())
+                    assertNull(store.observeLink(1, OWNER, 9, "/work").first())
+                    assertNull(store.observeLink(1, OWNER, 8, "/moved").first())
+                    assertNull(store.observeLink(2, OWNER, 8, "/work").first())
+                    assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
+                    assertNull(nextLink())
+                    assertFalse(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                    val newLink = "33333333-3333-4333-8333-333333333333"
+                    assertTrue(store.bind(1, 8, "/work", OWNER, workKey, newLink))
+                    assertEquals(newLink, nextLink())
+                } finally {
+                    collector.cancelAndJoin()
+                    events.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `linked open is scoped to active exact owner link and locator`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            val db = driver.database()
+            val handler = AndroidDatabaseHandler(db, driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                val workKey = "a".repeat(64)
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                val queries = db.miauboxd_chapter_outboxQueries
+                assertEquals(1L, queries.confirmedForLinkedOpen(OWNER, LINK).executeAsOne().manga_id)
+                assertTrue(queries.confirmedForLinkedOpen("other", LINK).executeAsList().isEmpty())
+                assertTrue(queries.confirmedForLinkedOpen(OWNER, "other").executeAsList().isEmpty())
+                assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
+                assertTrue(queries.confirmedForLinkedOpen(OWNER, LINK).executeAsList().isEmpty())
+                val next = "33333333-3333-4333-8333-333333333333"
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, next))
+                assertEquals(2L, queries.confirmedForLinkedOpen(OWNER, next).executeAsOne().consent_epoch)
+                driver.exec("UPDATE mangas SET url = '/changed' WHERE _id = 1")
+                assertTrue(queries.confirmedForLinkedOpen(OWNER, next).executeAsList().isEmpty())
+                driver.exec("DELETE FROM mangas WHERE _id = 1")
+                assertTrue(queries.confirmedForLinkedOpen(OWNER, next).executeAsList().isEmpty())
             }
         }
     }
