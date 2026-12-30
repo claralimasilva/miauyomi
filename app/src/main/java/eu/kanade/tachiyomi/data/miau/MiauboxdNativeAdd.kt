@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.miau
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -170,14 +171,17 @@ internal object MiauboxdNativeAddWire {
                     val expiration = item.str("expires_at") ?: return MiauboxdNativePrepared.Unavailable
                     val expires = runCatching { Instant.parse(expiration) }.getOrNull()
                         ?: return MiauboxdNativePrepared.Unavailable
-                    MiauboxdNativeCandidate(
-                        receipt,
-                        title,
-                        safeText(item.str("author"), 160),
-                        safeText(item.str("edition"), 80),
-                        existing,
-                        expires,
-                    )
+                    val author = if (item["author"] == null || item["author"] == JsonNull) {
+                        null
+                    } else {
+                        safeText(item.str("author"), 160) ?: return MiauboxdNativePrepared.Unavailable
+                    }
+                    val edition = if (item["edition"] == null || item["edition"] == JsonNull) {
+                        null
+                    } else {
+                        safeText(item.str("edition"), 80) ?: return MiauboxdNativePrepared.Unavailable
+                    }
+                    MiauboxdNativeCandidate(receipt, title, author, edition, existing, expires)
                 }
                 if (decoded.map { it.receipt }.distinct().size != decoded.size) return MiauboxdNativePrepared.Unavailable
                 MiauboxdNativePrepared.Choices(decoded)

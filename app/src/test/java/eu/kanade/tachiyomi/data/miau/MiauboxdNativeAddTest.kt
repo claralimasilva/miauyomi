@@ -90,6 +90,33 @@ class MiauboxdNativeAddTest {
     }
 
     @Test
+    fun `prepare allows missing or null optional descriptions but refuses malformed present values`() {
+        val row = """{"receipt":"$receipt","title":"Title","existing":true,"expires_at":"2027-01-01T12:00:00Z"}"""
+        fun prepare(extra: String): MiauboxdNativePrepared {
+            val candidateRow = row.dropLast(1) + extra + "}"
+            return MiauboxdNativeAddWire.prepared(
+                200,
+                """{"state":"ready","candidates":[$candidateRow]}""",
+            )
+        }
+        val valid = MiauboxdNativePrepared.Choices(
+            listOf(candidate.copy(title = "Title", existing = true)),
+        )
+        prepare("") shouldBe valid
+        prepare(",\"author\":null,\"edition\":null") shouldBe valid
+        prepare(",\"author\":42") shouldBe MiauboxdNativePrepared.Unavailable
+        prepare(",\"edition\":{}") shouldBe MiauboxdNativePrepared.Unavailable
+        prepare(",\"edition\":\"<script>\"") shouldBe MiauboxdNativePrepared.Unavailable
+        prepare(",\"author\":\"${"x".repeat(161)}\"") shouldBe MiauboxdNativePrepared.Unavailable
+        prepare(",\"edition\":\"${"x".repeat(81)}\"") shouldBe MiauboxdNativePrepared.Unavailable
+        prepare(",\"author\":\"\"") shouldBe MiauboxdNativePrepared.Unavailable
+        prepare(",\"author\":\"Author\",\"edition\":\"Publisher · PT · 2026\"") shouldBe
+            MiauboxdNativePrepared.Choices(
+                listOf(candidate.copy(title = "Title", author = "Author", edition = "Publisher · PT · 2026", existing = true)),
+            )
+    }
+
+    @Test
     fun `prepare alone never commits and exact selection plus explicit retry reuses request and receipt`(): Unit = runBlocking {
         val fake = Fixture()
         val coordinator = MiauboxdNativeAddCoordinator(fake) { true }
