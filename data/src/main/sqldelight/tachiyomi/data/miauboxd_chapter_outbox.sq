@@ -243,6 +243,19 @@ WHERE manga_id = :mangaId
 ORDER BY source_order ASC, _id ASC
 LIMIT 50000;
 
+-- Resolve exactly one already-confirmed work; never return a locator to another app.
+confirmedForLinkedOpen:
+SELECT link.manga_id, link.edition_key, link.consent_epoch
+FROM miauboxd_confirmed_link AS link
+JOIN mangas AS manga ON manga._id = link.manga_id AND manga.source = link.source_id AND manga.url = link.work_locator
+WHERE link.owner_id = :ownerId AND link.link_id = :linkId
+  AND manga.favorite = 1 AND link.revoked = 0
+  AND NOT EXISTS (
+      SELECT 1 FROM miauboxd_link_retire AS retired
+      WHERE retired.owner_id = link.owner_id AND retired.link_id = link.link_id
+  )
+LIMIT 2;
+
 -- Read-only presentation of the exact active link. No catalog or event mutation.
 catalogStateForLink:
 SELECT state FROM miauboxd_catalog_sync

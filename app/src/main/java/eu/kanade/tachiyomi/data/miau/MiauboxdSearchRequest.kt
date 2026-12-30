@@ -11,13 +11,16 @@ internal sealed interface MiauboxdSearchRequest : Serializable {
 
     data class Title(override val value: String) : MiauboxdSearchRequest
 
+    /** One-use local capability from the signed presence provider, never a work ID. */
+    data class OpenLink(override val value: String) : MiauboxdSearchRequest
+
     data class CatalogId(override val value: String, val trackerId: Long, val remoteId: Long) : MiauboxdSearchRequest
 
     companion object {
         const val ACTION = "app.clarals.mangaswipe.action.SEARCH_FROM_MIAUBOXD"
         private const val MAX_URI_LENGTH = 2_048
         private const val MAX_TITLE_LENGTH = 200
-        private val queryPattern = Regex("(title|id)=([A-Za-z0-9_.!~*'()-]|%[0-9a-fA-F]{2})+")
+        private val queryPattern = Regex("(title|id|open)=([A-Za-z0-9_.!~*'()-]|%[0-9a-fA-F]{2})+")
         private val catalogIdPattern = Regex("(anilist|mal|kitsu):manga:([1-9][0-9]{0,8})")
         private val invalidTitleCharacters = Regex("[\\p{Cc}\\p{Zl}\\p{Zp}\\uFFFD]")
 
@@ -39,6 +42,7 @@ internal sealed interface MiauboxdSearchRequest : Serializable {
             return when (parameter) {
                 "title" -> title(value)
                 "id" -> catalogId(value)
+                "open" -> value.takeIf(::canonicalMiauboxdUuid)?.let(::OpenLink)
                 else -> null
             }
         }
@@ -119,11 +123,14 @@ internal class MiauboxdSearchInbox {
     fun savedRequest(): Pair<String, String>? = when (val request = pending) {
         is MiauboxdSearchRequest.Title -> "title" to request.value
         is MiauboxdSearchRequest.CatalogId -> "id" to request.value
-        null -> null
+        is MiauboxdSearchRequest.OpenLink, null -> null
     }
 
     fun consume(): MiauboxdSearchRequest? = pending.also { pending = null }
 }
+
+internal fun canonicalMiauboxdUuid(value: String): Boolean =
+    Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matches(value)
 
 internal const val MIAUBOXD_SEARCH_RESULT_LIMIT = 50
 

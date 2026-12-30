@@ -116,6 +116,34 @@ class MiauboxdChapterOutboxTest {
     }
 
     @Test
+    fun `linked open is scoped to active exact owner link and locator`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            val db = driver.database()
+            val handler = AndroidDatabaseHandler(db, driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                val workKey = "a".repeat(64)
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                val queries = db.miauboxd_chapter_outboxQueries
+                assertEquals(1L, queries.confirmedForLinkedOpen(OWNER, LINK).executeAsOne().manga_id)
+                assertTrue(queries.confirmedForLinkedOpen("other", LINK).executeAsList().isEmpty())
+                assertTrue(queries.confirmedForLinkedOpen(OWNER, "other").executeAsList().isEmpty())
+                assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
+                assertTrue(queries.confirmedForLinkedOpen(OWNER, LINK).executeAsList().isEmpty())
+                val next = "33333333-3333-4333-8333-333333333333"
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, next))
+                assertEquals(2L, queries.confirmedForLinkedOpen(OWNER, next).executeAsOne().consent_epoch)
+                driver.exec("UPDATE mangas SET url = '/changed' WHERE _id = 1")
+                assertTrue(queries.confirmedForLinkedOpen(OWNER, next).executeAsList().isEmpty())
+                driver.exec("DELETE FROM mangas WHERE _id = 1")
+                assertTrue(queries.confirmedForLinkedOpen(OWNER, next).executeAsList().isEmpty())
+            }
+        }
+    }
+
+    @Test
     fun `catalog snapshot preserves original order, fractions, extras, omits URLs and fences new events`() {
         open(create = true).use { driver ->
             driver.seed()
