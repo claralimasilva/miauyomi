@@ -51,4 +51,32 @@ class MiauboxdPublicCatalogTest {
         val m = MiauboxdPublicCatalogCodec.parse("Tenrai", """{"data":[{"mal_id":9,"type":"Manhwa","title":"Teste"}]}""")
         m.single().id shouldBe "mal:manga:9"
     }
+
+    @Test
+    fun `private failure renders pending public fallback before launched effect then shows results without private error`() {
+        val query = "Baby Dragon to the Duke’s Rescue"
+        val privateFailure = MiauboxdSearchState.Failed
+        miauboxdPublicFallbackKey(privateFailure, query, 0, true) shouldBe null
+        val key = requireNotNull(miauboxdPublicFallbackKey(privateFailure, query, 0, false))
+        miauboxdPublicFallbackView(key, null) shouldBe MiauboxdPublicFallbackView.Pending
+        val item = MiauboxdPublicCandidate("anilist:manga:42", query, null, "AniList")
+        val successful = MiauboxdPublicFallbackSnapshot(key, listOf(item))
+        miauboxdPublicFallbackView(key, successful) shouldBe MiauboxdPublicFallbackView.Found(listOf(item))
+        miauboxdPublicFallbackView(key, MiauboxdPublicFallbackSnapshot(key, emptyList())) shouldBe MiauboxdPublicFallbackView.Empty
+        miauboxdPublicFallbackView(key, MiauboxdPublicFallbackSnapshot(key, null)) shouldBe MiauboxdPublicFallbackView.Failed
+    }
+
+    @Test
+    fun `late public results and repeated or edited queries never satisfy the next search generation`() {
+        val query = "Synthetic comic"
+        val old = requireNotNull(miauboxdPublicFallbackKey(MiauboxdSearchState.Empty, query, 1, false))
+        val stale = MiauboxdPublicFallbackSnapshot(old, listOf(MiauboxdPublicCandidate("mal:manga:42", query, null, "Tenrai")))
+        val repeated = requireNotNull(miauboxdPublicFallbackKey(MiauboxdSearchState.Empty, query, 2, false))
+        val edited = requireNotNull(miauboxdPublicFallbackKey(MiauboxdSearchState.Empty, "Another comic", 3, false))
+        miauboxdPublicFallbackView(repeated, stale) shouldBe MiauboxdPublicFallbackView.Pending
+        miauboxdPublicFallbackView(edited, stale) shouldBe MiauboxdPublicFallbackView.Pending
+        miauboxdPublicFallbackView(null, stale) shouldBe MiauboxdPublicFallbackView.Hidden
+        miauboxdPublicFallbackKey(MiauboxdSearchState.Empty, "mal:manga:42", 4, false) shouldBe null
+        miauboxdPublicFallbackKey(MiauboxdSearchState.Ready, query, 4, false) shouldBe null
+    }
 }

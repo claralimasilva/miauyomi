@@ -265,6 +265,12 @@
     <string name="miauboxd_remote_search_fallback">Buscar ou criar no Miauboxd</string>
     <string name="miauboxd_remote_link_confirmed">Vínculo Miauboxd confirmado</string>
     <string name="miauboxd_remote_chapters_received">Capítulos enviados pelo Miauyomi</string>
+    <string name="miauboxd_local_reading_status">Lendo neste aparelho</string>
+    <string name="miauboxd_local_chapter_description">Último capítulo lido neste aparelho: %1$s</string>
+    <string name="miauboxd_monitor_sync_pending">Sincronização pendente</string>
+    <string name="miauboxd_monitor_sync_unavailable">Miauboxd indisponível · progresso local</string>
+    <string name="miauboxd_monitor_sync_unverified">Progresso local · sincronização não verificada</string>
+    <string name="miauboxd_monitor_progress_local">Progresso local</string>
     <string name="miauboxd_monitor_stop">Parar monitoramento</string>
     <string name="miauboxd_monitor_stop_help">Interrompe o envio de capítulos neste dispositivo. O histórico e os eventos pendentes são preservados. Isso não revoga o consentimento no Miauboxd.</string>
     <string name="miauboxd_monitor_relink_unavailable">Esta obra já tem um vínculo registrado; ainda não é possível vinculá-la novamente.</string>
@@ -284,7 +290,7 @@
     <string name="miauboxd_native_account_consent">Permitir a integração do Miauyomi com sua Conta Miau. Somente as obras que você confirmar individualmente serão sincronizadas.</string>
     <string name="miauboxd_native_refine">Há muitas edições correspondentes. Informe a edição exata para refinar a seleção.</string>
     <string name="miauboxd_native_refine_action">Refinar</string>
-    <string name="miauboxd_native_unavailable">Não foi possível preparar esta obra. Sua biblioteca não foi alterada. Feche e tente outra busca ou obra personalizada.</string>
+    <string name="miauboxd_native_unavailable">O Miauboxd não conseguiu validar a preparação (MIAU-PREP). Sua biblioteca não foi alterada. Volte à busca para tentar outro resultado.</string>
     <string name="miauboxd_native_work_consent">Confirme a obra escolhida para criar ou reutilizar seu registro e sincronizar seus capítulos com o Miauboxd. Capítulos já lidos serão importados sem inventar datas.</string>
     <string name="miauboxd_native_existing">Obra existente</string>
     <string name="miauboxd_native_new">Nova obra</string>
@@ -292,4 +298,25 @@
     <string name="miauboxd_native_commit_unknown">O vínculo não pôde ser confirmado. Sua leitura local foi preservada. Tente novamente se o botão estiver disponível ou feche e pesquise de novo.</string>
     <string name="miauboxd_native_allow">Permitir</string>
     <string name="miauboxd_native_draft_notice">Confira os dados que serão enviados para preparar o cadastro. O registro só será criado ao confirmar o rastreamento.</string>
+    <string name="miauboxd_public_empty_private_unavailable">Nenhuma correspondência no catálogo público. A consulta à biblioteca não foi concluída. Tente outra busca ou crie uma obra personalizada.</string>
+    <string name="miauboxd_native_verify_exact_id">Toque em Rastrear para verificar o ID selecionado no catálogo.</string>
+    <string name="miauboxd_native_catalog_unavailable">O serviço que verifica o catálogo está temporariamente indisponível (MIAU-CAT). Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_catalog_timeout">A verificação do catálogo demorou demais. Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_catalog_rejected">O catálogo não conseguiu verificar esta obra ou retornou uma resposta inválida. Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_catalog_quota">O catálogo limitou temporariamente as consultas. Aguarde antes de tentar novamente.</string>
+    <string name="miauboxd_native_catalog_auth">O catálogo não conseguiu validar sua sessão da Conta Miau. Confira a conexão e a conta.</string>
+    <string name="miauboxd_native_catalog_network">Não foi possível conectar ao serviço que verifica o catálogo. Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_prepare_unavailable">O Miauboxd não conseguiu preparar o vínculo (MIAU-PREP). Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_prepare_timeout">A preparação do vínculo demorou demais. Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_prepare_auth">Não foi possível validar a sessão da Conta Miau. Confira a conta.</string>
+    <string name="miauboxd_native_prepare_quota">O monitorador limitou temporariamente as preparações. Aguarde antes de tentar novamente.</string>
+    <string name="miauboxd_native_prepare_conflict">O estado da obra ou da conta mudou. Pesquise novamente antes de confirmar.</string>
+    <string name="miauboxd_native_prepare_rejected">O Miauboxd recusou esta preparação. Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_prepare_network">Não foi possível conectar ao Miauboxd para preparar o vínculo. Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_retry_or_search">Volte à busca para escolher outro resultado ou criar uma obra personalizada.</string>
+    <string name="miauboxd_native_retry">Tentar novamente</string>
+    <string name="miauboxd_native_back_to_search">Voltar à busca</string>
+    <string name="miauboxd_native_verifying">Verificando o catálogo e preparando o vínculo…</string>
+    <string name="miauboxd_native_preparing">Preparando a obra…</string>
+    <string name="miauboxd_native_confirming">Confirmando rastreamento…</string>
 </resources>

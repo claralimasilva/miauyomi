@@ -8,6 +8,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.time.Instant
 import java.util.UUID
 
@@ -26,6 +28,57 @@ class MiauboxdNativeAddTest {
         false,
         Instant.parse("2027-01-01T12:00:00Z"),
     )
+
+    @Test
+    fun `verifier failures expose only a fixed category and a bounded explicit retry`() {
+        MiauboxdNativeAddWire.verification(503, """{"error":"synthetic private string"}""", publicSelection) shouldBe
+            MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_UNAVAILABLE)
+        MiauboxdNativeAddWire.verification(429, "", publicSelection) shouldBe
+            MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_QUOTA)
+        MiauboxdNativeAddWire.verification(403, "", publicSelection) shouldBe
+            MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_AUTH)
+        MiauboxdNativeAddWire.verification(200, """{"provider":"mal","id":"42","title":"Synthetic"}""", publicSelection) shouldBe
+            MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_REJECTED)
+        MiauboxdNativeAddWire.verificationException(SocketTimeoutException("synthetic private string")) shouldBe
+            MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_TIMEOUT)
+        MiauboxdNativeAddWire.verificationException(IOException("synthetic private string")) shouldBe
+            MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_NETWORK)
+        MiauboxdNativeFailure.CATALOG_UNAVAILABLE.retryable shouldBe true
+        MiauboxdNativeFailure.CATALOG_TIMEOUT.retryable shouldBe true
+        MiauboxdNativeFailure.CATALOG_QUOTA.retryable shouldBe false
+        MiauboxdNativeFailure.CATALOG_AUTH.retryable shouldBe false
+        MiauboxdMonitorRpc.readTimeoutFor("native_catalog_verify") shouldBe 45_000
+        MiauboxdMonitorRpc.readTimeoutFor(MiauboxdNativeAddWire.PREPARE) shouldBe 10_000
+        MiauboxdMonitorRpc.readTimeoutFor(MiauboxdNativeAddWire.COMMIT) shouldBe 10_000
+        MiauboxdMonitorRpc.readTimeoutFor(MiauboxdReceiptWire.MATCH_RPC) shouldBe 10_000
+    }
+
+    @Test
+    fun `prepare state retains a separate coarse failure without trusting error payloads`() {
+        MiauboxdNativeAddWire.prepareFailure(200) shouldBe null
+        MiauboxdNativeAddWire.prepareFailure(503) shouldBe
+            MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_UNAVAILABLE)
+        MiauboxdNativeAddWire.prepareFailure(409) shouldBe
+            MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_CONFLICT)
+        MiauboxdNativeAddWire.prepareFailure(429) shouldBe
+            MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_QUOTA)
+        MiauboxdNativeFailure.PREPARE_CONFLICT.retryable shouldBe false
+    }
+
+    @Test
+    fun `verifier failure never commits and explicit retry requires a fresh preparation`(): Unit = runBlocking {
+        val fake = Fixture()
+        fake.next = MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.CATALOG_UNAVAILABLE)
+        val coordinator = MiauboxdNativeAddCoordinator(fake) { true }
+        coordinator.prepare(publicSelection, false, false) shouldBe fake.next
+        coordinator.commit(candidate) shouldBe MiauboxdNativeCommitted.Unavailable
+        fake.commits.size shouldBe 0
+        fake.next = MiauboxdNativePrepared.Choices(listOf(candidate))
+        coordinator.prepare(publicSelection, false, false) shouldBe fake.next
+        fake.commits.size shouldBe 0
+        coordinator.commit(candidate) shouldBe MiauboxdNativeCommitted.Retryable
+        fake.commits.size shouldBe 1
+    }
 
     @Test
     fun `public verify and prepare use only exact provider id and qualified edition`() {

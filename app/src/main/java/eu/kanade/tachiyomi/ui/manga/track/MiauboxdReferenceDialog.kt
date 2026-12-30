@@ -42,10 +42,13 @@ import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorJob
 import eu.kanade.tachiyomi.data.miau.MiauboxdMonitorRpc
 import eu.kanade.tachiyomi.data.miau.MiauboxdReceiptWire
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.chapter.MiauboxdLocalProgress
 import tachiyomi.data.chapter.MiauboxdMonitorStore
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
@@ -313,8 +316,9 @@ internal fun rememberMiauboxdLocalSelection(
 ): MiauboxdLocalSelection? {
     val context = LocalContext.current
     val account = remember(context) { MiauAccount.get(context) }
+    val epoch by account.miauboxdSessionChanges.collectAsState()
     val revision by account.miauboxdReferenceChanges.collectAsState()
-    return key(account, sourceId, sourceUrl, enabled, revision) {
+    return key(account, sourceId, sourceUrl, enabled, epoch, revision) {
         val result by produceState<MiauboxdLocalSelection?>(null) {
             if (enabled && sourceUrl.isNotBlank()) {
                 value = try {
@@ -362,55 +366,134 @@ internal fun rememberMiauboxdSearchAvailable(
     }
 }
 
-/** Fresh read of only this already-confirmed link. A local hint is never a remote link. */
+/** Read-only state for a confirmed link. Local read evidence is not a remote receipt. */
+internal data class MiauboxdMonitorPresentation(
+    val remote: MiauboxdLinkProjection?,
+    val localProgress: MiauboxdLocalProgress,
+    val refreshing: Boolean = false,
+)
+
+/** Fresh read of only this already-confirmed link and its current local progress. */
 @Composable
-internal fun rememberMiauboxdRemoteProjection(
+internal fun rememberMiauboxdMonitorPresentation(
     mangaId: Long,
     sourceId: Long,
     sourceUrl: String,
     enabled: Boolean,
-): MiauboxdLinkProjection? {
+): MiauboxdMonitorPresentation? {
     val context = LocalContext.current
     val account = remember(context) { MiauAccount.get(context) }
     val epoch by account.miauboxdSessionChanges.collectAsState()
+    val revision by account.miauboxdReferenceChanges.collectAsState()
     val change by MiauboxdMonitorJob.projectionChanges.collectAsState()
-    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, change) {
-        val projection by produceState<MiauboxdLinkProjection?>(null) {
-            if (enabled && MiauboxdMonitorGate.enabled) {
+    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, revision, change) {
+        val presentation by produceState<MiauboxdMonitorPresentation?>(null) {
+            val capturedEpoch = epoch
+            val capturedRevision = revision
+            val capturedChange = change
+
+            suspend fun publish(next: MiauboxdMonitorPresentation?): Boolean {
+                currentCoroutineContext().ensureActive()
+                if (account.miauboxdSessionChanges.value == capturedEpoch &&
+                    account.miauboxdReferenceChanges.value == capturedRevision &&
+                    MiauboxdMonitorJob.projectionChanges.value == capturedChange
+                ) {
+                    value = next
+                    return true
+                }
+                return false
+            }
+
+            if (enabled && MiauboxdMonitorGate.enabled && sourceUrl.isNotBlank()) {
                 try {
                     val local = account.readMiauboxdReference(sourceId, sourceUrl)
-                    if (local != null) {
+                    if (local != null && local.sessionEpoch == capturedEpoch) {
                         val store = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
                         val link = store.link(mangaId, local.ownerId, sourceId, sourceUrl)
                         if (link != null) {
-                            val session = account.session()
-                            if (session != null && session.ownerId == local.ownerId && session.localGeneration == epoch) {
-                                value = account.withCurrentRestoreSession(session) {
+                            // Keep confirmed local progress available even while the
+                            // token refresh or the remote projection is unavailable.
+                            val localPresentation = account.withCurrentMonitorSelection(local, sourceId, sourceUrl) {
+                                val localProgress = store.localProgress(
+                                    mangaId,
+                                    local.ownerId,
+                                    sourceId,
+                                    sourceUrl,
+                                    link,
+                                ) ?: return@withCurrentMonitorSelection null
+                                MiauboxdMonitorPresentation(null, localProgress, refreshing = true)
+                            }
+                            val current = publish(localPresentation)
+                            if (current && localPresentation != null) {
+                                val session = optionalMiauboxdSession { account.session() }
+                                val refreshedPresentation = account.withCurrentMonitorSelection(local, sourceId, sourceUrl) {
                                     if (store.link(mangaId, local.ownerId, sourceId, sourceUrl) != link) {
-                                        null
-                                    } else {
-                                        val reply = MiauboxdMonitorRpc.post(
-                                            session,
-                                            MiauboxdReceiptWire.READ_RPC,
-                                            MiauboxdReceiptWire.readBody(UUID.fromString(link)),
-                                        )
-                                        MiauboxdReceiptWire.decodeProjection(reply.status, reply.body)
+                                        return@withCurrentMonitorSelection null
                                     }
+                                    val remote = if (session != null &&
+                                        session.ownerId == local.ownerId &&
+                                        session.localGeneration == capturedEpoch
+                                    ) {
+                                        try {
+                                            val reply = MiauboxdMonitorRpc.post(
+                                                session,
+                                                MiauboxdReceiptWire.READ_RPC,
+                                                MiauboxdReceiptWire.readBody(UUID.fromString(link)),
+                                            )
+                                            MiauboxdReceiptWire.decodeProjection(reply.status, reply.body)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                    // Re-read after the optional network request. A
+                                    // retired/replaced link cannot publish old progress.
+                                    val localProgress = store.localProgress(
+                                        mangaId,
+                                        local.ownerId,
+                                        sourceId,
+                                        sourceUrl,
+                                        link,
+                                    ) ?: return@withCurrentMonitorSelection null
+                                    MiauboxdMonitorPresentation(remote, localProgress)
                                 }
-                                if (value != null) runCatching { MiauboxdMonitorJob.schedule(context) }
+                                if (publish(refreshedPresentation) && refreshedPresentation?.remote != null) {
+                                    runCatching { MiauboxdMonitorJob.schedule(context) }
+                                }
                             }
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    value = null
+                    publish(null)
                 }
             }
         }
-        projection
+        presentation
     }
 }
+
+/** Session refresh is optional for an already-verified local monitor identity. */
+internal suspend fun <T> optionalMiauboxdSession(refresh: suspend () -> T?): T? = try {
+    refresh()
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    null
+}
+
+/** Preserve the projection-only API for callers that don't show local progress. */
+@Composable
+internal fun rememberMiauboxdRemoteProjection(
+    mangaId: Long,
+    sourceId: Long,
+    sourceUrl: String,
+    enabled: Boolean,
+): MiauboxdLinkProjection? = rememberMiauboxdMonitorPresentation(mangaId, sourceId, sourceUrl, enabled)?.remote
 
 /** A locally verified saved Conta Miau identity, not a remote Miauboxd login. */
 @Composable

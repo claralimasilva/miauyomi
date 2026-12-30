@@ -20,6 +20,8 @@ import tachiyomi.data.chapter.MiauboxdChapterEvent
 import tachiyomi.data.chapter.MiauboxdLinkRetire
 import tachiyomi.data.chapter.MiauboxdMonitorStore
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.time.Instant
 import java.util.UUID
@@ -179,10 +181,24 @@ internal object MiauboxdMonitorRpc {
         return postPath(session, "/rest/v1/rpc/$name", name, payload)
     }
 
-    suspend fun verifyCatalog(session: MiauSession, selection: MiauboxdNativeSelection.Catalog): Boolean {
-        val reply = postPath(session, "/functions/v1/miau-catalog", "native_catalog_verify", MiauboxdNativeAddWire.verifyBody(selection))
-        return MiauboxdNativeAddWire.verified(reply.status, reply.body, selection)
+    suspend fun verifyCatalog(
+        session: MiauSession,
+        selection: MiauboxdNativeSelection.Catalog,
+    ): MiauboxdCatalogVerification = try {
+        val reply = postPath(
+            session,
+            "/functions/v1/miau-catalog",
+            "native_catalog_verify",
+            MiauboxdNativeAddWire.verifyBody(selection),
+        )
+        MiauboxdNativeAddWire.verification(reply.status, reply.body, selection)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (error: Exception) {
+        MiauboxdNativeAddWire.verificationException(error)
     }
+
+    internal fun readTimeoutFor(name: String): Int = if (name == "native_catalog_verify") 45_000 else 10_000
 
     private suspend fun postPath(session: MiauSession, path: String, name: String, payload: JsonObject): MiauboxdRpcReply =
         withContext(Dispatchers.IO) {
@@ -194,7 +210,10 @@ internal object MiauboxdMonitorRpc {
                 conn.instanceFollowRedirects = false
                 conn.requestMethod = "POST"
                 conn.connectTimeout = 8000
-                conn.readTimeout = 10000
+                // The verifier includes authenticated gateway checks, cache work
+                // and a bounded 12 s provider request. Only this route gets a
+                // longer bounded read; the receipt/catalog/commit RPCs keep 10 s.
+                conn.readTimeout = readTimeoutFor(name)
                 conn.doOutput = true
                 conn.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
                 conn.setRequestProperty("apikey", session.publishableKey)
@@ -328,17 +347,32 @@ internal class AuthenticatedMiauboxdNativeAddTransport(
     ): MiauboxdNativePrepared {
         preparedSession = null
         preparedRequest = null
-        val session = session() ?: return MiauboxdNativePrepared.Unavailable
+        if (!MiauboxdMonitorGate.enabled) return MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_UNAVAILABLE)
+        val session = session() ?: return MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_AUTH)
         return account.withConfirmedMonitorScope(session, scope, sourceId, sourceUrl) {
-            if (selection is MiauboxdNativeSelection.Catalog && !MiauboxdMonitorRpc.verifyCatalog(session, selection)) {
-                return@withConfirmedMonitorScope MiauboxdNativePrepared.Unavailable
+            if (selection is MiauboxdNativeSelection.Catalog) {
+                val verification = MiauboxdMonitorRpc.verifyCatalog(session, selection)
+                if (verification is MiauboxdCatalogVerification.Failed) {
+                    return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(verification.reason)
+                }
             }
-            val reply = MiauboxdMonitorRpc.post(
-                session,
-                MiauboxdNativeAddWire.PREPARE,
-                MiauboxdNativeAddWire.prepareBody(scope.workKey, requestId, selection, distinct, accountConsent),
-            )
-            val result = MiauboxdNativeAddWire.prepared(reply.status, reply.body)
+            val reply = try {
+                MiauboxdMonitorRpc.post(
+                    session,
+                    MiauboxdNativeAddWire.PREPARE,
+                    MiauboxdNativeAddWire.prepareBody(scope.workKey, requestId, selection, distinct, accountConsent),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SocketTimeoutException) {
+                return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_TIMEOUT)
+            } catch (_: IOException) {
+                return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_NETWORK)
+            } catch (_: Exception) {
+                return@withConfirmedMonitorScope MiauboxdNativePrepared.Failed(MiauboxdNativeFailure.PREPARE_REJECTED)
+            }
+            val result = MiauboxdNativeAddWire.prepareFailure(reply.status)
+                ?: MiauboxdNativeAddWire.prepared(reply.status, reply.body)
             if (result is MiauboxdNativePrepared.Choices) {
                 preparedSession = session
                 preparedRequest = requestId

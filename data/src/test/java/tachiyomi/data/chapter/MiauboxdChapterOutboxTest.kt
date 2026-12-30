@@ -182,6 +182,93 @@ class MiauboxdChapterOutboxTest {
     }
 
     @Test
+    fun `local monitor progress reads only exact link and not post-link receipt count`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            driver.exec("UPDATE chapters SET read = 1 WHERE _id IN (2, 3, 4)")
+            driver.exec("UPDATE chapters SET chapter_number = -1, name = 'Capítulo 999' WHERE _id = 3")
+            driver.exec("UPDATE chapters SET chapter_number = 1000 WHERE _id = 4")
+            val handler = AndroidDatabaseHandler(driver.database(), driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                val key = "e".repeat(64)
+                assertTrue(store.bind(1, 8, "/work", OWNER, key, LINK))
+                assertEquals(
+                    MiauboxdLocalProgress(12.5, true, "pending", false),
+                    store.localProgress(1, OWNER, 8, "/work", LINK),
+                )
+                assertNull(store.localProgress(1, "other", 8, "/work", LINK))
+                assertNull(store.localProgress(1, OWNER, 9, "/work", LINK))
+                assertNull(store.localProgress(1, OWNER, 8, "/other", LINK))
+                assertNull(store.localProgress(1, OWNER, 8, "/work", "stale-link"))
+                assertNull(store.localProgress(2, OWNER, 9, "/work", LINK))
+                assertNull(store.next(OWNER))
+                val catalog = checkNotNull(store.nextCatalog(OWNER))
+                assertEquals(3L, catalog.totalChapters)
+                store.markCatalogBegun(catalog)
+                store.acknowledgeCatalogPage(checkNotNull(store.nextCatalogPage(catalog)))
+                store.markCatalogDone(catalog)
+                // Staging pages were removed, yet the known local chapter remains
+                // 12.5 even though no new chapter receipt has ever been queued.
+                assertNull(store.nextCatalogPage(catalog))
+                assertNull(store.next(OWNER))
+                assertEquals(
+                    MiauboxdLocalProgress(12.5, true, "done", false),
+                    store.localProgress(1, OWNER, 8, "/work", LINK),
+                )
+                val chapters = ChapterRepositoryImpl(handler, { block -> block(OWNER) }, {})
+                chapters.update(ChapterUpdate(1, read = true, userCompletedChapter = true))
+                assertEquals(
+                    MiauboxdLocalProgress(12.5, true, "done", true),
+                    store.localProgress(1, OWNER, 8, "/work", LINK),
+                )
+                store.acknowledge(checkNotNull(store.next(OWNER)))
+                assertEquals(
+                    MiauboxdLocalProgress(12.5, true, "done", false),
+                    store.localProgress(1, OWNER, 8, "/work", LINK),
+                )
+                assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
+                assertNull(store.localProgress(1, OWNER, 8, "/work", LINK))
+                val rebound = "33333333-3333-4333-8333-333333333333"
+                assertTrue(store.bind(1, 8, "/work", OWNER, key, rebound))
+                assertNull(store.localProgress(1, OWNER, 8, "/work", LINK))
+                assertEquals(
+                    MiauboxdLocalProgress(12.5, true, "pending", false),
+                    store.localProgress(1, OWNER, 8, "/work", rebound),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `read-only progress preserves unknown number and duplicate chapter variants`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            driver.exec("UPDATE chapters SET read = 1, chapter_number = -1, name = 'Capítulo 999' WHERE _id = 1")
+            val handler = AndroidDatabaseHandler(driver.database(), driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                assertTrue(store.bind(1, 8, "/work", OWNER, "f".repeat(64), LINK))
+                assertEquals(
+                    MiauboxdLocalProgress(null, true, "pending", false),
+                    store.localProgress(1, OWNER, 8, "/work", LINK),
+                )
+                // Distinct source variants may carry the same recognized chapter
+                // number; they remain distinct catalog items, not extra progress.
+                driver.exec("UPDATE chapters SET read = 1, chapter_number = 45.5 WHERE _id IN (2, 3)")
+                assertEquals(
+                    MiauboxdLocalProgress(45.5, true, "pending", false),
+                    store.localProgress(1, OWNER, 8, "/work", LINK),
+                )
+                assertEquals(3L, checkNotNull(store.nextCatalog(OWNER)).totalChapters)
+                assertNull(store.next(OWNER))
+            }
+        }
+    }
+
+    @Test
     fun `delete, unfavorite and locator change enqueue retirement tombstones surviving manga removal`() {
         val mutations = listOf(
             "delete" to "DELETE FROM mangas WHERE _id = 1",

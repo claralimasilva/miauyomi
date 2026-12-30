@@ -10,6 +10,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.time.Instant
 import java.util.UUID
 
@@ -37,9 +39,33 @@ internal data class MiauboxdNativeCandidate(
 
 internal sealed interface MiauboxdNativePrepared {
     data class Choices(val candidates: List<MiauboxdNativeCandidate>) : MiauboxdNativePrepared
+    data class Failed(val reason: MiauboxdNativeFailure) : MiauboxdNativePrepared
     data object AccountConsentRequired : MiauboxdNativePrepared
     data object Refine : MiauboxdNativePrepared
     data object Unavailable : MiauboxdNativePrepared
+}
+
+/** Only coarse, locally allowlisted failure categories. No HTTP body, token,
+ * private record ID, title or provider payload enters a message or log. */
+internal enum class MiauboxdNativeFailure(val retryable: Boolean) {
+    CATALOG_UNAVAILABLE(true),
+    CATALOG_TIMEOUT(true),
+    CATALOG_REJECTED(false),
+    CATALOG_QUOTA(false),
+    CATALOG_AUTH(false),
+    CATALOG_NETWORK(true),
+    PREPARE_UNAVAILABLE(true),
+    PREPARE_TIMEOUT(true),
+    PREPARE_AUTH(false),
+    PREPARE_QUOTA(false),
+    PREPARE_CONFLICT(false),
+    PREPARE_REJECTED(false),
+    PREPARE_NETWORK(true),
+}
+
+internal sealed interface MiauboxdCatalogVerification {
+    data object Verified : MiauboxdCatalogVerification
+    data class Failed(val reason: MiauboxdNativeFailure) : MiauboxdCatalogVerification
 }
 
 internal sealed interface MiauboxdNativeCommitted {
@@ -88,6 +114,44 @@ internal object MiauboxdNativeAddWire {
         val result = parse(raw) ?: return false
         return result.str("provider") == selection.provider && result.str("id") == selection.id &&
             safeText(result.str("title"), 160) != null
+    }
+
+    fun verification(
+        status: Int,
+        raw: String,
+        selection: MiauboxdNativeSelection.Catalog,
+    ): MiauboxdCatalogVerification {
+        if (verified(status, raw, selection)) return MiauboxdCatalogVerification.Verified
+        val failure = when (status) {
+            401, 403 -> MiauboxdNativeFailure.CATALOG_AUTH
+            408 -> MiauboxdNativeFailure.CATALOG_TIMEOUT
+            429 -> MiauboxdNativeFailure.CATALOG_QUOTA
+            502 -> MiauboxdNativeFailure.CATALOG_REJECTED
+            in 500..599 -> MiauboxdNativeFailure.CATALOG_UNAVAILABLE
+            else -> MiauboxdNativeFailure.CATALOG_REJECTED
+        }
+        return MiauboxdCatalogVerification.Failed(failure)
+    }
+
+    fun verificationException(error: Exception): MiauboxdCatalogVerification.Failed =
+        when (error) {
+            is CancellationException -> throw error
+            is SocketTimeoutException -> MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_TIMEOUT)
+            is IOException -> MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_NETWORK)
+            else -> MiauboxdCatalogVerification.Failed(MiauboxdNativeFailure.CATALOG_REJECTED)
+        }
+
+    fun prepareFailure(status: Int): MiauboxdNativePrepared.Failed? {
+        if (status == 200) return null
+        val failure = when (status) {
+            401, 403 -> MiauboxdNativeFailure.PREPARE_AUTH
+            408 -> MiauboxdNativeFailure.PREPARE_TIMEOUT
+            409 -> MiauboxdNativeFailure.PREPARE_CONFLICT
+            429 -> MiauboxdNativeFailure.PREPARE_QUOTA
+            in 500..599 -> MiauboxdNativeFailure.PREPARE_UNAVAILABLE
+            else -> MiauboxdNativeFailure.PREPARE_REJECTED
+        }
+        return MiauboxdNativePrepared.Failed(failure)
     }
 
     fun prepareBody(
