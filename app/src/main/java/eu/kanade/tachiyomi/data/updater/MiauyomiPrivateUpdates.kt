@@ -26,13 +26,39 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal const val MIAUYOMI_RELEASES_URL = "https://github.com/claralimasilva/miauyomi-downloads/releases"
 
-private val officialRepos = listOf("claralimasilva/miauyomi", "claralimasilva/miauyomi-downloads")
+private val officialRepos = listOf("claralimasilva/miauyomi-downloads", "claralimasilva/miauyomi")
+private val officialAbis = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 private val officialTag = Regex("v(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})")
 private const val MAX_METADATA_BYTES = 256 * 1024
 
-internal fun miauyomiPublicAssetUrl(repo: String, tag: String): String {
+internal fun miauyomiPublicAssetUrl(repo: String, tag: String, name: String = "Miauyomi-$tag.apk"): String {
     require(repo in officialRepos && officialTag.matches(tag))
-    return "https://github.com/$repo/releases/download/miauyomi-$tag/Miauyomi-$tag.apk"
+    require(name == "Miauyomi-$tag.apk" || officialAbis.any { name == "Miauyomi-$it-$tag.apk" })
+    return "https://github.com/$repo/releases/download/miauyomi-$tag/$name"
+}
+
+internal fun miauyomiPreferredAssetName(tag: String, supportedAbis: List<String>, uploadedNames: List<String>): String {
+    require(officialTag.matches(tag))
+    val names = supportedAbis.filter { it in officialAbis }.distinct().map { "Miauyomi-$it-$tag.apk" } +
+        "Miauyomi-$tag.apk"
+    return names.firstOrNull { name ->
+        require(uploadedNames.count { it == name } <= 1)
+        name in uploadedNames
+    } ?: throw IllegalArgumentException("Official APK unavailable")
+}
+
+internal enum class MiauyomiMetadataStatus {
+    OK,
+    MISSING,
+    BLOCKED,
+    INVALID,
+}
+
+internal fun miauyomiMetadataStatus(code: Int): MiauyomiMetadataStatus = when (code) {
+    200 -> MiauyomiMetadataStatus.OK
+    401, 404 -> MiauyomiMetadataStatus.MISSING
+    403, 429 -> MiauyomiMetadataStatus.BLOCKED
+    else -> MiauyomiMetadataStatus.INVALID
 }
 
 internal fun miauyomiPublicMetadataRequest(repo: String, tag: String): Request {
@@ -56,27 +82,48 @@ internal class MiauyomiPrivateUpdates(
         val versionCode: Int,
         val repository: String,
         val releaseNotes: String? = null,
+        val name: String = "Miauyomi-$tag.apk",
     )
     class AccessRequired : Exception()
+    class MetadataBlocked : Exception()
+    class PackageRejected : Exception()
+    class SignerMismatch : Exception()
 
     suspend fun assetFor(candidate: MiauyomiVersionFeed.Release): Asset = withContext(Dispatchers.IO) {
         require(candidate.isNewerThan(BuildConfig.VERSION_CODE))
         val tag = candidate.tag
         val releaseTag = "miauyomi-$tag"
-        // Source first; an official APK-only mirror works while source remains private.
+        // The public APK-only mirror is the normal download channel. Try the
+        // other official repo at most once if it is absent or access-limited.
+        // Never fall back from malformed or inconsistent release metadata.
+        var blocked = false
         for (repo in officialRepos) {
             val asset = http.newCall(miauyomiPublicMetadataRequest(repo, tag)).execute().use { response ->
-                if (response.code in setOf(401, 404)) return@use null
-                check(response.isSuccessful)
+                when (miauyomiMetadataStatus(response.code)) {
+                    MiauyomiMetadataStatus.MISSING -> return@use null
+                    MiauyomiMetadataStatus.BLOCKED -> {
+                        blocked = true
+                        return@use null
+                    }
+                    MiauyomiMetadataStatus.INVALID -> error("Invalid official metadata response")
+                    MiauyomiMetadataStatus.OK -> Unit
+                }
                 val source = checkNotNull(response.body).source()
                 check(!source.request(MAX_METADATA_BYTES + 1L))
                 val release = JSONObject(source.readUtf8())
                 require(!release.getBoolean("draft") && !release.getBoolean("prerelease"))
                 require(release.getString("tag_name") == releaseTag)
                 val assets = release.getJSONArray("assets")
-                // Universal APK preserves the device ABI compatibility.
-                val official = (0 until assets.length()).map(assets::getJSONObject)
-                    .single { it.getString("name") == "Miauyomi-$tag.apk" && it.getString("state") == "uploaded" }
+                val uploaded = (0 until assets.length()).map(assets::getJSONObject)
+                    .filter { it.getString("state") == "uploaded" }
+                // Prefer a verified APK for an ABI declared by this device.
+                // Only the official universal APK is the fallback.
+                val name = miauyomiPreferredAssetName(
+                    tag,
+                    Build.SUPPORTED_ABIS.toList(),
+                    uploaded.map { it.getString("name") },
+                )
+                val official = uploaded.single { it.getString("name") == name }
                 val size = official.getLong("size")
                 val digest = official.getString("digest")
                 require(size in 1..MAX_APK_BYTES && digest.matches(Regex("sha256:[0-9a-f]{64}")))
@@ -88,10 +135,12 @@ internal class MiauyomiPrivateUpdates(
                     versionCode = candidate.versionCode,
                     repository = repo,
                     releaseNotes = MiauyomiChangelog.officialReleaseNotes(tag, release.optString("body")),
+                    name = name,
                 )
             }
             if (asset != null) return@withContext asset
         }
+        if (blocked) throw MetadataBlocked()
         throw AccessRequired()
     }
 
@@ -123,7 +172,7 @@ internal class MiauyomiPrivateUpdates(
                     withContext(Dispatchers.IO) {
                         val file = File.createTempFile("miauyomi-update-", ".apk", context.cacheDir)
                         temporary = file
-                        val request = Request.Builder().url(miauyomiPublicAssetUrl(asset.repository, asset.tag)).build()
+                        val request = Request.Builder().url(miauyomiPublicAssetUrl(asset.repository, asset.tag, asset.name)).build()
                         execute(request).use { response ->
                             if (response.isRedirect) {
                                 val url = checkNotNull(response.header("Location"))
@@ -188,11 +237,17 @@ internal class MiauyomiPrivateUpdates(
             PackageManager.GET_SIGNATURES
         }
         val current = manager.getPackageInfo(context.packageName, flags)
-        val update = checkNotNull(manager.getPackageArchiveInfo(file.path, flags))
-        require(update.packageName == current.packageName)
-        require(versionCode(update) == expectedVersionCode.toLong() && versionCode(update) > versionCode(current))
-        val signer = signingCertificate(current)
-        require(signer != null && signer == signingCertificate(update))
+        val update = manager.getPackageArchiveInfo(file.path, flags) ?: throw PackageRejected()
+        if (
+            update.packageName != current.packageName ||
+            versionCode(update) != expectedVersionCode.toLong() ||
+            versionCode(update) <= versionCode(current)
+        ) {
+            throw PackageRejected()
+        }
+        val signer = signingCertificate(current) ?: throw PackageRejected()
+        val updateSigner = signingCertificate(update) ?: throw PackageRejected()
+        if (signer != updateSigner) throw SignerMismatch()
     }
 
     @Suppress("DEPRECATION")

@@ -33,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.updater.MIAUYOMI_RELEASES_URL
 import eu.kanade.tachiyomi.data.updater.MiauyomiChangelog
 import eu.kanade.tachiyomi.data.updater.MiauyomiDownloadProgress
 import eu.kanade.tachiyomi.data.updater.MiauyomiPrivateUpdates
@@ -77,10 +78,22 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                 block(token)
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: MiauyomiPrivateUpdates.SignerMismatch) {
+                requireCurrent(token)
+                transferInterrupted = false
+                dialog = UpdateDialog.Message(R.string.miauyomi_update_signer_mismatch)
+            } catch (_: MiauyomiPrivateUpdates.PackageRejected) {
+                requireCurrent(token)
+                transferInterrupted = false
+                dialog = UpdateDialog.Message(R.string.miauyomi_update_package_rejected)
+            } catch (_: MiauyomiPrivateUpdates.MetadataBlocked) {
+                requireCurrent(token)
+                transferInterrupted = false
+                dialog = UpdateDialog.Message(R.string.miauyomi_update_metadata_blocked, officialDownloads = true)
             } catch (_: MiauyomiPrivateUpdates.AccessRequired) {
                 requireCurrent(token)
                 transferInterrupted = false
-                dialog = UpdateDialog.Message(R.string.miauyomi_update_no_access)
+                dialog = UpdateDialog.Message(R.string.miauyomi_update_no_access, officialDownloads = true)
             } catch (_: Exception) {
                 requireCurrent(token)
                 transferInterrupted = false
@@ -288,7 +301,19 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                         }
                     },
                 ) { Text(stringResource(R.string.miauyomi_update_install)) }
-                is UpdateDialog.Message, is UpdateDialog.Downloading -> Unit
+                is UpdateDialog.Message -> {
+                    if (state.officialDownloads) {
+                        TextButton(onClick = {
+                            if (dialog !== state) return@TextButton
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MIAUYOMI_RELEASES_URL)))
+                            } catch (_: Exception) {
+                                // Keep the message visible; no install/download fallback.
+                            }
+                        }) { Text(stringResource(R.string.miauyomi_update_open_official)) }
+                    }
+                }
+                is UpdateDialog.Downloading -> Unit
             }
         },
         dismissButton = {
@@ -301,7 +326,7 @@ private sealed interface UpdateDialog {
     data class Available(val asset: MiauyomiPrivateUpdates.Asset) : UpdateDialog
     data class Ready(val file: File) : UpdateDialog
     data class Downloading(val progress: MiauyomiDownloadProgress) : UpdateDialog
-    data class Message(@param:StringRes val text: Int) : UpdateDialog
+    data class Message(@param:StringRes val text: Int, val officialDownloads: Boolean = false) : UpdateDialog
 }
 
 /** Identity-based epoch; confined to the UI dispatcher, never persisted. */

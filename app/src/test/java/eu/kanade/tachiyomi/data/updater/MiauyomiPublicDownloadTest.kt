@@ -25,4 +25,32 @@ class MiauyomiPublicDownloadTest {
             miauyomiPublicMetadataRequest("claralimasilva/miauyomi", "v2.0.2-beta")
         }
     }
+
+    @Test
+    fun `prefer a published device ABI and only fall back to the official universal APK`() {
+        val names = listOf("Miauyomi-v2.0.13.apk", "Miauyomi-arm64-v8a-v2.0.13.apk", "Miauyomi-x86-v2.0.13.apk")
+        val chosen = miauyomiPreferredAssetName("v2.0.13", listOf("arm64-v8a", "armeabi-v7a"), names)
+        chosen shouldBe "Miauyomi-arm64-v8a-v2.0.13.apk"
+        miauyomiPublicAssetUrl("claralimasilva/miauyomi-downloads", "v2.0.13", chosen) shouldBe
+            "https://github.com/claralimasilva/miauyomi-downloads/releases/download/miauyomi-v2.0.13/Miauyomi-arm64-v8a-v2.0.13.apk"
+        miauyomiPreferredAssetName("v2.0.13", listOf("x86_64", "x86"), names) shouldBe "Miauyomi-x86-v2.0.13.apk"
+        miauyomiPreferredAssetName("v2.0.13", listOf("unrecognized"), names) shouldBe "Miauyomi-v2.0.13.apk"
+        shouldThrow<IllegalArgumentException> {
+            miauyomiPreferredAssetName("v2.0.13", listOf("arm64-v8a"), names + chosen)
+        }
+        shouldThrow<IllegalArgumentException> {
+            miauyomiPreferredAssetName("v2.0.13", listOf("arm64-v8a"), listOf("Miauyomi-x86-v2.0.13.apk"))
+        }
+        shouldThrow<IllegalArgumentException> {
+            miauyomiPublicAssetUrl("claralimasilva/miauyomi-downloads", "v2.0.13", "../unverified.apk")
+        }
+    }
+
+    @Test
+    fun `only explicit missing or blocked metadata can use the other official repository`() {
+        miauyomiMetadataStatus(200) shouldBe MiauyomiMetadataStatus.OK
+        for (code in listOf(401, 404)) miauyomiMetadataStatus(code) shouldBe MiauyomiMetadataStatus.MISSING
+        for (code in listOf(403, 429)) miauyomiMetadataStatus(code) shouldBe MiauyomiMetadataStatus.BLOCKED
+        for (code in listOf(201, 302, 400, 500, 503)) miauyomiMetadataStatus(code) shouldBe MiauyomiMetadataStatus.INVALID
+    }
 }

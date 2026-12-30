@@ -12,6 +12,10 @@
     <string name="miauyomi_update_checking">Verificando…</string>
     <string name="miauyomi_update_no_access">O APK oficial ainda não está disponível para download interno. Tente novamente mais tarde.</string>
     <string name="miauyomi_update_error">Não consegui verificar ou instalar a atualização. Nenhum APK sem verificação foi instalado.</string>
+    <string name="miauyomi_update_metadata_blocked">O GitHub limitou ou bloqueou a consulta da versão. Nenhum APK foi baixado. Tente mais tarde ou abra os downloads oficiais para atualizar manualmente, sem desinstalar.</string>
+    <string name="miauyomi_update_signer_mismatch">A assinatura do APK difere da instalada. Nada foi instalado. Não desinstale o Miauyomi; informe primeiro esta mensagem.</string>
+    <string name="miauyomi_update_package_rejected">O APK baixado não corresponde ao pacote, à versão ou ao certificado esperado. Nada foi instalado.</string>
+    <string name="miauyomi_update_open_official">Abrir downloads oficiais</string>
     <string name="miauyomi_update_available">O Miauyomi %1$s está disponível.</string>
     <string name="miauyomi_update_current">Nenhuma versão mais recente disponível.</string>
     <string name="miauyomi_update_download">Baixar APK</string>
