@@ -317,7 +317,7 @@
     <string name="miauboxd_native_account_consent">Allow Miauyomi integration with your Miau Account. Only works you confirm individually will be synchronized.</string>
     <string name="miauboxd_native_refine">Too many matching editions. Enter the exact edition to refine the selection.</string>
     <string name="miauboxd_native_refine_action">Refine</string>
-    <string name="miauboxd_native_unavailable">Could not prepare this work. Your library is unchanged. Close and try another search or custom work.</string>
+    <string name="miauboxd_native_unavailable">Miauboxd could not validate the preparation (MIAU-PREP). Your library was not changed. Return to search to try another result.</string>
     <string name="miauboxd_native_work_consent">Confirm the chosen work to create or reuse its record and synchronize its chapters with Miauboxd. Previously read chapters will be imported without fabricated dates.</string>
     <string name="miauboxd_native_existing">Existing work</string>
     <string name="miauboxd_native_new">New work</string>
@@ -325,4 +325,25 @@
     <string name="miauboxd_native_commit_unknown">The link could not be confirmed. Your local reading is preserved. Retry only if the button remains available, or close and search again.</string>
     <string name="miauboxd_native_allow">Allow</string>
     <string name="miauboxd_native_draft_notice">Review the details that will be sent to prepare the record. It is created only when you confirm tracking.</string>
+    <string name="miauboxd_public_empty_private_unavailable">No match in the public catalogue. The library lookup could not be completed. Try another search or create a custom work.</string>
+    <string name="miauboxd_native_verify_exact_id">Tap Track to verify the selected ID in the catalogue.</string>
+    <string name="miauboxd_native_catalog_unavailable">The catalogue verification service is temporarily unavailable (MIAU-CAT). Your library was not changed.</string>
+    <string name="miauboxd_native_catalog_timeout">Catalogue verification took too long. Your library was not changed.</string>
+    <string name="miauboxd_native_catalog_rejected">The catalogue could not verify this work or returned an invalid answer. Your library was not changed.</string>
+    <string name="miauboxd_native_catalog_quota">The catalogue temporarily limits requests. Wait before trying again.</string>
+    <string name="miauboxd_native_catalog_auth">The catalogue could not validate your Miau Account session. Check your connection and account.</string>
+    <string name="miauboxd_native_catalog_network">Could not connect to the catalogue verifier. Your library was not changed.</string>
+    <string name="miauboxd_native_prepare_unavailable">Miauboxd could not prepare the link (MIAU-PREP). Your library was not changed.</string>
+    <string name="miauboxd_native_prepare_timeout">Preparing the link took too long. Your library was not changed.</string>
+    <string name="miauboxd_native_prepare_auth">The Miau Account session could not be validated. Check your account.</string>
+    <string name="miauboxd_native_prepare_quota">The monitor temporarily limits preparations. Wait before trying again.</string>
+    <string name="miauboxd_native_prepare_conflict">The work or account state changed. Search again before confirming.</string>
+    <string name="miauboxd_native_prepare_rejected">Miauboxd rejected this preparation. Your library was not changed.</string>
+    <string name="miauboxd_native_prepare_network">Could not connect to Miauboxd to prepare the link. Your library was not changed.</string>
+    <string name="miauboxd_native_retry_or_search">Return to search to choose another result or create a custom work.</string>
+    <string name="miauboxd_native_retry">Try again</string>
+    <string name="miauboxd_native_back_to_search">Back to search</string>
+    <string name="miauboxd_native_verifying">Verifying the catalogue and preparing the link…</string>
+    <string name="miauboxd_native_preparing">Preparing the work…</string>
+    <string name="miauboxd_native_confirming">Confirming tracking…</string>
 </resources>

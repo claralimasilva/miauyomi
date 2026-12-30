@@ -64,14 +64,20 @@ import eu.kanade.tachiyomi.data.miau.MiauboxdNativeAddCoordinator
 import eu.kanade.tachiyomi.data.miau.MiauboxdNativeAddWire
 import eu.kanade.tachiyomi.data.miau.MiauboxdNativeCandidate
 import eu.kanade.tachiyomi.data.miau.MiauboxdNativeCommitted
+import eu.kanade.tachiyomi.data.miau.MiauboxdNativeFailure
 import eu.kanade.tachiyomi.data.miau.MiauboxdNativePrepared
 import eu.kanade.tachiyomi.data.miau.MiauboxdNativeSelection
 import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCandidate
 import eu.kanade.tachiyomi.data.miau.MiauboxdPublicCatalog
+import eu.kanade.tachiyomi.data.miau.MiauboxdPublicFallbackSnapshot
+import eu.kanade.tachiyomi.data.miau.MiauboxdPublicFallbackView
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchCoordinator
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchScope
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchState
 import eu.kanade.tachiyomi.data.miau.UnavailableMiauboxdSearchTransport
+import eu.kanade.tachiyomi.data.miau.miauboxdPublicFallbackAllowed
+import eu.kanade.tachiyomi.data.miau.miauboxdPublicFallbackKey
+import eu.kanade.tachiyomi.data.miau.miauboxdPublicFallbackView
 import eu.kanade.tachiyomi.data.miau.preferredMiauboxdCatalogId
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import kotlinx.coroutines.CancellationException
@@ -263,48 +269,70 @@ private fun RemoteSearchContent(
     val confirming = results?.confirming == true
     val active = state != MiauboxdSearchState.Invalidated
     val catalog = remember(bindingKey) { MiauboxdPublicCatalog() }
-    var publicItems by remember(bindingKey) { mutableStateOf(emptyList<MiauboxdPublicCandidate>()) }
-    var publicQuery by remember(bindingKey) { mutableStateOf("") }
-    var publicBusy by remember(bindingKey) { mutableStateOf(false) }
-    var publicFailed by remember(bindingKey) { mutableStateOf(false) }
+    var searchGeneration by remember(bindingKey) { mutableStateOf(0L) }
+    var privatePending by remember(bindingKey) { mutableStateOf(true) }
+    var publicSnapshot by remember(bindingKey) { mutableStateOf<MiauboxdPublicFallbackSnapshot?>(null) }
     var selectedPublic by remember(bindingKey) { mutableStateOf<MiauboxdPublicCandidate?>(null) }
     var nativeSelection by remember(bindingKey) { mutableStateOf<MiauboxdNativeSelection?>(null) }
     var customEditor by remember(bindingKey) { mutableStateOf(false) }
     var draftInput by remember(bindingKey) { mutableStateOf(draft?.let { NativeDraftInput.from(it) }) }
-    val publicAllowed = state == MiauboxdSearchState.Empty || state == MiauboxdSearchState.Unavailable ||
-        state == MiauboxdSearchState.Failed || state == MiauboxdSearchState.Refine || state == MiauboxdSearchState.ReceiptTimeUnavailable
+    val publicAllowed = miauboxdPublicFallbackAllowed(state)
+    val publicKey = miauboxdPublicFallbackKey(state, query, searchGeneration, privatePending)
+    val publicView = miauboxdPublicFallbackView(publicKey, publicSnapshot)
+    val publicItems = (publicView as? MiauboxdPublicFallbackView.Found)?.items.orEmpty()
 
-    LaunchedEffect(controller, state, query) {
-        publicItems = emptyList()
+    // The view already renders Pending as soon as the private lookup allows a
+    // fallback, before this effect starts. A late result cannot belong to an
+    // edited query or a later explicit search, even if the text is identical.
+    LaunchedEffect(controller, publicKey) {
+        publicSnapshot = null
         selectedPublic = null
-        publicQuery = query
-        publicFailed = false
-        publicBusy = false
-        if (publicAllowed && MiauboxdLookupQuery.parse(query) is MiauboxdLookupQuery.Title) {
-            publicBusy = true
-            try {
-                publicItems = catalog.search(query)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                publicFailed = true
-            } finally {
-                publicBusy = false
-            }
+        val key = publicKey ?: return@LaunchedEffect
+        val items = try {
+            catalog.search(key.query)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (miauboxdPublicFallbackKey(controller.state.value, query, searchGeneration, privatePending) == key) {
+            publicSnapshot = MiauboxdPublicFallbackSnapshot(key, items)
         }
     }
-    val canSearch = !confirming && active && MiauboxdLookupQuery.parse(query) != null
+    val canSearch = !confirming && !privatePending && active && MiauboxdLookupQuery.parse(query) != null
 
     fun search() {
-        if (canSearch) {
+        if (canSearch && !privatePending) {
             native.cancel()
             val captured = query
-            coroutineScope.launch { controller.lookup(captured) }
+            val generation = ++searchGeneration
+            privatePending = true
+            publicSnapshot = null
+            selectedPublic = null
+            coroutineScope.launch {
+                try {
+                    controller.lookup(captured)
+                } finally {
+                    if (searchGeneration == generation) privatePending = false
+                }
+            }
         }
     }
 
     LaunchedEffect(controller, bindingKey) {
-        controller.lookupInitial(verifiedWorkId.takeIf { MiauboxdLookupQuery.validId(it) } ?: title)
+        val generation = searchGeneration
+        if (generation == 0L) {
+            try {
+                val initial = if (query == title) {
+                    verifiedWorkId.takeIf { MiauboxdLookupQuery.validId(it) } ?: title
+                } else {
+                    query
+                }
+                controller.lookupInitial(initial)
+            } finally {
+                if (searchGeneration == generation) privatePending = false
+            }
+        }
     }
     LaunchedEffect(state) {
         if (state == MiauboxdSearchState.Linked) onLinked()
@@ -316,6 +344,9 @@ private fun RemoteSearchContent(
             onValueChange = {
                 native.cancel()
                 controller.edit()
+                searchGeneration++
+                privatePending = false
+                publicSnapshot = null
                 selectedPublic = null
                 query = it
             },
@@ -331,7 +362,9 @@ private fun RemoteSearchContent(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }),
         )
-        if (results != null) {
+        if (privatePending || publicView == MiauboxdPublicFallbackView.Pending) {
+            CircularProgressIndicator()
+        } else if (results != null) {
             LazyColumn(
                 modifier = Modifier.weight(1f).selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -363,9 +396,7 @@ private fun RemoteSearchContent(
             ) {
                 Text(stringResource(MR.strings.action_track))
             }
-        } else if (publicAllowed && publicBusy) {
-            CircularProgressIndicator()
-        } else if (publicAllowed && publicItems.isNotEmpty() && publicQuery == query) {
+        } else if (publicView is MiauboxdPublicFallbackView.Found) {
             LazyColumn(modifier = Modifier.weight(1f).selectableGroup()) {
                 items(publicItems, key = { it.id }) { candidate ->
                     Row(
@@ -373,7 +404,7 @@ private fun RemoteSearchContent(
                             selected = candidate == selectedPublic,
                             role = Role.RadioButton,
                             onClick = {
-                                if (controller.state.value == state && publicQuery == query) {
+                                if (miauboxdPublicFallbackKey(controller.state.value, query, searchGeneration, privatePending) == publicKey) {
                                     selectedPublic = candidate
                                 }
                             },
@@ -392,10 +423,32 @@ private fun RemoteSearchContent(
             }
             Button(
                 onClick = {
-                    nativeSelection = selectedPublic?.id?.let { MiauboxdNativeSelection.catalog(it) }
+                    if (miauboxdPublicFallbackKey(controller.state.value, query, searchGeneration, privatePending) == publicKey) {
+                        nativeSelection = selectedPublic?.takeIf { it in publicItems }?.id?.let { MiauboxdNativeSelection.catalog(it) }
+                    }
                 },
-                enabled = selectedPublic != null &&
+                enabled = selectedPublic?.let { it in publicItems } == true &&
                     MiauboxdNativeSelection.catalog(selectedPublic?.id.orEmpty()) != null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(MR.strings.action_track))
+            }
+        } else if (publicView == MiauboxdPublicFallbackView.Empty) {
+            Text(
+                stringResource(
+                    if (state == MiauboxdSearchState.Empty) KMR.strings.miauboxd_remote_search_empty else KMR.strings.miauboxd_public_empty_private_unavailable,
+                ),
+            )
+        } else if (publicView == MiauboxdPublicFallbackView.Failed) {
+            Text(stringResource(KMR.strings.miauboxd_public_catalog_failed))
+        } else if (publicAllowed && MiauboxdNativeSelection.catalog(query) != null) {
+            Text(stringResource(KMR.strings.miauboxd_native_verify_exact_id))
+            Button(
+                onClick = {
+                    if (miauboxdPublicFallbackAllowed(controller.state.value) && !privatePending) {
+                        nativeSelection = MiauboxdNativeSelection.catalog(query)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(MR.strings.action_track))
@@ -405,11 +458,7 @@ private fun RemoteSearchContent(
                 MiauboxdSearchState.Ready -> Text(stringResource(KMR.strings.miauboxd_remote_search_hint))
                 MiauboxdSearchState.Loading -> CircularProgressIndicator()
                 MiauboxdSearchState.Invalid -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalid))
-                MiauboxdSearchState.Empty -> Text(
-                    stringResource(
-                        if (publicFailed) KMR.strings.miauboxd_public_catalog_failed else KMR.strings.miauboxd_remote_search_empty,
-                    ),
-                )
+                MiauboxdSearchState.Empty -> Text(stringResource(KMR.strings.miauboxd_remote_search_empty))
                 MiauboxdSearchState.Refine -> Text(stringResource(KMR.strings.miauboxd_remote_search_refine))
                 MiauboxdSearchState.Unavailable -> Text(stringResource(KMR.strings.miauboxd_remote_search_unavailable))
                 MiauboxdSearchState.ReceiptTimeUnavailable -> Text(stringResource(KMR.strings.miauboxd_remote_receipt_time_unavailable))
@@ -419,14 +468,10 @@ private fun RemoteSearchContent(
                 MiauboxdSearchState.Linked -> CircularProgressIndicator()
                 is MiauboxdSearchState.Results -> Unit
             }
-            val exact = MiauboxdNativeSelection.catalog(query)
-            if (publicAllowed && exact != null) {
-                Button(onClick = { nativeSelection = exact }, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(MR.strings.action_track))
-                }
-            }
         }
-        if (active && !confirming && !publicBusy && state != MiauboxdSearchState.Loading && draft != null) {
+        if (active && !confirming && !privatePending &&
+            publicView != MiauboxdPublicFallbackView.Pending && state != MiauboxdSearchState.Loading && draft != null
+        ) {
             TextButton(onClick = { customEditor = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(KMR.strings.miauboxd_public_catalog_custom))
             }
@@ -509,6 +554,22 @@ private fun NativeDraftDialog(
     )
 }
 
+private fun nativeFailureMessage(reason: MiauboxdNativeFailure) = when (reason) {
+    MiauboxdNativeFailure.CATALOG_UNAVAILABLE -> KMR.strings.miauboxd_native_catalog_unavailable
+    MiauboxdNativeFailure.CATALOG_TIMEOUT -> KMR.strings.miauboxd_native_catalog_timeout
+    MiauboxdNativeFailure.CATALOG_REJECTED -> KMR.strings.miauboxd_native_catalog_rejected
+    MiauboxdNativeFailure.CATALOG_QUOTA -> KMR.strings.miauboxd_native_catalog_quota
+    MiauboxdNativeFailure.CATALOG_AUTH -> KMR.strings.miauboxd_native_catalog_auth
+    MiauboxdNativeFailure.CATALOG_NETWORK -> KMR.strings.miauboxd_native_catalog_network
+    MiauboxdNativeFailure.PREPARE_UNAVAILABLE -> KMR.strings.miauboxd_native_prepare_unavailable
+    MiauboxdNativeFailure.PREPARE_TIMEOUT -> KMR.strings.miauboxd_native_prepare_timeout
+    MiauboxdNativeFailure.PREPARE_AUTH -> KMR.strings.miauboxd_native_prepare_auth
+    MiauboxdNativeFailure.PREPARE_QUOTA -> KMR.strings.miauboxd_native_prepare_quota
+    MiauboxdNativeFailure.PREPARE_CONFLICT -> KMR.strings.miauboxd_native_prepare_conflict
+    MiauboxdNativeFailure.PREPARE_REJECTED -> KMR.strings.miauboxd_native_prepare_rejected
+    MiauboxdNativeFailure.PREPARE_NETWORK -> KMR.strings.miauboxd_native_prepare_network
+}
+
 @Composable
 private fun NativeAddDialog(
     selection: MiauboxdNativeSelection,
@@ -540,13 +601,25 @@ private fun NativeAddDialog(
     }
 
     LaunchedEffect(selection) { prepare() }
+    // Preparing only obtains an ephemeral receipt; cancellation discards it.
+    // Once explicit commit is in progress, wait for the confirmed outcome.
+    val canDismiss = !busy || chosen == null
     AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+        onDismissRequest = { if (canDismiss) onDismiss() },
         title = { Text(stringResource(KMR.strings.miauboxd_native_confirm_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (busy) {
                     CircularProgressIndicator()
+                    Text(
+                        stringResource(
+                            when {
+                                chosen != null -> KMR.strings.miauboxd_native_confirming
+                                currentSelection is MiauboxdNativeSelection.Catalog -> KMR.strings.miauboxd_native_verifying
+                                else -> KMR.strings.miauboxd_native_preparing
+                            },
+                        ),
+                    )
                 } else {
                     when (val result = prepared) {
                         MiauboxdNativePrepared.AccountConsentRequired -> Text(stringResource(KMR.strings.miauboxd_native_account_consent))
@@ -560,6 +633,10 @@ private fun NativeAddDialog(
                             )
                         }
                         MiauboxdNativePrepared.Unavailable, null -> Text(stringResource(KMR.strings.miauboxd_native_unavailable))
+                        is MiauboxdNativePrepared.Failed -> {
+                            Text(stringResource(nativeFailureMessage(result.reason)))
+                            Text(stringResource(KMR.strings.miauboxd_native_retry_or_search))
+                        }
                         is MiauboxdNativePrepared.Choices -> {
                             Text(stringResource(KMR.strings.miauboxd_native_work_consent))
                             result.candidates.forEach { candidate ->
@@ -608,10 +685,15 @@ private fun NativeAddDialog(
             val refine = prepared == MiauboxdNativePrepared.Refine
             val qualifier = MiauboxdNativeAddWire.safeText(editionQualifier.trim(), 80)
             val canCommit = chosen != null && (commitResult == null || commitResult == MiauboxdNativeCommitted.Retryable)
+            val canRetry = (prepared as? MiauboxdNativePrepared.Failed)?.reason?.retryable == true
             TextButton(
-                enabled = !busy && (needsAccount || canCommit || (refine && qualifier != null)),
+                enabled = !busy && (needsAccount || canCommit || canRetry || (refine && qualifier != null)),
                 onClick = {
-                    if (needsAccount) {
+                    if (busy) return@TextButton
+                    if (canRetry) {
+                        busy = true
+                        scope.launch { prepare() }
+                    } else if (needsAccount) {
                         accountConsent = true
                         busy = true
                         scope.launch { prepare() }
@@ -642,6 +724,7 @@ private fun NativeAddDialog(
                     stringResource(
                         when {
                             needsAccount -> KMR.strings.miauboxd_native_allow
+                            canRetry -> KMR.strings.miauboxd_native_retry
                             refine -> KMR.strings.miauboxd_native_refine_action
                             else -> MR.strings.action_track
                         },
@@ -649,7 +732,19 @@ private fun NativeAddDialog(
                 )
             }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(MR.strings.action_cancel)) } },
+        dismissButton = {
+            TextButton(enabled = canDismiss, onClick = onDismiss) {
+                Text(
+                    stringResource(
+                        if (prepared is MiauboxdNativePrepared.Failed || prepared == MiauboxdNativePrepared.Unavailable) {
+                            KMR.strings.miauboxd_native_back_to_search
+                        } else {
+                            MR.strings.action_cancel
+                        },
+                    ),
+                )
+            }
+        },
     )
 }
 // KMK <--

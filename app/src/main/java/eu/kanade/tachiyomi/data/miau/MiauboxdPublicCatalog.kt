@@ -155,3 +155,52 @@ internal class MiauboxdPublicCatalog {
         return results
     }
 }
+
+/**
+ * Public fallback has its own result identity, not the private lookup's error state.
+ * A terminal private result can schedule public search before a Compose effect runs.
+ */
+internal data class MiauboxdPublicFallbackKey(val query: String, val generation: Long)
+
+internal data class MiauboxdPublicFallbackSnapshot(
+    val key: MiauboxdPublicFallbackKey,
+    val items: List<MiauboxdPublicCandidate>?,
+)
+
+internal sealed interface MiauboxdPublicFallbackView {
+    data object Hidden : MiauboxdPublicFallbackView
+    data object Pending : MiauboxdPublicFallbackView
+    data object Empty : MiauboxdPublicFallbackView
+    data object Failed : MiauboxdPublicFallbackView
+    data class Found(val items: List<MiauboxdPublicCandidate>) : MiauboxdPublicFallbackView
+}
+
+internal fun miauboxdPublicFallbackAllowed(state: MiauboxdSearchState): Boolean =
+    state == MiauboxdSearchState.Empty || state == MiauboxdSearchState.Unavailable ||
+        state == MiauboxdSearchState.Failed || state == MiauboxdSearchState.Refine ||
+        state == MiauboxdSearchState.ReceiptTimeUnavailable
+
+internal fun miauboxdPublicFallbackKey(
+    state: MiauboxdSearchState,
+    query: String,
+    generation: Long,
+    privatePending: Boolean,
+): MiauboxdPublicFallbackKey? =
+    if (!privatePending && miauboxdPublicFallbackAllowed(state) &&
+        MiauboxdLookupQuery.parse(query) is MiauboxdLookupQuery.Title
+    ) {
+        MiauboxdPublicFallbackKey(query, generation)
+    } else {
+        null
+    }
+
+internal fun miauboxdPublicFallbackView(
+    key: MiauboxdPublicFallbackKey?,
+    snapshot: MiauboxdPublicFallbackSnapshot?,
+): MiauboxdPublicFallbackView = when {
+    key == null -> MiauboxdPublicFallbackView.Hidden
+    snapshot == null || snapshot.key != key -> MiauboxdPublicFallbackView.Pending
+    snapshot.items == null -> MiauboxdPublicFallbackView.Failed
+    snapshot.items.isEmpty() -> MiauboxdPublicFallbackView.Empty
+    else -> MiauboxdPublicFallbackView.Found(snapshot.items)
+}
