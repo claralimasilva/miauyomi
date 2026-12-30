@@ -303,6 +303,7 @@
     <string name="miauboxd_monitor_sync_pending">Sync pending</string>
     <string name="miauboxd_monitor_sync_unavailable">Miauboxd unavailable · local progress</string>
     <string name="miauboxd_monitor_sync_unverified">Local progress · sync unverified</string>
+    <string name="miauboxd_monitor_progress_local">Local progress</string>
     <string name="miauboxd_monitor_stop">Stop monitoring</string>
     <string name="miauboxd_monitor_stop_help">Stops chapter updates on this device. History and pending events are kept. This does not revoke consent in Miauboxd.</string>
     <string name="miauboxd_monitor_relink_unavailable">This work already has an enrollment; reconnecting is not yet supported.</string>

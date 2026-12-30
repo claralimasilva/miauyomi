@@ -1,13 +1,34 @@
 package eu.kanade.presentation.track
 
 import eu.kanade.tachiyomi.data.miau.MiauboxdLinkProjection
+import eu.kanade.tachiyomi.ui.manga.track.optionalMiauboxdSession
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import tachiyomi.data.chapter.MiauboxdLocalProgress
+import java.io.IOException
 
 // KMK -->
 class MiauboxdMonitorFieldsTest {
     private val remote = MiauboxdLinkProjection("Fixture", "active", null, 0)
+
+    @Test
+    fun `offline session refresh leaves local progress and does not swallow cancellation`(): Unit = runBlocking {
+        val local = MiauboxdLocalProgress(45.0, true, "done", false)
+        val session = optionalMiauboxdSession<String> { throw IOException("Synthetic offline") }
+        session shouldBe null
+        miauboxdMonitorFields(null, local).chapter shouldBe "45"
+        miauboxdMonitorFields(null, local).notice shouldBe MiauboxdProgressNotice.UNAVAILABLE
+        miauboxdMonitorFields(null, local, refreshing = true).notice shouldBe MiauboxdProgressNotice.LOCAL
+        var cancelled = false
+        try {
+            optionalMiauboxdSession<String> { throw CancellationException("Synthetic cancellation") }
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        cancelled shouldBe true
+    }
 
     @Test
     fun `initial catalog progress is chapter number not new receipt count`() {
@@ -17,7 +38,7 @@ class MiauboxdMonitorFieldsTest {
         fields.chapter shouldBe "45"
         fields.chapterFromLocal shouldBe true
         fields.score shouldBe null
-        fields.notice shouldBe null
+        fields.notice shouldBe MiauboxdProgressNotice.LOCAL
     }
 
     @Test
@@ -29,6 +50,7 @@ class MiauboxdMonitorFieldsTest {
         fields.chapter shouldBe "46.75"
         fields.chapterFromLocal shouldBe false
         fields.score shouldBe "4.5"
+        fields.notice shouldBe null
         miauboxdMonitorFields(remote.copy(maxChapterNumber = 0.0), null).chapter shouldBe "0"
     }
 
@@ -41,6 +63,7 @@ class MiauboxdMonitorFieldsTest {
         val missing = miauboxdMonitorFields(remote.copy(status = null), unknown)
         missing.status shouldBe MiauboxdDisplayStatus.READING
         missing.statusFromLocal shouldBe true
+        missing.notice shouldBe MiauboxdProgressNotice.LOCAL
         miauboxdMonitorFields(remote.copy(status = null), null).status shouldBe null
     }
 

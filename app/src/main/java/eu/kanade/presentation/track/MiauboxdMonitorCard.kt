@@ -64,6 +64,7 @@ internal fun MiauboxdMonitorCard(
     onOpenDirect: (() -> Unit)? = null,
     onStop: (() -> Unit)? = null,
     localProgress: MiauboxdLocalProgress? = null,
+    refreshing: Boolean = false,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -129,7 +130,10 @@ internal fun MiauboxdMonitorCard(
                     .padding(start = 16.dp)
                     .weight(1f),
             ) {
-                Text(text = stringResource(MR.strings.add_tracking))
+                Text(
+                    text = stringResource(MR.strings.add_tracking) + " [BETA]",
+                    textAlign = TextAlign.Center,
+                )
             }
             if (localLinked) {
                 VerticalDivider()
@@ -139,7 +143,7 @@ internal fun MiauboxdMonitorCard(
         return
     }
 
-    val fields = miauboxdMonitorFields(remote, localProgress)
+    val fields = miauboxdMonitorFields(remote, localProgress, refreshing)
     val status = when (fields.status) {
         MiauboxdDisplayStatus.PLANNED -> stringResource(MR.strings.plan_to_read)
         MiauboxdDisplayStatus.READING -> stringResource(MR.strings.reading)
@@ -163,13 +167,23 @@ internal fun MiauboxdMonitorCard(
                     .padding(start = 16.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Text(
-                    text = remote?.title ?: title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = remote?.title ?: title,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "[BETA]",
+                        modifier = Modifier.padding(start = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
             }
             VerticalDivider()
             MenuButton()
@@ -191,6 +205,7 @@ internal fun MiauboxdMonitorCard(
             MiauboxdProgressNotice.PENDING -> KMR.strings.miauboxd_monitor_sync_pending
             MiauboxdProgressNotice.UNAVAILABLE -> KMR.strings.miauboxd_monitor_sync_unavailable
             MiauboxdProgressNotice.UNVERIFIED -> KMR.strings.miauboxd_monitor_sync_unverified
+            MiauboxdProgressNotice.LOCAL -> KMR.strings.miauboxd_monitor_progress_local
             null -> null
         }
         if (notice != null) {

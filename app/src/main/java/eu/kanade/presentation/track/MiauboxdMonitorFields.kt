@@ -17,6 +17,7 @@ internal enum class MiauboxdProgressNotice {
     PENDING,
     UNAVAILABLE,
     UNVERIFIED,
+    LOCAL,
 }
 
 /** Keep receipts, chapter numbers and work status separate. No inferred dates or rating. */
@@ -32,6 +33,7 @@ internal data class MiauboxdMonitorFields(
 internal fun miauboxdMonitorFields(
     remote: MiauboxdLinkProjection?,
     local: MiauboxdLocalProgress?,
+    refreshing: Boolean = false,
 ): MiauboxdMonitorFields {
     val remoteStatus = when (remote?.status) {
         "planned" -> MiauboxdDisplayStatus.PLANNED
@@ -48,9 +50,10 @@ internal fun miauboxdMonitorFields(
     val chapter = if (chapterFromLocal) localChapter else remoteChapter
     val notice = when {
         local == null -> null
-        remote == null -> MiauboxdProgressNotice.UNAVAILABLE
+        remote == null && !refreshing -> MiauboxdProgressNotice.UNAVAILABLE
         local.hasPendingEvents || local.catalogState == "pending" || local.catalogState == "begun" -> MiauboxdProgressNotice.PENDING
         local.catalogState != "done" -> MiauboxdProgressNotice.UNVERIFIED
+        refreshing || chapterFromLocal || localReading -> MiauboxdProgressNotice.LOCAL
         else -> null
     }
     return MiauboxdMonitorFields(

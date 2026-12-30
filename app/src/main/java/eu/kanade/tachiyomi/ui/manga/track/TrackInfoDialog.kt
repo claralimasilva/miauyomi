@@ -228,6 +228,7 @@ data class TrackInfoDialogHomeScreen(
                                     onManage = { showMiauboxdReference = true },
                                     remote = remoteProjection,
                                     localProgress = monitorPresentation?.localProgress,
+                                    refreshing = monitorPresentation?.refreshing == true,
                                     onSearch = { navigator.push(MiauboxdRemoteSearchScreen(mangaId)) },
                                     onOpenDirect = remoteProjection?.let { projection ->
                                         {
