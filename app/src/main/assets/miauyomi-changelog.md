@@ -1,5 +1,8 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.15
+- O contador de monitoradores na ficha da obra permite a quebra do texto sem reticências, mantendo a contagem e a descrição acessível.
+
 ## Miauyomi 2.0.14
 - O atualizador prioriza o espelho público oficial, escolhe o APK compatível com a arquitetura do aparelho e mantém as verificações de versão, tamanho, integridade, pacote e assinatura.
 - O aplicativo explica falhas na consulta ou no download e oferece acesso aos downloads oficiais, sem instalar arquivos não verificados.
