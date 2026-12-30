@@ -49,4 +49,9 @@
     <string name="miauyomi_changelog_unavailable">Release notes for this version are not available yet.</string>
     <string name="miauyomi_update_notice_settings">Update notifications</string>
     <string name="miauyomi_update_notice_settings_detail">Manage notifications about new official versions.</string>
+    <string name="miauyomi_missing_extension_label">Extension not installed: %1$s</string>
+    <string name="miauyomi_missing_extension_install">Find extension</string>
+    <string name="miauyomi_missing_extension_no_match">Could not find this title’s extension. Refresh the list or check your configured extension repositories.</string>
+    <string name="miauyomi_missing_extension_all">View all extensions</string>
+    <string name="miauyomi_missing_extension_conflict">More than one configured extension claims this source. Installation through this shortcut is blocked. Check your repositories.</string>
 </resources>

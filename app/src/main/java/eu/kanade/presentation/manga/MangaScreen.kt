@@ -659,10 +659,10 @@ private fun MangaScreenSmallImpl(
                             isTabletUi = false,
                             appBarPadding = topPadding,
                             manga = state.manga,
-                            sourceName = missingExtensionName ?: remember {
+                            sourceName = missingExtensionName ?: remember(state.source, state.mergedData?.sources) {
                                 state.source.getNameForMangaInfo(state.mergedData?.sources)
                             },
-                            isStubSource = remember { state.source is StubSource },
+                            isStubSource = state.source is StubSource,
                             // KMK -->
                             isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
                             // KMK <--
@@ -1145,10 +1145,10 @@ private fun MangaScreenLargeImpl(
                             isTabletUi = true,
                             appBarPadding = contentPadding.calculateTopPadding(),
                             manga = state.manga,
-                            sourceName = missingExtensionName ?: remember {
+                            sourceName = missingExtensionName ?: remember(state.source, state.mergedData?.sources) {
                                 state.source.getNameForMangaInfo(state.mergedData?.sources)
                             },
-                            isStubSource = remember { state.source is StubSource },
+                            isStubSource = state.source is StubSource,
                             // KMK -->
                             isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
                             // KMK <--
