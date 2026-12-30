@@ -54,7 +54,10 @@ class GetExtensionsByTypeTest {
             signatureHash = untrusted.signatureHash,
         )
         val permitted = permittedAvailableExtensions(
-            listOf(allowed, blocked, untrusted), emptyList(), listOf(untrustedInstalled), false,
+            listOf(allowed, blocked, untrusted),
+            emptyList(),
+            listOf(untrustedInstalled),
+            false,
         )
         permitted shouldBe listOf(allowed)
         val otherSigner = untrusted.copy(signatureHash = "different")
