@@ -243,6 +243,17 @@ WHERE manga_id = :mangaId
 ORDER BY source_order ASC, _id ASC
 LIMIT 50000;
 
+-- Read-only presentation of the exact active link. No catalog or event mutation.
+catalogStateForLink:
+SELECT state FROM miauboxd_catalog_sync
+WHERE owner_id = :ownerId AND link_id = :linkId AND edition_key = :editionKey
+  AND consent_epoch = :consentEpoch;
+
+pendingEventsForLink:
+SELECT COUNT(*) FROM miauboxd_chapter_event
+WHERE owner_id = :ownerId AND link_id = :linkId AND edition_key = :editionKey
+  AND consent_epoch = :consentEpoch AND acknowledged = 0;
+
 insertCatalogSync:
 INSERT INTO miauboxd_catalog_sync(
     owner_id, link_id, edition_key, consent_epoch, batch_id,

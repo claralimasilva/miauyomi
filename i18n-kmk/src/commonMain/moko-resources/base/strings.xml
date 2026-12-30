@@ -298,6 +298,11 @@
     <string name="miauboxd_remote_search_fallback">Search or create in Miauboxd</string>
     <string name="miauboxd_remote_link_confirmed">Miauboxd link confirmed</string>
     <string name="miauboxd_remote_chapters_received">Chapters synced by Miauyomi</string>
+    <string name="miauboxd_local_reading_status">Reading on this device</string>
+    <string name="miauboxd_local_chapter_description">Last chapter read on this device: %1$s</string>
+    <string name="miauboxd_monitor_sync_pending">Sync pending</string>
+    <string name="miauboxd_monitor_sync_unavailable">Miauboxd unavailable · local progress</string>
+    <string name="miauboxd_monitor_sync_unverified">Local progress · sync unverified</string>
     <string name="miauboxd_monitor_stop">Stop monitoring</string>
     <string name="miauboxd_monitor_stop_help">Stops chapter updates on this device. History and pending events are kept. This does not revoke consent in Miauboxd.</string>
     <string name="miauboxd_monitor_relink_unavailable">This work already has an enrollment; reconnecting is not yet supported.</string>

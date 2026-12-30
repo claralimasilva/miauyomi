@@ -9,6 +9,14 @@ import tachiyomi.data.Miauboxd_chapter_outboxQueries
 import java.util.UUID
 
 // KMK -->
+/** Known read progress on this device, not a claim of remote history or receipt count. */
+data class MiauboxdLocalProgress(
+    val latestReadChapter: Double?,
+    val hasReadChapters: Boolean,
+    val catalogState: String?,
+    val hasPendingEvents: Boolean,
+)
+
 /** The link UUID is the remote proof. edition_key / consent_epoch are historical names
  * for LOCAL work key and monotonically increasing enrollment generation.
  * Explicit relink generates a new UUID and retires the previous link tombstone. */
@@ -187,6 +195,47 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
     suspend fun link(mangaId: Long, ownerId: String, sourceId: Long, locator: String): String? = handler.await {
         miauboxd_chapter_outboxQueries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
             ?.takeIf { it.source_id == sourceId && it.work_locator == locator }?.link_id
+    }
+
+    /**
+     * Reads only an exact confirmed work for the current owner. Catalog pages are
+     * intentionally deleted after finalize, so this is current local read evidence,
+     * not a reconstruction of historical timestamps or a remote snapshot.
+     */
+    suspend fun localProgress(
+        mangaId: Long,
+        ownerId: String,
+        sourceId: Long,
+        locator: String,
+        linkId: String,
+    ): MiauboxdLocalProgress? = handler.await(inTransaction = true) {
+        val queries = miauboxd_chapter_outboxQueries
+        val link = queries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
+            ?.takeIf { it.source_id == sourceId && it.work_locator == locator && it.link_id == linkId }
+            ?: return@await null
+        val seenLocators = HashSet<String>()
+        var latest: Double? = null
+        var hasRead = false
+        // Same bounded, ordered rows and duplicate locator policy as the initial snapshot.
+        for (chapter in queries.chaptersForCatalogSnapshot(mangaId).executeAsList()) {
+            if (chapter.chapter_locator.isBlank() || !seenLocators.add(chapter.chapter_locator) || !chapter.is_read) continue
+            hasRead = true
+            val number = miauboxdChapterNumber(chapter.chapter_number) ?: continue
+            latest = latest?.let { maxOf(it, number) } ?: number
+        }
+        val catalogState = queries.catalogStateForLink(
+            ownerId,
+            linkId,
+            link.edition_key,
+            link.consent_epoch,
+        ).executeAsOneOrNull()
+        val hasPendingEvents = queries.pendingEventsForLink(
+            ownerId,
+            linkId,
+            link.edition_key,
+            link.consent_epoch,
+        ).executeAsOne() > 0L
+        MiauboxdLocalProgress(latest, hasRead, catalogState, hasPendingEvents)
     }
 
     suspend fun nextRetire(ownerId: String): MiauboxdLinkRetire? = handler.await {

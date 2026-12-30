@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.chapter.MiauboxdLocalProgress
 import tachiyomi.data.chapter.MiauboxdMonitorStore
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
@@ -313,8 +314,9 @@ internal fun rememberMiauboxdLocalSelection(
 ): MiauboxdLocalSelection? {
     val context = LocalContext.current
     val account = remember(context) { MiauAccount.get(context) }
+    val epoch by account.miauboxdSessionChanges.collectAsState()
     val revision by account.miauboxdReferenceChanges.collectAsState()
-    return key(account, sourceId, sourceUrl, enabled, revision) {
+    return key(account, sourceId, sourceUrl, enabled, epoch, revision) {
         val result by produceState<MiauboxdLocalSelection?>(null) {
             if (enabled && sourceUrl.isNotBlank()) {
                 value = try {
@@ -362,42 +364,65 @@ internal fun rememberMiauboxdSearchAvailable(
     }
 }
 
-/** Fresh read of only this already-confirmed link. A local hint is never a remote link. */
+/** Read-only state for a confirmed link. Local read evidence is not a remote receipt. */
+internal data class MiauboxdMonitorPresentation(
+    val remote: MiauboxdLinkProjection?,
+    val localProgress: MiauboxdLocalProgress,
+)
+
+/** Fresh read of only this already-confirmed link and its current local progress. */
 @Composable
-internal fun rememberMiauboxdRemoteProjection(
+internal fun rememberMiauboxdMonitorPresentation(
     mangaId: Long,
     sourceId: Long,
     sourceUrl: String,
     enabled: Boolean,
-): MiauboxdLinkProjection? {
+): MiauboxdMonitorPresentation? {
     val context = LocalContext.current
     val account = remember(context) { MiauAccount.get(context) }
     val epoch by account.miauboxdSessionChanges.collectAsState()
+    val revision by account.miauboxdReferenceChanges.collectAsState()
     val change by MiauboxdMonitorJob.projectionChanges.collectAsState()
-    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, change) {
-        val projection by produceState<MiauboxdLinkProjection?>(null) {
-            if (enabled && MiauboxdMonitorGate.enabled) {
+    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, revision, change) {
+        val presentation by produceState<MiauboxdMonitorPresentation?>(null) {
+            if (enabled && MiauboxdMonitorGate.enabled && sourceUrl.isNotBlank()) {
                 try {
                     val local = account.readMiauboxdReference(sourceId, sourceUrl)
-                    if (local != null) {
+                    if (local != null && local.sessionEpoch == epoch) {
                         val store = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
                         val link = store.link(mangaId, local.ownerId, sourceId, sourceUrl)
                         if (link != null) {
                             val session = account.session()
                             if (session != null && session.ownerId == local.ownerId && session.localGeneration == epoch) {
-                                value = account.withCurrentRestoreSession(session) {
+                                value = account.withCurrentMonitorSelection(local, sourceId, sourceUrl) {
                                     if (store.link(mangaId, local.ownerId, sourceId, sourceUrl) != link) {
-                                        null
-                                    } else {
+                                        return@withCurrentMonitorSelection null
+                                    }
+                                    val remote = try {
                                         val reply = MiauboxdMonitorRpc.post(
                                             session,
                                             MiauboxdReceiptWire.READ_RPC,
                                             MiauboxdReceiptWire.readBody(UUID.fromString(link)),
                                         )
                                         MiauboxdReceiptWire.decodeProjection(reply.status, reply.body)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        null
                                     }
+                                    // The work may have been removed or relinked while
+                                    // awaiting the response. Read progress only for
+                                    // the same active link, inside the account guard.
+                                    val localProgress = store.localProgress(
+                                        mangaId,
+                                        local.ownerId,
+                                        sourceId,
+                                        sourceUrl,
+                                        link,
+                                    ) ?: return@withCurrentMonitorSelection null
+                                    MiauboxdMonitorPresentation(remote, localProgress)
                                 }
-                                if (value != null) runCatching { MiauboxdMonitorJob.schedule(context) }
+                                if (value?.remote != null) runCatching { MiauboxdMonitorJob.schedule(context) }
                             }
                         }
                     }
@@ -408,9 +433,18 @@ internal fun rememberMiauboxdRemoteProjection(
                 }
             }
         }
-        projection
+        presentation
     }
 }
+
+/** Preserve the projection-only API for callers that don't show local progress. */
+@Composable
+internal fun rememberMiauboxdRemoteProjection(
+    mangaId: Long,
+    sourceId: Long,
+    sourceUrl: String,
+    enabled: Boolean,
+): MiauboxdLinkProjection? = rememberMiauboxdMonitorPresentation(mangaId, sourceId, sourceUrl, enabled)?.remote
 
 /** A locally verified saved Conta Miau identity, not a remote Miauboxd login. */
 @Composable

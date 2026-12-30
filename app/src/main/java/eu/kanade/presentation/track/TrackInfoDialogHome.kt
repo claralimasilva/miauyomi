@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
@@ -222,55 +224,92 @@ private fun TrackInfoItem(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .padding(top = 12.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .padding(8.dp)
-                .clip(RoundedCornerShape(6.dp)),
-        ) {
-            Column {
-                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                    TrackDetailsItem(
-                        modifier = Modifier.weight(1f),
-                        text = status?.let { stringResource(it) } ?: "",
-                        onClick = onStatusClick,
-                    )
+        TrackInfoDetailsGrid(
+            status = status?.let { stringResource(it) } ?: "",
+            chapters = chapters,
+            score = score,
+            startDate = startDate,
+            endDate = endDate,
+            showScore = onScoreClick != null,
+            showReadingDates = onStartDateClick != null && onEndDateClick != null,
+            onStatusClick = onStatusClick,
+            onChaptersClick = onChaptersClick,
+            onScoreClick = onScoreClick,
+            onStartDateClick = onStartDateClick,
+            onEndDateClick = onEndDateClick,
+        )
+    }
+}
+
+/** Native tracker grid; read-only fields use identical dimensions without a fake action. */
+@Composable
+internal fun TrackInfoDetailsGrid(
+    status: String?,
+    chapters: String?,
+    score: String?,
+    startDate: String?,
+    endDate: String?,
+    showScore: Boolean = true,
+    showReadingDates: Boolean = true,
+    onStatusClick: (() -> Unit)? = null,
+    onChaptersClick: (() -> Unit)? = null,
+    onScoreClick: (() -> Unit)? = null,
+    onStartDateClick: (() -> Unit)? = null,
+    onEndDateClick: (() -> Unit)? = null,
+    statusDescription: String? = null,
+    chapterDescription: String? = null,
+) {
+    Box(
+        modifier = Modifier
+            .padding(top = 12.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(8.dp)
+            .clip(RoundedCornerShape(6.dp)),
+    ) {
+        Column {
+            Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                TrackDetailsItem(
+                    modifier = Modifier.weight(1f),
+                    text = status,
+                    placeholder = "—",
+                    onClick = onStatusClick,
+                    description = statusDescription,
+                )
+                VerticalDivider()
+                TrackDetailsItem(
+                    modifier = Modifier.weight(1f),
+                    text = chapters,
+                    placeholder = "—",
+                    onClick = onChaptersClick,
+                    description = chapterDescription,
+                )
+                if (showScore) {
                     VerticalDivider()
                     TrackDetailsItem(
                         modifier = Modifier.weight(1f),
-                        text = chapters,
-                        onClick = onChaptersClick,
+                        text = score,
+                        placeholder = stringResource(MR.strings.score),
+                        onClick = onScoreClick,
                     )
-                    if (onScoreClick != null) {
-                        VerticalDivider()
-                        TrackDetailsItem(
-                            modifier = Modifier.weight(1f),
-                            text = score,
-                            placeholder = stringResource(MR.strings.score),
-                            onClick = onScoreClick,
-                        )
-                    }
                 }
-
-                if (onStartDateClick != null && onEndDateClick != null) {
-                    HorizontalDivider()
-                    Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                        TrackDetailsItem(
-                            modifier = Modifier.weight(1F),
-                            text = startDate,
-                            placeholder = stringResource(MR.strings.track_started_reading_date),
-                            onClick = onStartDateClick,
-                        )
-                        VerticalDivider()
-                        TrackDetailsItem(
-                            modifier = Modifier.weight(1F),
-                            text = endDate,
-                            placeholder = stringResource(MR.strings.track_finished_reading_date),
-                            onClick = onEndDateClick,
-                        )
-                    }
+            }
+            if (showReadingDates) {
+                HorizontalDivider()
+                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                    TrackDetailsItem(
+                        modifier = Modifier.weight(1F),
+                        text = startDate,
+                        placeholder = stringResource(MR.strings.track_started_reading_date),
+                        onClick = onStartDateClick,
+                    )
+                    VerticalDivider()
+                    TrackDetailsItem(
+                        modifier = Modifier.weight(1F),
+                        text = endDate,
+                        placeholder = stringResource(MR.strings.track_finished_reading_date),
+                        onClick = onEndDateClick,
+                    )
                 }
             }
         }
@@ -282,13 +321,15 @@ private const val UNSET_TEXT_ALPHA = 0.5F
 @Composable
 private fun TrackDetailsItem(
     text: String?,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     placeholder: String = "",
+    description: String? = null,
 ) {
     Box(
         modifier = modifier
-            .clickable(onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
             .fillMaxHeight()
             .padding(12.dp),
         contentAlignment = Alignment.Center,

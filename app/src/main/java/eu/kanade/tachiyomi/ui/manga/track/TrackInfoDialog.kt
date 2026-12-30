@@ -128,7 +128,8 @@ data class TrackInfoDialogHomeScreen(
         // KMK -->
         var showMiauboxdReference by remember { mutableStateOf(false) }
         val localReference = rememberMiauboxdLocalSelection(referenceSourceId, referenceSourceUrl, inLibrary)?.reference
-        val remoteProjection = rememberMiauboxdRemoteProjection(mangaId, referenceSourceId, referenceSourceUrl, inLibrary)
+        val monitorPresentation = rememberMiauboxdMonitorPresentation(mangaId, referenceSourceId, referenceSourceUrl, inLibrary)
+        val remoteProjection = monitorPresentation?.remote
         // KMK <--
 
         // SY -->
@@ -226,6 +227,7 @@ data class TrackInfoDialogHomeScreen(
                                     localLinked = localReference != null,
                                     onManage = { showMiauboxdReference = true },
                                     remote = remoteProjection,
+                                    localProgress = monitorPresentation?.localProgress,
                                     onSearch = { navigator.push(MiauboxdRemoteSearchScreen(mangaId)) },
                                     onOpenDirect = remoteProjection?.let { projection ->
                                         {
