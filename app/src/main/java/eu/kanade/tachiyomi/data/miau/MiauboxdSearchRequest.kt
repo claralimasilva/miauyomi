@@ -112,6 +112,8 @@ internal class MiauboxdSearchInbox {
 
     fun receive(action: String?, data: String?): Boolean {
         val request = MiauboxdSearchRequest.parse(action, data) ?: return false
+        // The capability may enter only through the private secure Activity.
+        if (request is MiauboxdSearchRequest.OpenLink) return false
         pending = request
         return true
     }
