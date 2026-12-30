@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.data.chapter.MiauboxdCatalogSync
 import tachiyomi.data.chapter.MiauboxdMonitorStore
+import tachiyomi.domain.manga.model.Manga
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
@@ -43,13 +44,7 @@ internal class MiauboxdMonitorDrainer(
         if (retire != null) {
             val response = post(MiauboxdMonitorRpc.RETIRE_RPC, MiauboxdMonitorRpc.retireBody(retire))
             return when {
-                response.status == 200 && response.body.trim() == "true" -> {
-                    store.acknowledgeRetire(retire)
-                    onProjectionChanged()
-                    MiauboxdDrainStep.PROGRESS
-                }
-                response.status == 409 -> {
-                    // Link already unknown on server or permanently unavailable; close tombstone.
+                response.retireAcknowledged() -> {
                     store.acknowledgeRetire(retire)
                     onProjectionChanged()
                     MiauboxdDrainStep.PROGRESS
@@ -267,6 +262,38 @@ class MiauboxdMonitorJob(private val context: Context, params: WorkerParameters)
     companion object {
         private const val TAG = "MiauboxdMonitorDelivery"
         internal val projectionChanges = MutableStateFlow(0L)
+
+        /**
+         * Capture the already-confirmed local link before the source writes.
+         * The returned action rechecks the same owner/session/link after a
+         * successful sync, without refreshing a token or enumerating works.
+         */
+        internal suspend fun prepareCatalogRefresh(context: Context, manga: Manga): suspend () -> Unit {
+            if (!MiauboxdMonitorGate.enabled || !manga.favorite) return {}
+            val store = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
+            if (!store.hasActiveLocalLink(manga.id, manga.source, manga.url)) return {}
+            val account = MiauAccount.get(context)
+            var scope: Triple<String, Long, String>? = null
+            account.withMonitorCapture { owner ->
+                if (owner != null) {
+                    val linkId = store.link(manga.id, owner, manga.source, manga.url)
+                    if (linkId != null) scope = Triple(owner, account.miauboxdSessionChanges.value, linkId)
+                }
+            }
+            val (owner, epoch, linkId) = scope ?: return {}
+            return {
+                var queued = false
+                account.withMonitorCapture { currentOwner ->
+                    if (currentOwner == owner && account.miauboxdSessionChanges.value == epoch) {
+                        queued = store.refreshCatalog(manga.id, owner, manga.source, manga.url, linkId)
+                    }
+                }
+                if (queued) {
+                    projectionChanges.update { it + 1 }
+                    schedule(context)
+                }
+            }
+        }
 
         internal fun schedule(context: Context) {
             if (!MiauboxdMonitorGate.enabled) return

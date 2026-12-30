@@ -181,7 +181,12 @@ class DomainModule : InjektModule {
         addFactory { UpdateChapter(get()) }
         addFactory { SetReadStatus(get(), get(), get(), get(), get()) }
         addFactory { ShouldUpdateDbChapter() }
-        addFactory { SyncChaptersWithSource(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+        addFactory {
+            val app = get<Application>()
+            SyncChaptersWithSource(get(), get(), get(), get(), get(), get(), get(), get(), get()) { manga ->
+                MiauboxdMonitorJob.prepareCatalogRefresh(app, manga)
+            }
+        }
         addFactory { GetAvailableScanlators(get()) }
         // KMK -->
         addFactory {

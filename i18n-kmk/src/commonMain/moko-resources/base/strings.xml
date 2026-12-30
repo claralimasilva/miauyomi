@@ -348,6 +348,7 @@
     <string name="miauboxd_native_prepare_conflict">The work or account state changed. Search again before confirming.</string>
     <string name="miauboxd_native_prepare_rejected">Miauboxd rejected this preparation. Your library was not changed.</string>
     <string name="miauboxd_native_prepare_network">Could not connect to Miauboxd to prepare the link. Your library was not changed.</string>
+    <string name="miauboxd_native_prepare_retire_pending">The previous unlink has not synced yet. Connect and try again to link this work.</string>
     <string name="miauboxd_native_retry_or_search">Return to search to choose another result or create a custom work.</string>
     <string name="miauboxd_native_retry">Try again</string>
     <string name="miauboxd_native_back_to_search">Back to search</string>

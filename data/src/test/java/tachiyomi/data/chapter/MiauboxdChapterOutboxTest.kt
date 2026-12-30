@@ -121,6 +121,45 @@ class MiauboxdChapterOutboxTest {
     }
 
     @Test
+    fun `pending retire fence is scoped to the exact work and survives deletion`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            val store = MiauboxdMonitorStore(AndroidDatabaseHandler(driver.database(), driver))
+            runBlocking {
+                val workKey = "a".repeat(64)
+                val otherKey = "b".repeat(64)
+                val otherLink = "33333333-3333-4333-8333-333333333333"
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                assertTrue(store.bind(2, 9, "/work", OWNER, otherKey, otherLink))
+                assertTrue(store.stop(2, OWNER, 9, "/work", otherLink))
+                assertNull(store.pendingRetireForWork(1, OWNER, 8, "/work", workKey))
+                assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
+                val expected = MiauboxdLinkRetire(OWNER, LINK)
+                assertEquals(expected, store.pendingRetireForWork(1, OWNER, 8, "/work", workKey))
+                assertNull(store.pendingRetireForWork(1, "other", 8, "/work", workKey))
+                assertNull(store.pendingRetireForWork(1, OWNER, 9, "/work", workKey))
+                assertNull(store.pendingRetireForWork(1, OWNER, 8, "/other", workKey))
+                // The current work's history survives the removal and re-add
+                // of the local manga row; never select the unrelated first tombstone.
+                driver.exec("DELETE FROM mangas WHERE _id = 1")
+                driver.exec(
+                    """
+                    INSERT INTO mangas(_id, source, url, title, status, favorite, initialized, viewer, chapter_flags,
+                        cover_last_modified, date_added)
+                    VALUES (3, 8, '/work', 'Recreated', 0, 1, 1, 0, 0, 0, 0)
+                    """.trimIndent(),
+                )
+                assertEquals(expected, store.pendingRetireForWork(3, OWNER, 8, "/work", workKey))
+                store.acknowledgeRetire(expected)
+                assertNull(store.pendingRetireForWork(3, OWNER, 8, "/work", workKey))
+                assertFalse(store.bind(3, 8, "/work", OWNER, workKey, LINK))
+                assertEquals(MiauboxdLinkRetire(OWNER, otherLink), store.nextRetire(OWNER))
+            }
+        }
+    }
+
+    @Test
     fun `header observes only current confirmed owner link across stop and relink`() {
         open(create = true).use { driver ->
             driver.seed()
@@ -249,6 +288,149 @@ class MiauboxdChapterOutboxTest {
                 val event = checkNotNull(store.next(OWNER))
                 assertEquals("Capítulo 12.5", event.chapterLabel)
                 assertEquals(12.5, event.chapterNumber)
+            }
+        }
+    }
+
+    @Test
+    fun `normal catalog refresh queues only changed linked work and survives restart`() {
+        lateinit var latest: MiauboxdCatalogSync
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            val handler = AndroidDatabaseHandler(driver.database(), driver)
+            val store = MiauboxdMonitorStore(handler)
+            runBlocking {
+                val workKey = "b".repeat(64)
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                val initial = checkNotNull(store.nextCatalog(OWNER))
+                val initialPage = checkNotNull(store.nextCatalogPage(initial))
+                store.markCatalogBegun(initial)
+                store.acknowledgeCatalogPage(initialPage)
+                store.markCatalogDone(initial)
+                assertFalse(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                assertNull(store.nextCatalog(OWNER))
+
+                driver.exec(
+                    """
+                    INSERT INTO chapters(_id, manga_id, url, name, read, bookmark, last_page_read, chapter_number,
+                        source_order, date_fetch, date_upload)
+                    VALUES (5, 1, '/new-private-locator', 'Capítulo 16', 0, 0, 0, 16, 0, 10, 9),
+                           (6, 2, '/unlinked-private-locator', 'Obra não vinculada', 0, 0, 0, 18, 0, 10, 9)
+                    """.trimIndent(),
+                )
+                assertTrue(store.hasActiveLocalLink(1, 8, "/work"))
+                assertFalse(store.hasActiveLocalLink(2, 9, "/work"))
+                assertFalse(store.hasActiveLocalLink(1, 8, "/different"))
+                assertFalse(store.refreshCatalog(2, OWNER, 9, "/work", LINK))
+                assertFalse(store.refreshCatalog(1, "other", 8, "/work", LINK))
+                assertFalse(store.refreshCatalog(1, OWNER, 9, "/work", LINK))
+                assertFalse(store.refreshCatalog(1, OWNER, 8, "/different", LINK))
+                assertFalse(store.refreshCatalog(1, OWNER, 8, "/work", "old-link"))
+                assertNull(store.nextCatalog(OWNER))
+                assertTrue(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                val firstRefresh = checkNotNull(store.nextCatalog(OWNER))
+                assertEquals(4L, firstRefresh.totalChapters)
+                assertFalse(firstRefresh.batchId == initial.batchId)
+                val firstRefreshPage = checkNotNull(store.nextCatalogPage(firstRefresh))
+                val items = Json.parseToJsonElement(firstRefreshPage.itemsJson) as JsonArray
+                val first = items.first() as JsonObject
+                assertEquals(JsonPrimitive("Capítulo 16"), first["chapter_label"])
+                assertEquals(JsonPrimitive(false), first["is_read"])
+                assertFalse(firstRefreshPage.itemsJson.contains("private-locator"))
+                assertFalse(firstRefreshPage.itemsJson.contains("Obra não vinculada"))
+                assertFalse(firstRefreshPage.itemsJson.contains("recorded_at"))
+                // Unchanged pending catalog can be scheduled again, but never gets a new batch.
+                assertTrue(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                assertEquals(firstRefresh, store.nextCatalog(OWNER))
+
+                store.markCatalogBegun(firstRefresh)
+                // A real chapter completion stays behind the pending catalog fence.
+                val chapters = ChapterRepositoryImpl(handler, { block -> block(OWNER) }, {})
+                chapters.update(ChapterUpdate(5, read = true, lastPageRead = 17, userCompletedChapter = true))
+                assertNull(store.next(OWNER))
+                driver.exec("UPDATE chapters SET name='Capítulo 16 revisado' WHERE _id=5")
+                assertTrue(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                latest = checkNotNull(store.nextCatalog(OWNER))
+                assertFalse(latest.batchId == firstRefresh.batchId)
+                // Delayed acknowledgement for a superseded batch must not drop new pages or unblock receipts.
+                store.acknowledgeCatalogPage(firstRefreshPage)
+                store.markCatalogDone(firstRefresh)
+                assertEquals(latest, store.nextCatalog(OWNER))
+                assertNull(store.next(OWNER))
+                assertTrue(checkNotNull(store.nextCatalogPage(latest)).itemsJson.contains("Capítulo 16 revisado"))
+            }
+        }
+        open().use { driver ->
+            val store = MiauboxdMonitorStore(AndroidDatabaseHandler(driver.database(), driver))
+            runBlocking {
+                assertEquals(latest, store.nextCatalog(OWNER))
+                assertTrue(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                assertEquals(latest, store.nextCatalog(OWNER))
+                store.markCatalogBegun(latest)
+                store.acknowledgeCatalogPage(checkNotNull(store.nextCatalogPage(latest)))
+                store.markCatalogDone(latest)
+                assertFalse(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                assertEquals(16.0, checkNotNull(store.next(OWNER)).chapterNumber)
+                assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
+                assertFalse(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                assertNull(store.nextCatalog(OWNER))
+                assertNull(store.next(OWNER))
+                val newLink = UUID.randomUUID().toString()
+                assertTrue(store.bind(1, 8, "/work", OWNER, "b".repeat(64), newLink))
+                assertFalse(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                assertEquals(newLink, checkNotNull(store.nextCatalog(OWNER)).linkId)
+            }
+            // The monitor never modifies local history or reading state.
+            assertEquals(1L, driver.count("SELECT COUNT(*) FROM chapters WHERE _id=5 AND read=1 AND last_page_read=17"))
+            assertEquals(1L, driver.count("SELECT COUNT(*) FROM chapters WHERE _id=6 AND read=0"))
+        }
+    }
+
+    @Test
+    fun `refreshed catalog keeps ordered pages when CAS rebases the batch`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            val store = MiauboxdMonitorStore(AndroidDatabaseHandler(driver.database(), driver))
+            runBlocking {
+                assertTrue(store.bind(1, 8, "/work", OWNER, "b".repeat(64), LINK))
+                val initial = checkNotNull(store.nextCatalog(OWNER))
+                store.markCatalogDone(initial)
+                driver.exec(
+                    """
+                    WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<99)
+                    INSERT INTO chapters(_id, manga_id, url, name, read, bookmark, last_page_read, chapter_number,
+                        source_order, date_fetch, date_upload)
+                    SELECT n+100, 1, '/source-'||n, 'Novo '||n, 0, 0, 0, n+20, n+10, 0, 0 FROM seq
+                    """.trimIndent(),
+                )
+                assertTrue(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
+                val refresh = checkNotNull(store.nextCatalog(OWNER))
+                assertEquals(102L, refresh.totalChapters)
+                assertEquals(2L, refresh.pageCount)
+                val oldPage = checkNotNull(store.nextCatalogPage(refresh))
+                val newBatchId = store.resetCatalogBatch(refresh, 5)
+                val rebased = checkNotNull(store.nextCatalog(OWNER))
+                assertEquals(newBatchId, rebased.batchId)
+                assertEquals(5L, rebased.expectedRevision)
+                assertEquals(refresh.manifestDigest, rebased.manifestDigest)
+                store.acknowledgeCatalogPage(oldPage)
+                val firstPage = checkNotNull(store.nextCatalogPage(rebased))
+                assertEquals(0L, firstPage.pageIndex)
+                assertEquals(oldPage.itemsJson, firstPage.itemsJson)
+                store.markCatalogBegun(rebased)
+                store.acknowledgeCatalogPage(firstPage)
+                val secondPage = checkNotNull(store.nextCatalogPage(rebased))
+                assertEquals(1L, secondPage.pageIndex)
+                val items = Json.parseToJsonElement(secondPage.itemsJson) as JsonArray
+                assertEquals(2, items.size)
+                assertEquals(JsonPrimitive(100), (items[0] as JsonObject)["position"])
+                assertEquals(JsonPrimitive(101), (items[1] as JsonObject)["position"])
+                store.acknowledgeCatalogPage(secondPage)
+                assertNull(store.nextCatalogPage(rebased))
+                store.markCatalogDone(rebased)
+                assertFalse(store.refreshCatalog(1, OWNER, 8, "/work", LINK))
             }
         }
     }

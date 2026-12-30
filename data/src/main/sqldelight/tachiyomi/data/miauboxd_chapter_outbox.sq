@@ -173,6 +173,38 @@ WHERE owner_id = :ownerId AND acknowledged = 0
 ORDER BY sequence
 LIMIT 1;
 
+-- Exact work-scoped tombstone fence before an explicit relink. Retained
+-- catalog/event identities survive deletion of the local manga row.
+nextPendingRetireForWork:
+SELECT r.owner_id, r.link_id
+FROM miauboxd_link_retire r
+WHERE r.owner_id = :ownerId AND r.acknowledged = 0
+  AND EXISTS (
+    SELECT 1 FROM mangas m
+    WHERE m._id = :mangaId AND m.source = :sourceId AND m.url = :workLocator AND m.favorite = 1
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM miauboxd_confirmed_link c
+    WHERE c.owner_id = r.owner_id AND c.link_id = r.link_id AND c.revoked = 0
+  )
+  AND (
+    EXISTS (
+      SELECT 1 FROM miauboxd_confirmed_link c
+      WHERE c.owner_id = r.owner_id AND c.link_id = r.link_id AND c.revoked = 1
+        AND c.edition_key = :workKey AND c.source_id = :sourceId AND c.work_locator = :workLocator
+    )
+    OR EXISTS (
+      SELECT 1 FROM miauboxd_catalog_sync c
+      WHERE c.owner_id = r.owner_id AND c.link_id = r.link_id AND c.edition_key = :workKey
+    )
+    OR EXISTS (
+      SELECT 1 FROM miauboxd_chapter_event e
+      WHERE e.owner_id = r.owner_id AND e.link_id = r.link_id AND e.edition_key = :workKey
+    )
+  )
+ORDER BY r.sequence
+LIMIT 1;
+
 acknowledgeRetire:
 UPDATE miauboxd_link_retire
 SET acknowledged = 1
@@ -236,6 +268,9 @@ WHERE chapter._id = :chapterId AND chapter.read = 0 AND manga.favorite = 1
   AND link.source_id = manga.source AND link.work_locator = manga.url
   AND link.owner_id = :ownerId AND link.revoked = 0;
 
+catalogChapterCount:
+SELECT COUNT(*) FROM chapters WHERE manga_id = :mangaId;
+
 chaptersForCatalogSnapshot:
 SELECT url AS chapter_locator, name AS chapter_label, chapter_number, read AS is_read
 FROM chapters
@@ -266,6 +301,18 @@ pendingEventsForLink:
 SELECT COUNT(*) FROM miauboxd_chapter_event
 WHERE owner_id = :ownerId AND link_id = :linkId AND edition_key = :editionKey
   AND consent_epoch = :consentEpoch AND acknowledged = 0;
+
+catalogForRefresh:
+SELECT owner_id, link_id, edition_key, consent_epoch, batch_id, expected_revision,
+       total_chapters, page_count, manifest_digest, state
+FROM miauboxd_catalog_sync
+WHERE owner_id = :ownerId AND link_id = :linkId;
+
+deleteCatalogForRefresh:
+DELETE FROM miauboxd_catalog_sync
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :batchId
+  AND edition_key = :editionKey AND consent_epoch = :consentEpoch
+  AND state IN ('pending', 'begun', 'done');
 
 insertCatalogSync:
 INSERT INTO miauboxd_catalog_sync(

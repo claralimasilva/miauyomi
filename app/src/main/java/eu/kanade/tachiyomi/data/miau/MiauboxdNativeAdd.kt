@@ -61,6 +61,7 @@ internal enum class MiauboxdNativeFailure(val retryable: Boolean) {
     PREPARE_CONFLICT(false),
     PREPARE_REJECTED(false),
     PREPARE_NETWORK(true),
+    PREPARE_RETIRE_PENDING(true),
 }
 
 internal sealed interface MiauboxdCatalogVerification {
