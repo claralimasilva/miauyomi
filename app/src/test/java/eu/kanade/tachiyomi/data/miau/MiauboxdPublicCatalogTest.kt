@@ -45,6 +45,16 @@ class MiauboxdPublicCatalogTest {
     }
 
     @Test
+    fun `Watchmen does not return unrelated fuzzy matches and alternate titles remain searchable`() {
+        val witch = MiauboxdPublicCandidate("mal:manga:1", "Witch Watch", null, "Tenrai")
+        val unrelated = MiauboxdPublicCandidate("mal:manga:2", "Munou wa Fuyou", null, "Tenrai")
+        val correct = MiauboxdPublicCandidate("mal:manga:3", "Japanese title", null, "Tenrai", searchTitles = setOf("Watchmen"))
+        MiauboxdPublicCatalogCodec.relevant("Watchmen", listOf(witch, unrelated)) shouldBe emptyList()
+        MiauboxdPublicCatalogCodec.relevant("Watchmen", listOf(witch, correct)) shouldBe listOf(correct)
+        MiauboxdPublicCatalogCodec.relevant("Witch Wat", listOf(witch, unrelated)) shouldBe listOf(witch)
+    }
+
+    @Test
     fun `Kitsu and Tenrai parse the same public IDs as Boxd`() {
         val k = MiauboxdPublicCatalogCodec.parse("Kitsu", """{"data":[{"id":"8","attributes":{"nsfw":false,"subtype":"manhwa","canonicalTitle":"Teste"}}]}""")
         k.single().id shouldBe "kitsu:manga:8"

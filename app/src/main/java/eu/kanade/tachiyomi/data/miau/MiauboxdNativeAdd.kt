@@ -41,6 +41,7 @@ internal sealed interface MiauboxdNativePrepared {
     data class Choices(val candidates: List<MiauboxdNativeCandidate>) : MiauboxdNativePrepared
     data class Failed(val reason: MiauboxdNativeFailure) : MiauboxdNativePrepared
     data object AccountConsentRequired : MiauboxdNativePrepared
+    data object NoExistingWork : MiauboxdNativePrepared
     data object Refine : MiauboxdNativePrepared
     data object Unavailable : MiauboxdNativePrepared
 }
@@ -295,8 +296,17 @@ internal class MiauboxdNativeAddCoordinator(
         busy = false
     }
 
-    suspend fun prepare(selection: MiauboxdNativeSelection, distinct: Boolean, accountConsent: Boolean): MiauboxdNativePrepared {
+    suspend fun prepare(
+        selection: MiauboxdNativeSelection,
+        distinct: Boolean,
+        accountConsent: Boolean,
+        existingOnly: Boolean = false,
+    ): MiauboxdNativePrepared {
         if (busy) return MiauboxdNativePrepared.Unavailable
+        if (existingOnly && distinct) {
+            cancel()
+            return MiauboxdNativePrepared.Unavailable
+        }
         val token = ++generation
         val request = UUID.randomUUID()
         attempt = request
@@ -307,8 +317,20 @@ internal class MiauboxdNativeAddCoordinator(
             if (!current() || generation != token) return MiauboxdNativePrepared.Unavailable
             val result = transport.prepare(request, selection, distinct, accountConsent)
             if (!current() || generation != token) return MiauboxdNativePrepared.Unavailable
-            prepared = (result as? MiauboxdNativePrepared.Choices)?.candidates.orEmpty()
-            result
+            // The existing-library action must never commit an append receipt.
+            // No change to the server wire protocol or consent semantics.
+            if (existingOnly && result is MiauboxdNativePrepared.Choices) {
+                prepared = result.candidates.filter { it.existing }
+                if (prepared.isEmpty()) {
+                    attempt = null
+                    MiauboxdNativePrepared.NoExistingWork
+                } else {
+                    MiauboxdNativePrepared.Choices(prepared)
+                }
+            } else {
+                prepared = (result as? MiauboxdNativePrepared.Choices)?.candidates.orEmpty()
+                result
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

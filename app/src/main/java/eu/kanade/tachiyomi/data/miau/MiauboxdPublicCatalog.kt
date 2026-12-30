@@ -27,6 +27,7 @@ internal data class MiauboxdPublicCandidate(
     val cover: String?,
     val provider: String,
     val aliases: Set<String> = emptySet(),
+    val searchTitles: Set<String> = emptySet(),
 )
 
 internal object MiauboxdPublicCatalogCodec {
@@ -71,14 +72,21 @@ internal object MiauboxdPublicCatalogCodec {
                     val title = row.obj("title") ?: return@mapNotNull null
                     val name = title.str("english").cleanTitle() ?: title.str("romaji").cleanTitle()
                         ?: title.str("native").cleanTitle() ?: return@mapNotNull null
-                    MiauboxdPublicCandidate(id, name, cover(row.obj("coverImage")?.str("large")), provider, setOfNotNull(qualifiedId("mal", row.str("idMal"))))
+                    MiauboxdPublicCandidate(
+                        id, name, cover(row.obj("coverImage")?.str("large")), provider,
+                        setOfNotNull(qualifiedId("mal", row.str("idMal"))),
+                        setOfNotNull(title.str("english").cleanTitle(), title.str("romaji").cleanTitle(), title.str("native").cleanTitle()),
+                    )
                 }
                 "Tenrai" -> {
                     if (row.str("type")?.lowercase(Locale.ROOT) in setOf(null, "novel", "light novel")) return@mapNotNull null
                     val id = qualifiedId("mal", row.str("mal_id")) ?: return@mapNotNull null
                     val name = row.str("title").cleanTitle() ?: row.str("title_english").cleanTitle() ?: return@mapNotNull null
                     val image = row.obj("images")?.obj("jpg")
-                    MiauboxdPublicCandidate(id, name, cover(image?.str("large_image_url") ?: image?.str("image_url")), provider)
+                    MiauboxdPublicCandidate(
+                        id, name, cover(image?.str("large_image_url") ?: image?.str("image_url")), provider,
+                        searchTitles = setOfNotNull(row.str("title").cleanTitle(), row.str("title_english").cleanTitle(), row.str("title_japanese").cleanTitle()),
+                    )
                 }
                 "Kitsu" -> {
                     val attrs = row.obj("attributes") ?: return@mapNotNull null
@@ -88,11 +96,35 @@ internal object MiauboxdPublicCatalogCodec {
                     val name = attrs.str("canonicalTitle").cleanTitle() ?: title?.str("en").cleanTitle()
                         ?: title?.str("en_jp").cleanTitle() ?: return@mapNotNull null
                     val image = attrs.obj("posterImage")
-                    MiauboxdPublicCandidate(id, name, cover(image?.str("large") ?: image?.str("medium")), provider)
+                    MiauboxdPublicCandidate(
+                        id, name, cover(image?.str("large") ?: image?.str("medium")), provider,
+                        searchTitles = setOfNotNull(attrs.str("canonicalTitle").cleanTitle(), title?.str("en").cleanTitle(), title?.str("en_jp").cleanTitle(), title?.str("ja_jp").cleanTitle()),
+                    )
                 }
                 else -> null
             }
         }.distinctBy { it.id }
+    }
+
+    // Public discovery is only a suggestion, never proof of identity.
+    // Require the query words in one provider-supplied title variant. The
+    // final word may be a prefix for incomplete input; no fuzzy substring.
+    private fun words(value: String): List<String> =
+        Regex("[\\p{L}\\p{M}\\p{N}]+").findAll(normalize(value)).map { it.value }.toList()
+
+    fun relevant(term: String, items: List<MiauboxdPublicCandidate>): List<MiauboxdPublicCandidate> {
+        val requested = words(term)
+        if (requested.isEmpty()) return emptyList()
+        return items.filter { item ->
+            (item.searchTitles + item.title).any { title ->
+                val actual = words(title)
+                requested.withIndex().all { (index, token) ->
+                    actual.any { it == token || (index == requested.lastIndex && it.startsWith(token)) }
+                }
+            }
+        }.sortedByDescending { item ->
+            (item.searchTitles + item.title).any { words(it) == requested }
+        }
     }
 
     // Do not silently merge titles or ambiguous provider identities; exact IDs only.
@@ -137,7 +169,7 @@ internal class MiauboxdPublicCatalog {
                         check(response.isSuccessful)
                         val raw = response.peekBody(1_048_577).bytes()
                         check(raw.size <= 1_048_576)
-                        MiauboxdPublicCatalogCodec.parse(provider, raw.decodeToString())
+                        MiauboxdPublicCatalogCodec.relevant(term, MiauboxdPublicCatalogCodec.parse(provider, raw.decodeToString()))
                     }
                 }
             } catch (e: CancellationException) {

@@ -216,6 +216,24 @@ class MiauboxdNativeAddTest {
         fake.commits.size shouldBe 0
     }
 
+    @Test
+    fun `existing-only lookup cannot commit a new record receipt`(): Unit = runBlocking {
+        val fake = Fixture()
+        val coordinator = MiauboxdNativeAddCoordinator(fake) { true }
+        val draft = requireNotNull(MiauboxdCustomDraft.from("Watchmen", null, null, null, emptyList()))
+        val selection = MiauboxdNativeSelection.Custom(draft)
+        coordinator.prepare(selection, false, false, existingOnly = true) shouldBe MiauboxdNativePrepared.NoExistingWork
+        coordinator.commit(candidate) shouldBe MiauboxdNativeCommitted.Unavailable
+        fake.commits.size shouldBe 0
+        val existing = candidate.copy(receipt = "c".repeat(64), existing = true)
+        fake.next = MiauboxdNativePrepared.Choices(listOf(candidate, existing))
+        coordinator.prepare(selection, false, false, existingOnly = true) shouldBe MiauboxdNativePrepared.Choices(listOf(existing))
+        coordinator.commit(candidate) shouldBe MiauboxdNativeCommitted.Unavailable
+        fake.commits.size shouldBe 0
+        coordinator.commit(existing) shouldBe MiauboxdNativeCommitted.Retryable
+        fake.commits.size shouldBe 1
+    }
+
     private inner class Fixture : MiauboxdNativeAddTransport {
         var next: MiauboxdNativePrepared = MiauboxdNativePrepared.Choices(listOf(candidate))
         var wait: CompletableDeferred<Unit>? = null
