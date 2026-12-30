@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
 import exh.source.isEhBasedManga
+import kotlinx.coroutines.CancellationException
 import tachiyomi.data.chapter.ChapterSanitizer
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.ShouldUpdateDbChapter
@@ -37,6 +38,7 @@ class SyncChaptersWithSource(
     private val getChaptersByMangaId: GetChaptersByMangaId,
     private val getExcludedScanlators: GetExcludedScanlators,
     private val libraryPreferences: LibraryPreferences,
+    private val prepareCatalogRefresh: suspend (Manga) -> (suspend () -> Unit) = { {} },
 ) {
 
     /**
@@ -56,6 +58,16 @@ class SyncChaptersWithSource(
     ): List<Chapter> {
         if (rawSourceChapters.isEmpty() && !source.isLocal()) {
             throw NoChaptersException()
+        }
+
+        // Monitoring failure must not break an ordinary source update.
+        // Capture only an existing confirmed link before chapter writes.
+        val refreshCatalog: suspend () -> Unit = try {
+            prepareCatalogRefresh(manga)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            {}
         }
 
         val now = ZonedDateTime.now()
@@ -157,6 +169,9 @@ class SyncChaptersWithSource(
                     fetchWindow,
                 )
             }
+            // Also retry a persisted pending batch after a process death,
+            // even when this fetch does not change the source catalog.
+            refreshMonitorCatalog(refreshCatalog)
             return emptyList()
         }
 
@@ -249,8 +264,20 @@ class SyncChaptersWithSource(
         // Note that last_update actually represents last time the chapter list changed at all
         updateManga.awaitUpdateLastUpdate(manga.id)
 
+        refreshMonitorCatalog(refreshCatalog)
+
         val excludedScanlators = getExcludedScanlators.await(manga.id).toHashSet()
 
         return updatedToAdd.filterNot { it.url in changedOrDuplicateReadUrls || it.scanlator in excludedScanlators }
+    }
+
+    private suspend fun refreshMonitorCatalog(refresh: suspend () -> Unit) {
+        try {
+            refresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The normal chapter refresh remains authoritative locally.
+        }
     }
 }

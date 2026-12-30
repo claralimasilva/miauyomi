@@ -115,6 +115,35 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
         true
     }
 
+    /**
+     * Called only after a successful normal source sync for this exact locally
+     * confirmed link. The account capture lock also serializes worker delivery.
+     * False means no work to schedule; an unchanged pending batch is resumable.
+     */
+    suspend fun refreshCatalog(
+        mangaId: Long,
+        ownerId: String,
+        sourceId: Long,
+        locator: String,
+        linkId: String,
+    ): Boolean = handler.await(inTransaction = true) {
+        val queries = miauboxd_chapter_outboxQueries
+        val link = queries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
+            ?.takeIf { it.source_id == sourceId && it.work_locator == locator && it.link_id == linkId }
+            ?: return@await false
+        if (queries.catalogChapterCount(mangaId).executeAsOne() > 50_000L) return@await false
+        queries.captureCatalogSnapshot(
+            mangaId = mangaId,
+            sourceId = sourceId,
+            workLocator = locator,
+            ownerId = ownerId,
+            linkId = linkId,
+            workKey = link.edition_key,
+            consentEpoch = link.consent_epoch,
+            refresh = true,
+        )
+    }
+
     private fun Miauboxd_chapter_outboxQueries.captureCatalogSnapshot(
         mangaId: Long,
         sourceId: Long,
@@ -123,7 +152,8 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
         linkId: String,
         workKey: String,
         consentEpoch: Long,
-    ) {
+        refresh: Boolean = false,
+    ): Boolean {
         val rawChapters = chaptersForCatalogSnapshot(mangaId).executeAsList()
         val seenKeys = HashSet<String>(rawChapters.size)
         val items = ArrayList<CatalogItem>(rawChapters.size)
@@ -151,6 +181,28 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
             )
         }
         val manifestDigest = miauboxdCatalogManifestDigest(digestLines)
+        val previous = if (refresh) {
+            catalogForRefresh(ownerId, linkId, ::MiauboxdCatalogSync).executeAsOneOrNull()
+        } else {
+            null
+        }
+        if (previous != null) {
+            if (
+                previous.editionKey != workKey ||
+                previous.consentEpoch != consentEpoch ||
+                previous.state == "suspended"
+            ) {
+                return false
+            }
+            if (previous.manifestDigest == manifestDigest) {
+                return previous.state == "pending" || previous.state == "begun"
+            }
+            // Never reuse a partially delivered batch ID. The server begin RPC
+            // supersedes unfinalized staging only after checking its revision.
+            // The fresh pages and delivery fence are published atomically here.
+            deleteCatalogPagesForBatch(ownerId, linkId, previous.batchId)
+            deleteCatalogForRefresh(ownerId, linkId, previous.batchId, workKey, consentEpoch)
+        }
         val pageCount = if (items.isEmpty()) 0 else (items.size + 99) / 100
         val batchId = UUID.randomUUID().toString()
         insertCatalogSync(
@@ -193,6 +245,13 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
                 itemsJson = pageArray.toString(),
             )
         }
+        return true
+    }
+
+    /** Cheap per-work prefilter; no owner or locator is exposed to callers. */
+    suspend fun hasActiveLocalLink(mangaId: Long, sourceId: Long, locator: String): Boolean = handler.await {
+        miauboxd_chapter_outboxQueries.existingLinkForManga(mangaId).executeAsOneOrNull()
+            ?.let { it.revoked == 0L && it.source_id == sourceId && it.work_locator == locator } == true
     }
 
     suspend fun link(mangaId: Long, ownerId: String, sourceId: Long, locator: String): String? = handler.await {

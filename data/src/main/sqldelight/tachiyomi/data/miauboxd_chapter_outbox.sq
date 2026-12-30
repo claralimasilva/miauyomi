@@ -236,6 +236,9 @@ WHERE chapter._id = :chapterId AND chapter.read = 0 AND manga.favorite = 1
   AND link.source_id = manga.source AND link.work_locator = manga.url
   AND link.owner_id = :ownerId AND link.revoked = 0;
 
+catalogChapterCount:
+SELECT COUNT(*) FROM chapters WHERE manga_id = :mangaId;
+
 chaptersForCatalogSnapshot:
 SELECT url AS chapter_locator, name AS chapter_label, chapter_number, read AS is_read
 FROM chapters
@@ -266,6 +269,18 @@ pendingEventsForLink:
 SELECT COUNT(*) FROM miauboxd_chapter_event
 WHERE owner_id = :ownerId AND link_id = :linkId AND edition_key = :editionKey
   AND consent_epoch = :consentEpoch AND acknowledged = 0;
+
+catalogForRefresh:
+SELECT owner_id, link_id, edition_key, consent_epoch, batch_id, expected_revision,
+       total_chapters, page_count, manifest_digest, state
+FROM miauboxd_catalog_sync
+WHERE owner_id = :ownerId AND link_id = :linkId;
+
+deleteCatalogForRefresh:
+DELETE FROM miauboxd_catalog_sync
+WHERE owner_id = :ownerId AND link_id = :linkId AND batch_id = :batchId
+  AND edition_key = :editionKey AND consent_epoch = :consentEpoch
+  AND state IN ('pending', 'begun', 'done');
 
 insertCatalogSync:
 INSERT INTO miauboxd_catalog_sync(
