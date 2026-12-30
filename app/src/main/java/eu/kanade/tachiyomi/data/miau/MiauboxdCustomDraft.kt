@@ -38,7 +38,11 @@ internal data class MiauboxdCustomDraft(
             if (text.isEmpty()) return null
             val safe = StringBuilder()
             text.codePoints().forEach { point ->
-                if (point !in 0xD800..0xDFFF) safe.appendCodePoint(point)
+                if (point !in 0xD800..0xDFFF && point !in 0x202A..0x202E && point !in 0x2066..0x2069 &&
+                    point != 0x061C && point != 0x200E && point != 0x200F
+                ) {
+                    safe.appendCodePoint(point)
+                }
             }
             val normalized = safe.toString()
             return normalized.substring(0, normalized.offsetByCodePoints(0, minOf(limit, normalized.codePointCount(0, normalized.length))))

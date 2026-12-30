@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.ui.manga.track
 
 import android.app.Application
 import android.content.Context
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -130,11 +129,10 @@ data class TrackInfoDialogHomeScreen(
         var showMiauboxdReference by remember { mutableStateOf(false) }
         val localReference = rememberMiauboxdLocalSelection(referenceSourceId, referenceSourceUrl, inLibrary)?.reference
         val remoteProjection = rememberMiauboxdRemoteProjection(mangaId, referenceSourceId, referenceSourceUrl, inLibrary)
-        val canSearchMiauboxd = rememberMiauboxdSearchAvailable(mangaId, referenceSourceId, referenceSourceUrl, inLibrary)
         // KMK <--
 
         // SY -->
-        Column(modifier = Modifier.animateContentSize()) {
+        Column {
             if (state.isLoading) {
                 Column(
                     modifier = Modifier
@@ -228,11 +226,7 @@ data class TrackInfoDialogHomeScreen(
                                     localLinked = localReference != null,
                                     onManage = { showMiauboxdReference = true },
                                     remote = remoteProjection,
-                                    onSearch = if (canSearchMiauboxd) {
-                                        { navigator.push(MiauboxdRemoteSearchScreen(mangaId)) }
-                                    } else {
-                                        null
-                                    },
+                                    onSearch = { navigator.push(MiauboxdRemoteSearchScreen(mangaId)) },
                                     onOpenDirect = remoteProjection?.let { projection ->
                                         {
                                             openMiauboxdHandoff(

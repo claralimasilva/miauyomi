@@ -113,6 +113,25 @@ internal fun MiauboxdMonitorCard(
         }
     }
 
+    // An unlinked work has the same compact add row as the other trackers.
+    // Search eligibility is read asynchronously; do not replace it with a tall
+    // details card while that check is pending. Management remains the fallback.
+    if (remote == null && !localLinked) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MiauboxdLogoIcon()
+            TextButton(
+                onClick = onSearch ?: onManage,
+                modifier = Modifier
+                    .padding(start = 16.dp)
+                    .weight(1f),
+            ) {
+                Text(text = stringResource(MR.strings.add_tracking))
+            }
+        }
+        return
+    }
     if (onSearch != null && remote == null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             MiauboxdLogoIcon()
@@ -122,7 +141,7 @@ internal fun MiauboxdMonitorCard(
             ) {
                 Text(stringResource(MR.strings.add_tracking))
             }
-            VerticalDivider()
+            VerticalDivider(modifier = Modifier.height(48.dp))
             MenuButton()
         }
         return
@@ -147,7 +166,7 @@ internal fun MiauboxdMonitorCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            VerticalDivider()
+            VerticalDivider(modifier = Modifier.height(48.dp))
             MenuButton()
         }
         Column(

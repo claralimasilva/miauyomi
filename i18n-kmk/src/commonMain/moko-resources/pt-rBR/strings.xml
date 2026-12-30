@@ -255,9 +255,9 @@
     <string name="miauboxd_remote_search_query">Título ou ID qualificado de quadrinho</string>
     <string name="miauboxd_remote_search_hint">Busque uma obra pelo título completo ou ID oficial AniList, MAL ou Kitsu.</string>
     <string name="miauboxd_remote_search_invalid">Informe um título exato ou um ID qualificado válido.</string>
-    <string name="miauboxd_remote_search_empty">Nenhuma correspondência nesta busca. Procure no Miauboxd ou crie uma obra personalizada lá.</string>
+    <string name="miauboxd_remote_search_empty">Nenhuma correspondência. Refine a busca ou crie uma obra personalizada.</string>
     <string name="miauboxd_remote_search_refine">Muitas correspondências. Refine a busca.</string>
-    <string name="miauboxd_remote_search_unavailable">A consulta privada ainda não está disponível. Você pode buscar e criar a obra no Miauboxd.</string>
+    <string name="miauboxd_remote_search_unavailable">A consulta à biblioteca não está disponível. Tente pesquisar novamente.</string>
     <string name="miauboxd_remote_receipt_time_unavailable">Não foi possível verificar o prazo da seleção. Faça uma nova busca. (MIAU-TIME)</string>
     <string name="miauboxd_remote_search_failed">Não foi possível verificar a busca ou seleção. Tente novamente.</string>
     <string name="miauboxd_remote_search_invalidated">A conta ou obra mudou. Reabra esta tela.</string>
@@ -274,4 +274,22 @@
     <string name="miauboxd_public_catalog_add">Adicionar no Miauboxd</string>
     <string name="miauboxd_public_catalog_private_unavailable">Consulta da biblioteca indisponível ou exige consentimento. Resultados públicos ainda não estão vinculados.</string>
     <string name="miauboxd_public_catalog_custom">Criar personalizada</string>
+    <string name="miauboxd_native_title">Título</string>
+    <string name="miauboxd_native_author">Autor</string>
+    <string name="miauboxd_native_artist">Artista</string>
+    <string name="miauboxd_native_synopsis">Sinopse</string>
+    <string name="miauboxd_native_genres">Gêneros (separados por vírgula)</string>
+    <string name="miauboxd_native_edition">Edição exata (editora · idioma · ano)</string>
+    <string name="miauboxd_native_confirm_title">Rastrear no Miauboxd</string>
+    <string name="miauboxd_native_account_consent">Permitir a integração do Miauyomi com sua Conta Miau. Somente as obras que você confirmar individualmente serão sincronizadas.</string>
+    <string name="miauboxd_native_refine">Há muitas edições correspondentes. Informe a edição exata para refinar a seleção.</string>
+    <string name="miauboxd_native_refine_action">Refinar</string>
+    <string name="miauboxd_native_unavailable">Não foi possível preparar esta obra. Sua biblioteca não foi alterada. Feche e tente outra busca ou obra personalizada.</string>
+    <string name="miauboxd_native_work_consent">Confirme a obra escolhida para criar ou reutilizar seu registro e sincronizar seus capítulos com o Miauboxd. Capítulos já lidos serão importados sem inventar datas.</string>
+    <string name="miauboxd_native_existing">Obra existente</string>
+    <string name="miauboxd_native_new">Nova obra</string>
+    <string name="miauboxd_native_distinct">Criar outra edição</string>
+    <string name="miauboxd_native_commit_unknown">O vínculo não pôde ser confirmado. Sua leitura local foi preservada. Tente novamente se o botão estiver disponível ou feche e pesquise de novo.</string>
+    <string name="miauboxd_native_allow">Permitir</string>
+    <string name="miauboxd_native_draft_notice">Confira os dados que serão enviados para preparar o cadastro. O registro só será criado ao confirmar o rastreamento.</string>
 </resources>

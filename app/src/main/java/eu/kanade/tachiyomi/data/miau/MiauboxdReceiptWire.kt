@@ -294,7 +294,7 @@ internal object MiauboxdReceiptWire {
         require(row.keys == requiredKeys || row.keys == requiredKeys + "max_chapter_number")
         require(listOf("total_chapters", "started_at", "completed_at").all { row[it] == JsonNull })
         val title = requireNotNull(row.optionalString("title"))
-        require(title.isNotBlank() && title.length <= 160 && title.none { it.isISOControl() })
+        require(title.isNotBlank() && title.codePointCount(0, title.length) <= 160 && title.none { it.isISOControl() })
         val status = row.optionalString("status")
         require(status == null || status in statuses)
         val rating = row.getValue("rating_5")
