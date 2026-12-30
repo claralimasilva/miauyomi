@@ -1,5 +1,10 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.14
+- O atualizador prioriza o espelho público oficial, escolhe o APK compatível com a arquitetura do aparelho e mantém as verificações de versão, tamanho, integridade, pacote e assinatura.
+- O aplicativo explica falhas na consulta ou no download e oferece acesso aos downloads oficiais, sem instalar arquivos não verificados.
+- Melhorias no fluxo do monitorador Miauboxd [BETA], na abertura de obras vinculadas e na contagem de monitoradores.
+
 ## Miauyomi 2.0.13
 - O monitorador Miauboxd [BETA] usa o mesmo painel dos outros monitoradores, com status, nota disponível e número do capítulo, em vez da contagem de recibos de leitura.
 - O progresso local permanece visível mesmo sem conexão, com indicação quando a sincronização está pendente ou ainda não foi confirmada.
