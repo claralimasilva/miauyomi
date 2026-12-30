@@ -90,58 +90,81 @@ internal class MiauyomiPrivateUpdates(
     class SignerMismatch : Exception()
 
     suspend fun assetFor(candidate: MiauyomiVersionFeed.Release): Asset = withContext(Dispatchers.IO) {
-        require(candidate.isNewerThan(BuildConfig.VERSION_CODE))
-        val tag = candidate.tag
-        val releaseTag = "miauyomi-$tag"
-        // The public APK-only mirror is the normal download channel. Try the
-        // other official repo at most once if it is absent or access-limited.
-        // Never fall back from malformed or inconsistent release metadata.
-        var blocked = false
-        for (repo in officialRepos) {
-            val asset = http.newCall(miauyomiPublicMetadataRequest(repo, tag)).execute().use { response ->
-                when (miauyomiMetadataStatus(response.code)) {
-                    MiauyomiMetadataStatus.MISSING -> return@use null
-                    MiauyomiMetadataStatus.BLOCKED -> {
-                        blocked = true
-                        return@use null
-                    }
-                    MiauyomiMetadataStatus.INVALID -> error("Invalid official metadata response")
-                    MiauyomiMetadataStatus.OK -> Unit
+        coroutineScope {
+            val activeCall = AtomicReference<Call?>()
+            // Like the APK transfer, cancellation also interrupts a blocked
+            // metadata read. Never query the alternate repo on dismissal.
+            val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    activeCall.getAndSet(null)?.cancel()
                 }
-                val source = checkNotNull(response.body).source()
-                check(!source.request(MAX_METADATA_BYTES + 1L))
-                val release = JSONObject(source.readUtf8())
-                require(!release.getBoolean("draft") && !release.getBoolean("prerelease"))
-                require(release.getString("tag_name") == releaseTag)
-                val assets = release.getJSONArray("assets")
-                val uploaded = (0 until assets.length()).map(assets::getJSONObject)
-                    .filter { it.getString("state") == "uploaded" }
-                // Prefer a verified APK for an ABI declared by this device.
-                // Only the official universal APK is the fallback.
-                val name = miauyomiPreferredAssetName(
-                    tag,
-                    Build.SUPPORTED_ABIS.toList(),
-                    uploaded.map { it.getString("name") },
-                )
-                val official = uploaded.single { it.getString("name") == name }
-                val size = official.getLong("size")
-                val digest = official.getString("digest")
-                require(size in 1..MAX_APK_BYTES && digest.matches(Regex("sha256:[0-9a-f]{64}")))
-                Asset(
-                    id = official.getLong("id").also { require(it > 0) },
-                    tag = tag,
-                    digest = digest.removePrefix("sha256:"),
-                    length = size,
-                    versionCode = candidate.versionCode,
-                    repository = repo,
-                    releaseNotes = MiauyomiChangelog.officialReleaseNotes(tag, release.optString("body")),
-                    name = name,
-                )
             }
-            if (asset != null) return@withContext asset
+            try {
+                require(candidate.isNewerThan(BuildConfig.VERSION_CODE))
+                val tag = candidate.tag
+                val releaseTag = "miauyomi-$tag"
+                // The public APK-only mirror is the normal download channel. Try the
+                // other official repo at most once if it is absent or access-limited.
+                // Never fall back from malformed or inconsistent release metadata.
+                var blocked = false
+                for (repo in officialRepos) {
+                    currentCoroutineContext().ensureActive()
+                    val call = http.newCall(miauyomiPublicMetadataRequest(repo, tag))
+                    activeCall.set(call)
+                    currentCoroutineContext().ensureActive()
+                    val asset = call.execute().use { response ->
+                        when (miauyomiMetadataStatus(response.code)) {
+                            MiauyomiMetadataStatus.MISSING -> return@use null
+                            MiauyomiMetadataStatus.BLOCKED -> {
+                                blocked = true
+                                return@use null
+                            }
+                            MiauyomiMetadataStatus.INVALID -> error("Invalid official metadata response")
+                            MiauyomiMetadataStatus.OK -> Unit
+                        }
+                        val source = checkNotNull(response.body).source()
+                        check(!source.request(MAX_METADATA_BYTES + 1L))
+                        val release = JSONObject(source.readUtf8())
+                        require(!release.getBoolean("draft") && !release.getBoolean("prerelease"))
+                        require(release.getString("tag_name") == releaseTag)
+                        val assets = release.getJSONArray("assets")
+                        val uploaded = (0 until assets.length()).map(assets::getJSONObject)
+                            .filter { it.getString("state") == "uploaded" }
+                        // Prefer a verified APK for an ABI declared by this device.
+                        // Only the official universal APK is the fallback.
+                        val name = miauyomiPreferredAssetName(
+                            tag,
+                            Build.SUPPORTED_ABIS.toList(),
+                            uploaded.map { it.getString("name") },
+                        )
+                        val official = uploaded.single { it.getString("name") == name }
+                        val size = official.getLong("size")
+                        val digest = official.getString("digest")
+                        require(size in 1..MAX_APK_BYTES && digest.matches(Regex("sha256:[0-9a-f]{64}")))
+                        Asset(
+                            id = official.getLong("id").also { require(it > 0) },
+                            tag = tag,
+                            digest = digest.removePrefix("sha256:"),
+                            length = size,
+                            versionCode = candidate.versionCode,
+                            repository = repo,
+                            releaseNotes = MiauyomiChangelog.officialReleaseNotes(tag, release.optString("body")),
+                            name = name,
+                        )
+                    }
+                    activeCall.compareAndSet(call, null)
+                    currentCoroutineContext().ensureActive()
+                    if (asset != null) return@coroutineScope asset
+                }
+                currentCoroutineContext().ensureActive()
+                if (blocked) throw MetadataBlocked()
+                throw AccessRequired()
+            } finally {
+                watcher.cancel()
+            }
         }
-        if (blocked) throw MetadataBlocked()
-        throw AccessRequired()
     }
 
     suspend fun download(
