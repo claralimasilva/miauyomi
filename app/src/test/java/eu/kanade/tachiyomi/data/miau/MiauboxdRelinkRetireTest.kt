@@ -12,7 +12,7 @@ class MiauboxdRelinkRetireTest {
     private val fresh = "30000000-0000-4000-8000-000000000002"
 
     @Test
-    fun `rapid explicit relink retires old UUID before preparation`() = runBlocking {
+    fun `rapid explicit relink retires old UUID before preparation`() = runBlocking<Unit> {
         // Before WorkManager runs, the server's idempotent commit would return
         // the existing active UUID, which local revoked-link binding rejects.
         var serverActive: String? = old.linkId
@@ -37,7 +37,7 @@ class MiauboxdRelinkRetireTest {
     }
 
     @Test
-    fun `offline unauthorized or malformed response retains durable tombstone`() = runBlocking {
+    fun `offline unauthorized or malformed response retains durable tombstone`() = runBlocking<Unit> {
         for ((reply, expected) in listOf(
             MiauboxdRpcReply(503, "") to MiauboxdRelinkReadiness.PENDING,
             MiauboxdRpcReply(200, "false") to MiauboxdRelinkReadiness.PENDING,
@@ -69,7 +69,7 @@ class MiauboxdRelinkRetireTest {
     }
 
     @Test
-    fun `already absent owner link is terminal but stale local scope is not`() = runBlocking {
+    fun `already absent owner link is terminal but stale local scope is not`() = runBlocking<Unit> {
         var pending: MiauboxdLinkRetire? = old
         drainMiauboxdRelinkRetires(
             current = { true },
@@ -90,7 +90,7 @@ class MiauboxdRelinkRetireTest {
     }
 
     @Test
-    fun `preflight is bounded and never contacts server when no exact tombstone`() = runBlocking {
+    fun `preflight is bounded and never contacts server when no exact tombstone`() = runBlocking<Unit> {
         drainMiauboxdRelinkRetires(
             current = { true },
             next = { null },
@@ -115,7 +115,7 @@ class MiauboxdRelinkRetireTest {
     }
 
     @Test
-    fun `mismatched work key never permits cleanup for another locator`() = runBlocking {
+    fun `mismatched work key never permits cleanup for another locator`() = runBlocking<Unit> {
         val key = "c182ebaf4ed207a3ac9beeadbde910a3fda5a6c120f3e38be117fa41e5c721db"
         miauboxdRelinkWorkKeyMatches(key, 8, "/work") shouldBe true
         miauboxdRelinkWorkKeyMatches(key, 9, "/work") shouldBe false
