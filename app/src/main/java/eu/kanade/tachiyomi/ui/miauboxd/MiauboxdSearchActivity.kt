@@ -140,7 +140,9 @@ class MiauboxdSearchActivity : BaseActivity() {
         expectedTask = intent.getIntExtra(MiauboxdSearchTaskRouter.EXPECTED_TASK, -1)
         linkedActivityEpoch = if (next is MiauboxdSearchRequest.OpenLink) {
             MiauAccount.get(this).miauboxdSessionChanges.value
-        } else null
+        } else {
+            null
+        }
         request = next
         revision += 1
     }

@@ -57,14 +57,14 @@ import uy.kohesive.injekt.api.get
 /** The receiver and presence provider must use exactly the same local predicate. */
 internal suspend fun resolveUniqueMiauboxdFavorite(request: MiauboxdSearchRequest): Long? {
     val database = Injekt.get<DatabaseHandler>()
-    val ids = database.awaitList {
-        when (request) {
-            is MiauboxdSearchRequest.Title ->
-                mangasQueries.findUniqueMiauboxdFavoriteByTitle(request.value)
-            is MiauboxdSearchRequest.CatalogId ->
-                mangasQueries.findUniqueMiauboxdFavoriteByCatalogId(request.trackerId, request.remoteId)
-            is MiauboxdSearchRequest.OpenLink -> emptyList()
+    val ids: List<Long> = when (request) {
+        is MiauboxdSearchRequest.Title -> database.awaitList {
+            mangasQueries.findUniqueMiauboxdFavoriteByTitle(request.value)
         }
+        is MiauboxdSearchRequest.CatalogId -> database.awaitList {
+            mangasQueries.findUniqueMiauboxdFavoriteByCatalogId(request.trackerId, request.remoteId)
+        }
+        is MiauboxdSearchRequest.OpenLink -> emptyList()
     }
     return uniqueMiauboxdFavoriteId(ids)
 }
@@ -220,14 +220,14 @@ internal class MiauboxdSearchScreen(private val request: MiauboxdSearchRequest) 
             if (search != request) delay(250)
             value = try {
                 val database = Injekt.get<DatabaseHandler>()
-                val candidates = database.awaitList {
-                    when (search) {
-                        is MiauboxdSearchRequest.Title ->
-                            mangasQueries.searchMiauboxdFavoritesByTitle(search.value, ::Candidate)
-                        is MiauboxdSearchRequest.CatalogId ->
-                            mangasQueries.searchMiauboxdFavoritesByCatalogId(search.trackerId, search.remoteId, ::Candidate)
-                        is MiauboxdSearchRequest.OpenLink -> emptyList()
+                val candidates: List<Candidate> = when (search) {
+                    is MiauboxdSearchRequest.Title -> database.awaitList {
+                        mangasQueries.searchMiauboxdFavoritesByTitle(search.value, ::Candidate)
                     }
+                    is MiauboxdSearchRequest.CatalogId -> database.awaitList {
+                        mangasQueries.searchMiauboxdFavoritesByCatalogId(search.trackerId, search.remoteId, ::Candidate)
+                    }
+                    is MiauboxdSearchRequest.OpenLink -> emptyList()
                 }
                 Result.success(candidates)
             } catch (e: CancellationException) {

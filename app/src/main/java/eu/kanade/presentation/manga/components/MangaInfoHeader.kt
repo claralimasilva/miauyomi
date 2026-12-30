@@ -1069,8 +1069,12 @@ private fun RowScope.MangaActionButton(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = title,
-                modifier = if (title == semanticTitle) Modifier else Modifier.clearAndSetSemantics {
-                    contentDescription = semanticTitle
+                modifier = if (title == semanticTitle) {
+                    Modifier
+                } else {
+                    Modifier.clearAndSetSemantics {
+                        contentDescription = semanticTitle
+                    }
                 },
                 color = color,
                 softWrap = title == semanticTitle,
