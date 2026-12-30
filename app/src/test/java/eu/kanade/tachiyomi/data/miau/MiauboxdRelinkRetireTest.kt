@@ -113,6 +113,7 @@ class MiauboxdRelinkRetireTest {
         sent.size shouldBe 4
         pending.size shouldBe 1
     }
+
     @Test
     fun `mismatched work key never permits cleanup for another locator`() = runBlocking {
         val key = "c182ebaf4ed207a3ac9beeadbde910a3fda5a6c120f3e38be117fa41e5c721db"
