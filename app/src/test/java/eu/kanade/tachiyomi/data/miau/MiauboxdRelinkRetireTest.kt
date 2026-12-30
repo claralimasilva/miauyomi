@@ -42,6 +42,9 @@ class MiauboxdRelinkRetireTest {
             MiauboxdRpcReply(503, "") to MiauboxdRelinkReadiness.PENDING,
             MiauboxdRpcReply(200, "false") to MiauboxdRelinkReadiness.PENDING,
             MiauboxdRpcReply(403, "") to MiauboxdRelinkReadiness.AUTH,
+            MiauboxdRpcReply(409, "") to MiauboxdRelinkReadiness.PENDING,
+            MiauboxdRpcReply(409, """{"code":"23505","message":"Monitor link unavailable"}""") to MiauboxdRelinkReadiness.PENDING,
+            MiauboxdRpcReply(409, """{"code":"PT409","message":"Other conflict"}""") to MiauboxdRelinkReadiness.PENDING,
         )) {
             var acknowledged = false
             var calls = 0
@@ -71,7 +74,7 @@ class MiauboxdRelinkRetireTest {
         drainMiauboxdRelinkRetires(
             current = { true },
             next = { pending },
-            post = { MiauboxdRpcReply(409, "") },
+            post = { MiauboxdRpcReply(409, """{"code":"PT409","message":"Monitor link unavailable","details":null,"hint":null}""") },
             acknowledge = { pending = null },
         ) shouldBe MiauboxdRelinkReadiness.READY
         var current = true
@@ -110,4 +113,18 @@ class MiauboxdRelinkRetireTest {
         sent.size shouldBe 4
         pending.size shouldBe 1
     }
+    @Test
+    fun `mismatched work key never permits cleanup for another locator`() = runBlocking {
+        val key = "c182ebaf4ed207a3ac9beeadbde910a3fda5a6c120f3e38be117fa41e5c721db"
+        miauboxdRelinkWorkKeyMatches(key, 8, "/work") shouldBe true
+        miauboxdRelinkWorkKeyMatches(key, 9, "/work") shouldBe false
+        miauboxdRelinkWorkKeyMatches(key, 8, "/other") shouldBe false
+        drainMiauboxdRelinkRetires(
+            current = { miauboxdRelinkWorkKeyMatches(key, 8, "/other") },
+            next = { error("Wrong key must not inspect another work") },
+            post = { error("Wrong key must not retire any link") },
+            acknowledge = { error("Wrong key must not acknowledge any link") },
+        ) shouldBe MiauboxdRelinkReadiness.CHANGED
+    }
+
 }

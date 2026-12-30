@@ -196,6 +196,24 @@ class MiauboxdMonitorDrainerTest {
     }
 
     @Test
+    fun `retire conflict only acknowledges exact missing owner link`() = runBlocking {
+        val store = mockk<MiauboxdMonitorStore>(relaxed = true)
+        val retire = MiauboxdLinkRetire(owner, linkId)
+        coEvery { store.nextRetire(owner) } returns retire
+        val drainer = MiauboxdMonitorDrainer(store, post = { _, _ -> MiauboxdRpcReply(409, "") })
+        drainer.drainOne(owner) shouldBe MiauboxdDrainStep.DONE
+        coVerify(exactly = 0) { store.acknowledgeRetire(any()) }
+        coVerify(exactly = 0) { store.nextCatalog(any()) }
+
+        val absent = MiauboxdMonitorDrainer(
+            store,
+            post = { _, _ -> MiauboxdRpcReply(409, """{"code":"PT409","message":"Monitor link unavailable"}""") },
+        )
+        absent.drainOne(owner) shouldBe MiauboxdDrainStep.PROGRESS
+        coVerify(exactly = 1) { store.acknowledgeRetire(retire) }
+    }
+
+    @Test
     fun `409 on deleted boxd work suspends link and preserves retryable 503`() = runBlocking {
         val store = mockk<MiauboxdMonitorStore>(relaxed = true)
         coEvery { store.nextRetire(owner) } returns null

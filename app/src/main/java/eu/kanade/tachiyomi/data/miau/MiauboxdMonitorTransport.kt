@@ -273,6 +273,25 @@ internal enum class MiauboxdRelinkReadiness {
     CHANGED,
 }
 
+internal fun MiauboxdRpcReply.retireAcknowledged(): Boolean {
+    if (status == 200) return body.trim() == "true"
+    if (status != 409) return false
+    val failure = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return false
+    if (!failure.keys.all { it in setOf("code", "message", "details", "hint") }) return false
+    val code = failure["code"] as? JsonPrimitive ?: return false
+    val message = failure["message"] as? JsonPrimitive ?: return false
+    // The retire RPC raises precisely this PT409 only when its exact own
+    // link row is absent. The owner/session OAuth lock uses 42501, not PT409.
+    return code.isString && code.content == "PT409" &&
+        message.isString && message.content == "Monitor link unavailable"
+}
+
+internal fun miauboxdRelinkWorkKeyMatches(workKey: String, sourceId: Long, sourceUrl: String): Boolean {
+    val tuple = JsonArray(listOf(JsonPrimitive(sourceId.toString()), JsonPrimitive(sourceUrl)))
+    val exactKey = MessageDigest.getInstance("SHA-256").digest(tuple.toString().encodeToByteArray()).toHexString()
+    return workKey == exactKey
+}
+
 internal suspend fun drainMiauboxdRelinkRetires(
     current: suspend () -> Boolean,
     next: suspend () -> MiauboxdLinkRetire?,
@@ -293,11 +312,7 @@ internal suspend fun drainMiauboxdRelinkRetires(
         }
         if (!current()) return MiauboxdRelinkReadiness.CHANGED
         when {
-            (reply.status == 200 && reply.body.trim() == "true") || reply.status == 409 -> {
-                // Under the exact retire contract, 409 means the owner/link
-                // no longer exists; authorization failures return 401/403.
-                acknowledge(retire)
-            }
+            reply.retireAcknowledged() -> acknowledge(retire)
             reply.status == 401 || reply.status == 403 -> return MiauboxdRelinkReadiness.AUTH
             else -> return MiauboxdRelinkReadiness.PENDING
         }
@@ -316,9 +331,7 @@ private suspend fun finishPriorMiauboxdRetires(
 ): MiauboxdRelinkReadiness {
     // The catalog/event fallback is keyed by the same opaque source tuple
     // used by bindSearch. Do not trust an unrelated hash supplied to scope.
-    val tuple = JsonArray(listOf(JsonPrimitive(sourceId.toString()), JsonPrimitive(sourceUrl)))
-    val exactKey = MessageDigest.getInstance("SHA-256").digest(tuple.toString().encodeToByteArray()).toHexString()
-    if (scope.workKey != exactKey) return MiauboxdRelinkReadiness.CHANGED
+    if (!miauboxdRelinkWorkKeyMatches(scope.workKey, sourceId, sourceUrl)) return MiauboxdRelinkReadiness.CHANGED
     return drainMiauboxdRelinkRetires(
         current = { store.canConfirm(mangaId, sourceId, sourceUrl) },
         next = { store.pendingRetireForWork(mangaId, scope.ownerId, sourceId, sourceUrl, scope.workKey) },
