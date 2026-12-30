@@ -315,6 +315,7 @@
     <string name="miauboxd_native_prepare_conflict">O estado da obra ou da conta mudou. Pesquise novamente antes de confirmar.</string>
     <string name="miauboxd_native_prepare_rejected">O Miauboxd recusou esta preparação. Sua biblioteca não foi alterada.</string>
     <string name="miauboxd_native_prepare_network">Não foi possível conectar ao Miauboxd para preparar o vínculo. Sua biblioteca não foi alterada.</string>
+    <string name="miauboxd_native_prepare_retire_pending">A remoção anterior ainda não sincronizou. Conecte-se e tente vincular novamente.</string>
     <string name="miauboxd_native_retry_or_search">Volte à busca para escolher outro resultado ou criar uma obra personalizada.</string>
     <string name="miauboxd_native_retry">Tentar novamente</string>
     <string name="miauboxd_native_back_to_search">Voltar à busca</string>

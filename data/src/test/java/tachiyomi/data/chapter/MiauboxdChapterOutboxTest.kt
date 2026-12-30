@@ -121,6 +121,45 @@ class MiauboxdChapterOutboxTest {
     }
 
     @Test
+    fun `pending retire fence is scoped to the exact work and survives deletion`() {
+        open(create = true).use { driver ->
+            driver.seed()
+            driver.exec("DELETE FROM miauboxd_confirmed_link")
+            val store = MiauboxdMonitorStore(AndroidDatabaseHandler(driver.database(), driver))
+            runBlocking {
+                val workKey = "a".repeat(64)
+                val otherKey = "b".repeat(64)
+                val otherLink = "33333333-3333-4333-8333-333333333333"
+                assertTrue(store.bind(1, 8, "/work", OWNER, workKey, LINK))
+                assertTrue(store.bind(2, 9, "/work", OWNER, otherKey, otherLink))
+                assertTrue(store.stop(2, OWNER, 9, "/work", otherLink))
+                assertNull(store.pendingRetireForWork(1, OWNER, 8, "/work", workKey))
+                assertTrue(store.stop(1, OWNER, 8, "/work", LINK))
+                val expected = MiauboxdLinkRetire(OWNER, LINK)
+                assertEquals(expected, store.pendingRetireForWork(1, OWNER, 8, "/work", workKey))
+                assertNull(store.pendingRetireForWork(1, "other", 8, "/work", workKey))
+                assertNull(store.pendingRetireForWork(1, OWNER, 9, "/work", workKey))
+                assertNull(store.pendingRetireForWork(1, OWNER, 8, "/other", workKey))
+                // The current work's history survives the removal and re-add
+                // of the local manga row; never select the unrelated first tombstone.
+                driver.exec("DELETE FROM mangas WHERE _id = 1")
+                driver.exec(
+                    """
+                    INSERT INTO mangas(_id, source, url, title, status, favorite, initialized, viewer, chapter_flags,
+                        cover_last_modified, date_added)
+                    VALUES (3, 8, '/work', 'Recreated', 0, 1, 1, 0, 0, 0, 0)
+                    """.trimIndent(),
+                )
+                assertEquals(expected, store.pendingRetireForWork(3, OWNER, 8, "/work", workKey))
+                store.acknowledgeRetire(expected)
+                assertNull(store.pendingRetireForWork(3, OWNER, 8, "/work", workKey))
+                assertFalse(store.bind(3, 8, "/work", OWNER, workKey, LINK))
+                assertEquals(MiauboxdLinkRetire(OWNER, otherLink), store.nextRetire(OWNER))
+            }
+        }
+    }
+
+    @Test
     fun `header observes only current confirmed owner link across stop and relink`() {
         open(create = true).use { driver ->
             driver.seed()

@@ -253,6 +253,23 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
         miauboxd_chapter_outboxQueries.nextPendingRetire(ownerId, ::MiauboxdLinkRetire).executeAsOneOrNull()
     }
 
+    suspend fun pendingRetireForWork(
+        mangaId: Long,
+        ownerId: String,
+        sourceId: Long,
+        locator: String,
+        workKey: String,
+    ): MiauboxdLinkRetire? = handler.await {
+        miauboxd_chapter_outboxQueries.nextPendingRetireForWork(
+            ownerId = ownerId,
+            mangaId = mangaId,
+            sourceId = sourceId,
+            workLocator = locator,
+            workKey = workKey,
+            mapper = ::MiauboxdLinkRetire,
+        ).executeAsOneOrNull()
+    }
+
     suspend fun acknowledgeRetire(retire: MiauboxdLinkRetire) = handler.await(inTransaction = true) {
         miauboxd_chapter_outboxQueries.acknowledgeRetire(retire.ownerId, retire.linkId)
     }

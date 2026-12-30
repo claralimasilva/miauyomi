@@ -568,6 +568,7 @@ private fun nativeFailureMessage(reason: MiauboxdNativeFailure) = when (reason) 
     MiauboxdNativeFailure.PREPARE_CONFLICT -> KMR.strings.miauboxd_native_prepare_conflict
     MiauboxdNativeFailure.PREPARE_REJECTED -> KMR.strings.miauboxd_native_prepare_rejected
     MiauboxdNativeFailure.PREPARE_NETWORK -> KMR.strings.miauboxd_native_prepare_network
+    MiauboxdNativeFailure.PREPARE_RETIRE_PENDING -> KMR.strings.miauboxd_native_prepare_retire_pending
 }
 
 @Composable
