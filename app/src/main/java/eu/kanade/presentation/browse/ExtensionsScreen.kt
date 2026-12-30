@@ -53,9 +53,11 @@ import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import eu.kanade.presentation.util.animateItemFastScroll
 import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionUiModel
+import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsScreen
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsScreenModel
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.launchRequestPackageInstallsPermission
@@ -78,6 +80,7 @@ import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.theme.header
 import tachiyomi.presentation.core.util.plus
 import tachiyomi.presentation.core.util.secondaryItemAlpha
+import androidx.compose.ui.res.stringResource as androidStringResource
 
 @Composable
 fun ExtensionScreen(
@@ -103,7 +106,35 @@ fun ExtensionScreen(
         enabled = !state.isLoading,
     ) {
         when {
-            state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
+            state.isLoading || (state.isMissingSourceLookup && state.isRefreshing && state.isEmpty) -> {
+                LoadingScreen(Modifier.padding(contentPadding))
+            }
+            state.isMissingSourceLookup && state.isEmpty -> {
+                EmptyScreen(
+                    message = androidStringResource(
+                        if (state.missingSourceConflict) {
+                            R.string.miauyomi_missing_extension_conflict
+                        } else {
+                            R.string.miauyomi_missing_extension_no_match
+                        },
+                    ),
+                    modifier = Modifier.padding(contentPadding),
+                    actions = persistentListOf(
+                        EmptyScreenAction(
+                            stringRes = MR.strings.extensionStores,
+                            icon = Icons.Outlined.Settings,
+                            onClick = { navigator.push(ExtensionStoresScreen()) },
+                        ),
+                    ),
+                    help = {
+                        if (!state.missingSourceConflict) {
+                            TextButton(onClick = { navigator.push(ExtensionsScreen()) }) {
+                                Text(androidStringResource(R.string.miauyomi_missing_extension_all))
+                            }
+                        }
+                    },
+                )
+            }
             state.isEmpty -> {
                 val msg = if (!searchQuery.isNullOrEmpty()) {
                     MR.strings.no_results_found

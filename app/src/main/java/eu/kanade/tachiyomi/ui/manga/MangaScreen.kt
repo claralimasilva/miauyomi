@@ -47,6 +47,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.core.util.ifSourcesLoaded
+import eu.kanade.domain.extension.interactor.GetExtensionsByType
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.presentation.browse.components.BulkFavoriteDialogs
@@ -69,7 +70,6 @@ import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.backup.restore.missingExtensionLabel
 import eu.kanade.tachiyomi.data.backup.restore.readBackupExtensionReference
-import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isLocalOrStub
@@ -308,14 +308,13 @@ class MangaScreen(
         // KMK <--
 
         val missingExtensionName = if (successState.source is StubSource) {
-            val extensionManager = remember { Injekt.get<ExtensionManager>() }
-            val extensions by extensionManager.availableExtensionsFlow.collectAsState(initial = emptyList())
+            val extensionLookup = remember { Injekt.get<GetExtensionsByType>() }
             val sourceId = successState.source.id
+            val vetted by remember(extensionLookup, sourceId) {
+                extensionLookup.subscribe(sourceId)
+            }.collectAsState(initial = null)
             val saved = remember(context, sourceId) { readBackupExtensionReference(context, sourceId) }
-            val matchingNames = extensions
-                .filter { extension -> extension.sources.any { it.id == sourceId } }
-                .map { it.name }
-            missingExtensionLabel(sourceId, matchingNames, saved.name, successState.source.name)
+            missingExtensionLabel(sourceId, listOfNotNull(vetted?.missingSourceLabel), saved.name, null)
                 ?: androidStringResource(R.string.miauyomi_unknown_extension)
         } else {
             null
