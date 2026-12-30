@@ -1,5 +1,8 @@
 package tachiyomi.data.chapter
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -196,6 +199,14 @@ class MiauboxdMonitorStore(private val handler: DatabaseHandler) {
         miauboxd_chapter_outboxQueries.confirmedForWork(mangaId, ownerId).executeAsOneOrNull()
             ?.takeIf { it.source_id == sourceId && it.work_locator == locator }?.link_id
     }
+
+    /** Observe the same confirmed, non-revoked owner/work/locator used by delivery. */
+    fun observeLink(mangaId: Long, ownerId: String, sourceId: Long, locator: String): Flow<String?> =
+        handler.subscribeToOneOrNull {
+            miauboxd_chapter_outboxQueries.confirmedForWork(mangaId, ownerId)
+        }.map { link ->
+            link?.takeIf { it.source_id == sourceId && it.work_locator == locator }?.link_id
+        }.distinctUntilChanged()
 
     /**
      * Reads only an exact confirmed work for the current owner. Catalog pages are

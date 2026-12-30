@@ -243,6 +243,8 @@
     <string name="miauboxd_reference_account_missing">Entre na Conta Miau · integração pendente</string>
     <string name="miauboxd_reference_count">%1$d monitoradores (1 local)</string>
     <string name="miauboxd_reference_count_only_local">1 vínculo local</string>
+    <string name="miauboxd_tracker_count_short_single">%1$d\nmonitor</string>
+    <string name="miauboxd_tracker_count_short">%1$d\nmonitores</string>
     <string name="miauyomi_cloud_account">Conta Miau</string>
     <string name="miauyomi_cloud_unavailable">A Conta Miau não está disponível nesta versão.</string>
     <string name="miauyomi_cloud_sign_in">Entrar na Conta Miau</string>

@@ -18,6 +18,7 @@ import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
+import eu.kanade.tachiyomi.data.miau.MiauAccount
 import eu.kanade.tachiyomi.data.miau.MiauboxdSearchRequest
 import eu.kanade.tachiyomi.data.miau.miauboxdSearchAccessAllowed
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
@@ -25,6 +26,7 @@ import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupported
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import mihon.core.migration.Migrator
@@ -42,6 +44,7 @@ class MiauboxdSearchActivity : BaseActivity() {
     private var revision by mutableStateOf(0L)
     private var ready = false
     private var expectedTask = -1
+    private var linkedActivityEpoch: Long? = null
 
     init {
         // Same secure-screen and lock delegate as MainActivity, but refuse a
@@ -76,6 +79,14 @@ class MiauboxdSearchActivity : BaseActivity() {
             return
         }
         revision = savedInstanceState?.getLong("search.revision") ?: 0L
+        if (request is MiauboxdSearchRequest.OpenLink) {
+            linkedActivityEpoch = MiauAccount.get(this).miauboxdSessionChanges.value
+        }
+        lifecycleScope.launch {
+            MiauAccount.get(this@MiauboxdSearchActivity).miauboxdSessionChanges.collect { epoch ->
+                if (linkedActivityEpoch?.let { it != epoch } == true) refuse()
+            }
+        }
         lifecycleScope.launch {
             try {
                 // App initializes the shared migrator. Await it without releasing
@@ -127,13 +138,20 @@ class MiauboxdSearchActivity : BaseActivity() {
             return
         }
         expectedTask = intent.getIntExtra(MiauboxdSearchTaskRouter.EXPECTED_TASK, -1)
+        linkedActivityEpoch = if (next is MiauboxdSearchRequest.OpenLink) {
+            MiauAccount.get(this).miauboxdSessionChanges.value
+        } else {
+            null
+        }
         request = next
         revision += 1
     }
 
     override fun onPostResume() {
         super.onPostResume()
-        if (!taskMatches() || !accessAllowed()) {
+        if (!taskMatches() || !accessAllowed() ||
+            linkedActivityEpoch?.let { it != MiauAccount.get(this).miauboxdSessionChanges.value } == true
+        ) {
             refuse()
         } else if (ready && !isFinishing) {
             window.decorView.visibility = View.VISIBLE
@@ -150,6 +168,8 @@ class MiauboxdSearchActivity : BaseActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         val current = request ?: return
+        // A process-local capability must never be restored or replayed.
+        if (current is MiauboxdSearchRequest.OpenLink) return
         outState.putString("search.kind", if (current is MiauboxdSearchRequest.Title) "title" else "id")
         outState.putString("search.value", current.value)
         outState.putLong("search.revision", revision)

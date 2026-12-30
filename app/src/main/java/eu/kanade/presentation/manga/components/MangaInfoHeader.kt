@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -74,6 +75,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -230,6 +233,10 @@ fun MangaInfoBox(
     }
 }
 
+/** Boxd has no native Track row; count its confirmed link exactly once. */
+internal fun trackingCountWithMiauboxd(trackingCount: Int, confirmedMiauboxdLink: Boolean): Int =
+    trackingCount + (if (confirmedMiauboxdLink) 1 else 0)
+
 @Composable
 fun MangaActionRow(
     favorite: Boolean,
@@ -250,7 +257,7 @@ fun MangaActionRow(
     interval: Int,
     // KMK <--
     modifier: Modifier = Modifier,
-    localMiauboxdReference: Boolean = false,
+    miauboxdMonitorLinked: Boolean = false,
 ) {
     // KMK -->
     val libraryPreferences: LibraryPreferences = Injekt.get()
@@ -319,15 +326,22 @@ fun MangaActionRow(
             },
             onClick = { onEditIntervalClicked?.invoke() },
         )
+        val linkedCount = trackingCountWithMiauboxd(trackingCount, miauboxdMonitorLinked)
+        val trackerTitle = if (linkedCount == 0) {
+            stringResource(MR.strings.manga_tracking_tab)
+        } else {
+            pluralStringResource(MR.plurals.num_trackers, count = linkedCount, linkedCount)
+        }
         MangaActionButton(
-            title = when {
-                localMiauboxdReference && trackingCount == 0 -> stringResource(KMR.strings.miauboxd_reference_count_only_local)
-                localMiauboxdReference -> stringResource(KMR.strings.miauboxd_reference_count, trackingCount + 1)
-                trackingCount == 0 -> stringResource(MR.strings.manga_tracking_tab)
-                else -> pluralStringResource(MR.plurals.num_trackers, count = trackingCount, trackingCount)
+            title = when (linkedCount) {
+                0 -> trackerTitle
+                1 -> stringResource(KMR.strings.miauboxd_tracker_count_short_single, linkedCount)
+                else -> stringResource(KMR.strings.miauboxd_tracker_count_short, linkedCount)
             },
-            icon = if (trackingCount == 0) Icons.Outlined.Sync else Icons.Outlined.Done,
-            color = if (trackingCount == 0) defaultActionButtonColor else MaterialTheme.colorScheme.primary,
+            semanticTitle = trackerTitle,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+            icon = if (linkedCount == 0) Icons.Outlined.Sync else Icons.Outlined.Done,
+            color = if (linkedCount == 0) defaultActionButtonColor else MaterialTheme.colorScheme.primary,
             onClick = onTrackingClicked,
         )
         if (onWebViewClicked != null) {
@@ -1036,11 +1050,14 @@ private fun RowScope.MangaActionButton(
     color: Color,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    semanticTitle: String = title,
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
 ) {
     TextButton(
         onClick = onClick,
         modifier = Modifier.weight(1f),
         onLongClick = onLongClick,
+        contentPadding = contentPadding,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(
@@ -1052,7 +1069,17 @@ private fun RowScope.MangaActionButton(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = title,
+                modifier = if (title == semanticTitle) {
+                    Modifier
+                } else {
+                    Modifier.clearAndSetSemantics {
+                        contentDescription = semanticTitle
+                    }
+                },
                 color = color,
+                softWrap = title == semanticTitle,
+                maxLines = if (title == semanticTitle) Int.MAX_VALUE else 2,
+                overflow = if (title == semanticTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
             )

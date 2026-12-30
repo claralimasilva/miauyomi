@@ -44,6 +44,7 @@ import eu.kanade.tachiyomi.data.miau.MiauboxdReceiptWire
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.util.lang.withIOContext
@@ -331,6 +332,62 @@ internal fun rememberMiauboxdLocalSelection(
             }
         }
         result
+    }
+}
+
+/** Library header count: only a confirmed active local link, never a saved reference. */
+@Composable
+internal fun rememberMiauboxdConfirmedLink(
+    mangaId: Long,
+    sourceId: Long,
+    sourceUrl: String,
+    enabled: Boolean,
+): Boolean {
+    val context = LocalContext.current
+    val account = remember(context) { MiauAccount.get(context) }
+    val epoch by account.miauboxdSessionChanges.collectAsState()
+    val revision by account.miauboxdReferenceChanges.collectAsState()
+    return key(account, mangaId, sourceId, sourceUrl, enabled, epoch, revision) {
+        val linked by produceState(false) {
+            val capturedEpoch = epoch
+            val capturedRevision = revision
+
+            suspend fun publish(confirmed: Boolean) {
+                currentCoroutineContext().ensureActive()
+                if (account.miauboxdSessionChanges.value == capturedEpoch &&
+                    account.miauboxdReferenceChanges.value == capturedRevision
+                ) {
+                    value = confirmed
+                }
+            }
+
+            if (enabled && MiauboxdMonitorGate.enabled && sourceUrl.isNotBlank()) {
+                try {
+                    val selection = account.readMiauboxdReference(sourceId, sourceUrl)
+                    if (selection != null && selection.sessionEpoch == capturedEpoch) {
+                        val owner = selection.ownerId
+                        val store = MiauboxdMonitorStore(Injekt.get<DatabaseHandler>())
+                        // The DB query is reactive to bind, retire, revoke and work changes.
+                        // No token refresh, remote search or progress upload for a badge.
+                        store.observeLink(mangaId, owner, sourceId, sourceUrl).collectLatest { link ->
+                            val confirmed = link != null && account.withCurrentMonitorSelection(
+                                selection,
+                                sourceId,
+                                sourceUrl,
+                            ) {
+                                store.link(mangaId, owner, sourceId, sourceUrl) == link
+                            }
+                            publish(confirmed)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    publish(false)
+                }
+            }
+        }
+        linked
     }
 }
 

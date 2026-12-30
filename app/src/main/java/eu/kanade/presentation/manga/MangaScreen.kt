@@ -214,7 +214,7 @@ fun MangaScreen(
     onPaletteScreenClick: () -> Unit,
     hazeState: HazeState,
     onDownloadRangeChapterClicked: ((ChapterList.Item) -> Unit)?,
-    localMiauboxdReference: Boolean = false,
+    miauboxdMonitorLinked: Boolean = false,
     // KMK <--
 ) {
     val context = LocalContext.current
@@ -238,7 +238,7 @@ fun MangaScreen(
             onWebViewClicked = onWebViewClicked,
             onWebViewLongClicked = onWebViewLongClicked,
             onTrackingClicked = onTrackingClicked,
-            localMiauboxdReference = localMiauboxdReference,
+            miauboxdMonitorLinked = miauboxdMonitorLinked,
             onTagSearch = onTagSearch,
             onCopyTagToClipboard = onCopyTagToClipboard,
             onFilterClicked = onFilterButtonClicked,
@@ -304,7 +304,7 @@ fun MangaScreen(
             onWebViewClicked = onWebViewClicked,
             onWebViewLongClicked = onWebViewLongClicked,
             onTrackingClicked = onTrackingClicked,
-            localMiauboxdReference = localMiauboxdReference,
+            miauboxdMonitorLinked = miauboxdMonitorLinked,
             onTagSearch = onTagSearch,
             onCopyTagToClipboard = onCopyTagToClipboard,
             onFilterButtonClicked = onFilterButtonClicked,
@@ -436,7 +436,7 @@ private fun MangaScreenSmallImpl(
     onPaletteScreenClick: () -> Unit,
     hazeState: HazeState,
     onDownloadRangeChapterClicked: ((ChapterList.Item) -> Unit)?,
-    localMiauboxdReference: Boolean = false,
+    miauboxdMonitorLinked: Boolean = false,
     // KMK <--
 ) {
     val chapterListState = rememberLazyListState()
@@ -684,7 +684,7 @@ private fun MangaScreenSmallImpl(
                         MangaActionRow(
                             favorite = state.manga.favorite,
                             trackingCount = state.trackingCount,
-                            localMiauboxdReference = localMiauboxdReference,
+                            miauboxdMonitorLinked = miauboxdMonitorLinked,
                             nextUpdate = nextUpdate,
                             isUserIntervalMode = state.manga.fetchInterval < 0,
                             onAddToLibraryClicked = onAddToLibraryClicked,
@@ -930,7 +930,7 @@ private fun MangaScreenLargeImpl(
     onPaletteScreenClick: () -> Unit,
     hazeState: HazeState,
     onDownloadRangeChapterClicked: ((ChapterList.Item) -> Unit)?,
-    localMiauboxdReference: Boolean = false,
+    miauboxdMonitorLinked: Boolean = false,
     // KMK <--
 ) {
     val layoutDirection = LocalLayoutDirection.current
@@ -1164,7 +1164,7 @@ private fun MangaScreenLargeImpl(
                         MangaActionRow(
                             favorite = state.manga.favorite,
                             trackingCount = state.trackingCount,
-                            localMiauboxdReference = localMiauboxdReference,
+                            miauboxdMonitorLinked = miauboxdMonitorLinked,
                             nextUpdate = nextUpdate,
                             isUserIntervalMode = state.manga.fetchInterval < 0,
                             onAddToLibraryClicked = onAddToLibraryClicked,

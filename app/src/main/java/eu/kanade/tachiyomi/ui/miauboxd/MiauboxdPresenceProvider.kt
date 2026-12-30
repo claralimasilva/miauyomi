@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.SystemClock
 import eu.kanade.tachiyomi.data.miau.MiauAccount
 import eu.kanade.tachiyomi.data.miau.MiauboxdPresencePolicy
+import eu.kanade.tachiyomi.data.miau.canonicalMiauboxdUuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -72,13 +73,24 @@ class MiauboxdPresenceProvider : ContentProvider() {
             // Do not parse caller data or use local preferences/SQL before the
             // exact UID, package and current certificate have been verified.
             if (!authorizedCaller() || Looper.myLooper() == Looper.getMainLooper()) return unavailable()
-            val request = MiauboxdPresencePolicy.request(
-                method,
-                arg,
-                extras?.keySet(),
-                extras?.getString("kind"),
-                extras?.getString("value"),
-            ) ?: return unavailable()
+            val linkId = if (method == "prepare_link_open" && arg == null &&
+                extras?.keySet() == setOf("link")
+            ) {
+                extras?.getString("link")?.takeIf(::canonicalMiauboxdUuid) ?: return unavailable()
+            } else {
+                null
+            }
+            val request = if (linkId == null) {
+                MiauboxdPresencePolicy.request(
+                    method,
+                    arg,
+                    extras?.keySet(),
+                    extras?.getString("kind"),
+                    extras?.getString("value"),
+                ) ?: return unavailable()
+            } else {
+                null
+            }
             if (!allowOneCall()) return unavailable()
             val identity = Binder.clearCallingIdentity()
             try {
@@ -90,20 +102,29 @@ class MiauboxdPresenceProvider : ContentProvider() {
                             Migrator.await()
                             ctx.hasMiauboxdSearchAccess()
                         }
-                        if (!allowed) return@withTimeoutOrNull MiauboxdPresencePolicy.UNAVAILABLE
+                        if (!allowed) return@withTimeoutOrNull unavailable()
                         val account = MiauAccount.get(ctx)
                         val accountEpoch = account.miauboxdSessionChanges.value
-                        val id = resolveUniqueMiauboxdFavorite(request)
+                        val prepared = if (linkId != null) MiauboxdLinkedOpen.prepare(account, linkId) else null
+                        val id = request?.let { resolveUniqueMiauboxdFavorite(it) }
                         val stillAllowed = withContext(Dispatchers.Main.immediate) {
                             ctx.hasMiauboxdSearchAccess()
                         }
                         // Observe only the in-memory epoch; local navigation does not
                         // need an OAuth session, vault read or network request.
                         val sameAccount = account.miauboxdSessionChanges.value == accountEpoch
-                        if (stillAllowed && sameAccount) MiauboxdPresencePolicy.result(id) else MiauboxdPresencePolicy.UNAVAILABLE
+                        if (!stillAllowed || !sameAccount) return@withTimeoutOrNull unavailable()
+                        if (prepared != null) {
+                            Bundle(2).apply {
+                                putString(MiauboxdPresencePolicy.RESULT, prepared.state)
+                                prepared.token?.let { putString("token", it) }
+                            }
+                        } else {
+                            response(MiauboxdPresencePolicy.result(id))
+                        }
                     }
                 }
-                response(result ?: MiauboxdPresencePolicy.UNAVAILABLE)
+                result ?: unavailable()
             } finally {
                 Binder.restoreCallingIdentity(identity)
             }
