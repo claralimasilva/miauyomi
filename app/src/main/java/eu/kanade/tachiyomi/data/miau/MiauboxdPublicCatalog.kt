@@ -73,7 +73,10 @@ internal object MiauboxdPublicCatalogCodec {
                     val name = title.str("english").cleanTitle() ?: title.str("romaji").cleanTitle()
                         ?: title.str("native").cleanTitle() ?: return@mapNotNull null
                     MiauboxdPublicCandidate(
-                        id, name, cover(row.obj("coverImage")?.str("large")), provider,
+                        id,
+                        name,
+                        cover(row.obj("coverImage")?.str("large")),
+                        provider,
                         setOfNotNull(qualifiedId("mal", row.str("idMal"))),
                         setOfNotNull(title.str("english").cleanTitle(), title.str("romaji").cleanTitle(), title.str("native").cleanTitle()),
                     )
@@ -84,7 +87,10 @@ internal object MiauboxdPublicCatalogCodec {
                     val name = row.str("title").cleanTitle() ?: row.str("title_english").cleanTitle() ?: return@mapNotNull null
                     val image = row.obj("images")?.obj("jpg")
                     MiauboxdPublicCandidate(
-                        id, name, cover(image?.str("large_image_url") ?: image?.str("image_url")), provider,
+                        id,
+                        name,
+                        cover(image?.str("large_image_url") ?: image?.str("image_url")),
+                        provider,
                         searchTitles = setOfNotNull(row.str("title").cleanTitle(), row.str("title_english").cleanTitle(), row.str("title_japanese").cleanTitle()),
                     )
                 }
@@ -97,7 +103,10 @@ internal object MiauboxdPublicCatalogCodec {
                         ?: title?.str("en_jp").cleanTitle() ?: return@mapNotNull null
                     val image = attrs.obj("posterImage")
                     MiauboxdPublicCandidate(
-                        id, name, cover(image?.str("large") ?: image?.str("medium")), provider,
+                        id,
+                        name,
+                        cover(image?.str("large") ?: image?.str("medium")),
+                        provider,
                         searchTitles = setOfNotNull(attrs.str("canonicalTitle").cleanTitle(), title?.str("en").cleanTitle(), title?.str("en_jp").cleanTitle(), title?.str("ja_jp").cleanTitle()),
                     )
                 }
