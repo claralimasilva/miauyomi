@@ -328,8 +328,26 @@ jobs:
           path="repos/$GITHUB_REPOSITORY/contents/version.json"
           existing=$(gh api --method GET "$path" -f ref=version-feed)
           file_sha=$(jq -er '.sha' <<< "$existing")
-          manifest=$(jq -cn --arg tag "$TAG" --argjson code "$VERSION_CODE" \
-            '{schema:1, app:"miauyomi", tag:$tag, versionCode:$code}')
+          assets=$(jq -c --arg tag "$TAG" '
+            [
+              "Miauyomi-\($tag).apk",
+              "Miauyomi-arm64-v8a-\($tag).apk",
+              "Miauyomi-armeabi-v7a-\($tag).apk",
+              "Miauyomi-x86-\($tag).apk",
+              "Miauyomi-x86_64-\($tag).apk"
+            ] as $allowed |
+            .assets
+            | map(select(
+                .state == "uploaded" and
+                (.name as $n | $allowed | index($n) != null) and
+                .size > 0 and
+                (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))
+              ))
+            | map({ key: .name, value: { size: .size, sha256: (.digest | sub("^sha256:"; "")) } })
+            | from_entries
+          ' <<< "$release")
+          manifest=$(jq -cn --arg tag "$TAG" --argjson code "$VERSION_CODE" --argjson assets "$assets" \
+            '{schema:1, app:"miauyomi", tag:$tag, versionCode:$code, assets:$assets}')
           if [[ $(jq -r '.content' <<< "$existing" | base64 -d | jq -c .) == "$manifest" ]]; then
             exit 0
           fi

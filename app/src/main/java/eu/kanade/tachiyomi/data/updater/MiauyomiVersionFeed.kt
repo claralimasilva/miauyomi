@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -18,8 +19,11 @@ internal object MiauyomiVersionFeed {
     private const val URL = "https://miauyomi-versao.vercel.app/version.json"
     private const val CACHE_MS = 5 * 60 * 1000L
     private const val RETRY_MS = 30 * 1000L
-    private const val MAX_BYTES = 4096
+    private const val MAX_BYTES = 8192
+    private const val MAX_APK_BYTES = 200L * 1024 * 1024
     private val stableTag = Regex("v(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})")
+    private val sha256Hex = Regex("[0-9a-f]{64}")
+    private val officialAbis = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
     private val mutex = Mutex()
     private val http = OkHttpClient.Builder()
         .callTimeout(8, TimeUnit.SECONDS)
@@ -27,7 +31,13 @@ internal object MiauyomiVersionFeed {
         .followSslRedirects(false)
         .build()
 
-    data class Release(val tag: String, val versionCode: Int) {
+    data class AssetInfo(val size: Long, val sha256: String)
+
+    data class Release(
+        val tag: String,
+        val versionCode: Int,
+        val assets: Map<String, AssetInfo> = emptyMap(),
+    ) {
         fun isNewerThan(installedCode: Int): Boolean = versionCode > installedCode
 
         fun isOlderThan(installedCode: Int): Boolean = versionCode < installedCode
@@ -69,6 +79,28 @@ internal object MiauyomiVersionFeed {
         val version = data["versionCode"] as? JsonPrimitive ?: return null
         if (version.isString) return null
         val code = version.intOrNull?.takeIf { it in 1..2_100_000_000 } ?: return null
-        return Release(tag.content, code)
+        val assetsElement = data["assets"]
+        val assets = if (assetsElement == null) {
+            emptyMap()
+        } else {
+            parseAssets(tag.content, assetsElement as? JsonObject ?: return null) ?: return null
+        }
+        return Release(tag.content, code, assets)
+    }
+
+    private fun parseAssets(tag: String, raw: JsonObject): Map<String, AssetInfo>? {
+        val parsed = LinkedHashMap<String, AssetInfo>()
+        for ((name, element) in raw) {
+            val validName = name == "Miauyomi-$tag.apk" || officialAbis.any { name == "Miauyomi-$it-$tag.apk" }
+            if (!validName) return null
+            val obj = element as? JsonObject ?: return null
+            val sizePrim = obj["size"] as? JsonPrimitive ?: return null
+            if (sizePrim.isString) return null
+            val size = sizePrim.longOrNull?.takeIf { it in 1..MAX_APK_BYTES } ?: return null
+            val digestPrim = obj["sha256"] as? JsonPrimitive ?: return null
+            if (!digestPrim.isString || !sha256Hex.matches(digestPrim.content)) return null
+            parsed[name] = AssetInfo(size = size, sha256 = digestPrim.content)
+        }
+        return parsed
     }
 }

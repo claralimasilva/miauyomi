@@ -53,4 +53,29 @@ class MiauyomiPublicDownloadTest {
         for (code in listOf(403, 429)) miauyomiMetadataStatus(code) shouldBe MiauyomiMetadataStatus.BLOCKED
         for (code in listOf(201, 302, 400, 500, 503)) miauyomiMetadataStatus(code) shouldBe MiauyomiMetadataStatus.INVALID
     }
+
+    @Test
+    fun `builds APK asset from version json metadata without calling GitHub API`() {
+        val digest = "b".repeat(64)
+        val legacy = MiauyomiVersionFeed.Release("v2.0.17", 100)
+        miauyomiAssetFromVersionFeed(legacy, listOf("arm64-v8a")) shouldBe null
+
+        val release = MiauyomiVersionFeed.Release(
+            tag = "v2.0.17",
+            versionCode = 100,
+            assets = mapOf(
+                "Miauyomi-v2.0.17.apk" to MiauyomiVersionFeed.AssetInfo(2000L, digest),
+                "Miauyomi-arm64-v8a-v2.0.17.apk" to MiauyomiVersionFeed.AssetInfo(1000L, digest),
+            ),
+        )
+        val arm = miauyomiAssetFromVersionFeed(release, listOf("arm64-v8a"))
+        arm?.name shouldBe "Miauyomi-arm64-v8a-v2.0.17.apk"
+        arm?.length shouldBe 1000L
+        arm?.digest shouldBe digest
+        arm?.repository shouldBe "claralimasilva/miauyomi-downloads"
+
+        val fallback = miauyomiAssetFromVersionFeed(release, listOf("mips"))
+        fallback?.name shouldBe "Miauyomi-v2.0.17.apk"
+        fallback?.length shouldBe 2000L
+    }
 }
