@@ -78,14 +78,13 @@ class RestoreExtensionsScreen : Screen() {
                 failed = true
             }
         }
-        val groups by produceState(
-            initialValue = emptyList<RestoreExtensionGroup>(),
-            key1 = works,
-            key2 = active,
-            key3 = available,
+        val groups by produceState<List<RestoreExtensionGroup>?>(
+            initialValue = null,
+            key1 = Triple(works, active, available),
+            key2 = initialized,
         ) {
-            value = if (!initialized) {
-                emptyList()
+            value = if (!initialized || works == null) {
+                null
             } else {
                 withContext(Dispatchers.IO) {
                     val entries = works.orEmpty()
@@ -144,7 +143,7 @@ class RestoreExtensionsScreen : Screen() {
                             }
                         }
                     }
-                    !initialized || works == null -> item {
+                    !initialized || works == null || groups == null -> item {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -158,11 +157,11 @@ class RestoreExtensionsScreen : Screen() {
                             )
                         }
                     }
-                    groups.isEmpty() -> item {
+                    groups.isNullOrEmpty() -> item {
                         ListItem(headlineContent = { Text(stringResource(R.string.miauyomi_restore_extensions_ready)) })
                     }
                     else -> {
-                        for (group in groups) {
+                        for (group in groups.orEmpty()) {
                             item(key = group.key) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

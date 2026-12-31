@@ -21,6 +21,9 @@ import tachiyomi.i18n.kmk.KMR
 import java.io.IOException
 
 class MiauAccountCallbackActivity : ComponentActivity() {
+    private var activeKey: String? = null
+    private var activeDeferred: Deferred<String>? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val callback = intent.data
@@ -30,14 +33,26 @@ class MiauAccountCallbackActivity : ComponentActivity() {
         }
         // KMK -->
         setContentView(createProgressView())
+        val key = callback.toString()
         val deferred = obtainCompletion(callback)
+        activeKey = key
+        activeDeferred = deferred
         lifecycleScope.launch {
             val messageRes = deferred.await()
-            clearCompletion(callback.toString(), deferred)
+            clearCompletion(key, deferred)
             Toast.makeText(this@MiauAccountCallbackActivity, messageRes, Toast.LENGTH_LONG).show()
             finish()
         }
         // KMK <--
+    }
+
+    override fun onDestroy() {
+        val key = activeKey
+        val deferred = activeDeferred
+        if (isFinishing && !isChangingConfigurations && key != null && deferred != null) {
+            clearCompletion(key, deferred)
+        }
+        super.onDestroy()
     }
 
     // KMK -->

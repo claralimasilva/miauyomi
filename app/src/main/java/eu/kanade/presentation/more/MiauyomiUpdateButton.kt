@@ -123,7 +123,9 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
         transferInterrupted = false
         readyApkPath = null
         if (currentDialog is UpdateDialog.Ready) {
-            runCatching { currentDialog.file.delete() }
+            scope.launch(Dispatchers.IO) {
+                runCatching { currentDialog.file.delete() }
+            }
         }
         dialog = if (currentDialog is UpdateDialog.Downloading) {
             UpdateDialog.Message(R.string.miauyomi_update_cancelled)
