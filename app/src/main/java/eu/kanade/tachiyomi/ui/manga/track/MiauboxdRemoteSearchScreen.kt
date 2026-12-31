@@ -276,7 +276,7 @@ private fun RemoteSearchContent(
     var selectedPublic by remember(bindingKey) { mutableStateOf<MiauboxdPublicCandidate?>(null) }
     var nativeSelection by remember(bindingKey) { mutableStateOf<MiauboxdNativeSelection?>(null) }
     var existingOnly by remember(bindingKey) { mutableStateOf(false) }
-    var customEditor by remember(bindingKey) { mutableStateOf(false) }
+    var customEditor by rememberSaveable(bindingKey) { mutableStateOf(false) }
     var draftInput by remember(bindingKey) { mutableStateOf(draft?.let { NativeDraftInput.from(it) }) }
     val publicAllowed = miauboxdPublicFallbackAllowed(state)
     val publicKey = miauboxdPublicFallbackKey(state, query, searchGeneration, privatePending)
@@ -458,6 +458,11 @@ private fun RemoteSearchContent(
             )
         } else if (publicView == MiauboxdPublicFallbackView.Failed) {
             Text(stringResource(KMR.strings.miauboxd_public_catalog_failed))
+            if (canSearch) {
+                TextButton(onClick = ::search) {
+                    Text(stringResource(KMR.strings.miauboxd_native_retry))
+                }
+            }
         } else if (publicAllowed && MiauboxdNativeSelection.catalog(query) != null) {
             Text(stringResource(KMR.strings.miauboxd_native_verify_exact_id))
             Button(
@@ -477,9 +482,23 @@ private fun RemoteSearchContent(
                 MiauboxdSearchState.Invalid -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalid))
                 MiauboxdSearchState.Empty -> Text(stringResource(KMR.strings.miauboxd_remote_search_empty))
                 MiauboxdSearchState.Refine -> Text(stringResource(KMR.strings.miauboxd_remote_search_refine))
-                MiauboxdSearchState.Unavailable -> Text(stringResource(KMR.strings.miauboxd_remote_search_unavailable))
+                MiauboxdSearchState.Unavailable -> {
+                    Text(stringResource(KMR.strings.miauboxd_remote_search_unavailable))
+                    if (canSearch) {
+                        TextButton(onClick = ::search) {
+                            Text(stringResource(KMR.strings.miauboxd_native_retry))
+                        }
+                    }
+                }
                 MiauboxdSearchState.ReceiptTimeUnavailable -> Text(stringResource(KMR.strings.miauboxd_remote_receipt_time_unavailable))
-                MiauboxdSearchState.Failed -> Text(stringResource(KMR.strings.miauboxd_remote_search_failed))
+                MiauboxdSearchState.Failed -> {
+                    Text(stringResource(KMR.strings.miauboxd_remote_search_failed))
+                    if (canSearch) {
+                        TextButton(onClick = ::search) {
+                            Text(stringResource(KMR.strings.miauboxd_native_retry))
+                        }
+                    }
+                }
                 MiauboxdSearchState.Invalidated -> Text(stringResource(KMR.strings.miauboxd_remote_search_invalidated))
                 MiauboxdSearchState.FixtureAcknowledged -> Text(stringResource(KMR.strings.miauboxd_remote_search_not_linked))
                 MiauboxdSearchState.Linked -> CircularProgressIndicator()
@@ -747,7 +766,7 @@ private fun NativeAddDialog(
                     stringResource(
                         when {
                             needsAccount -> KMR.strings.miauboxd_native_allow
-                            canRetry -> KMR.strings.miauboxd_native_retry
+                            canRetry || commitResult == MiauboxdNativeCommitted.Retryable -> KMR.strings.miauboxd_native_retry
                             refine -> KMR.strings.miauboxd_native_refine_action
                             else -> MR.strings.action_track
                         },
@@ -759,7 +778,10 @@ private fun NativeAddDialog(
             TextButton(enabled = canDismiss, onClick = onDismiss) {
                 Text(
                     stringResource(
-                        if (prepared is MiauboxdNativePrepared.Failed || prepared == MiauboxdNativePrepared.Unavailable) {
+                        if (prepared is MiauboxdNativePrepared.Failed ||
+                            prepared == MiauboxdNativePrepared.Unavailable ||
+                            (commitResult != null && commitResult != MiauboxdNativeCommitted.Retryable)
+                        ) {
                             KMR.strings.miauboxd_native_back_to_search
                         } else {
                             MR.strings.action_cancel

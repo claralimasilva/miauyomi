@@ -42,8 +42,13 @@ fun WhatsNewDialog(
             }
         },
         text = {
+            val formattedNotes = remember(notes) {
+                notes?.lines()?.joinToString("\n") { line ->
+                    if (line.startsWith("- ")) "• " + line.removePrefix("- ") else line
+                }
+            }
             Text(
-                text = notes ?: context.getString(R.string.miauyomi_changelog_unavailable),
+                text = formattedNotes ?: context.getString(R.string.miauyomi_changelog_unavailable),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },

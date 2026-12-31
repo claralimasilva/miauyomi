@@ -23,6 +23,9 @@ class AppUpdateJob(private val context: Context, workerParams: WorkerParameters)
             Result.success()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: java.io.IOException) {
+            xLogE("Transient error checking official Miauyomi update", e)
+            Result.retry()
         } catch (e: Exception) {
             xLogE("Unable to check official Miauyomi update", e)
             Result.success()

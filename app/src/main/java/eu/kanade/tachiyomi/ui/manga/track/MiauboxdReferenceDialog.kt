@@ -257,9 +257,27 @@ private fun MiauboxdReferenceDialogContent(
                             }
                         }
                         if (options.activeLink != null) {
+                            var confirmStop by remember(options.activeLink) { mutableStateOf(false) }
                             Text(stringResource(KMR.strings.miauboxd_monitor_stop_help))
-                            TextButton(onClick = { stopMonitoring() }, enabled = !saving) {
-                                Text(stringResource(KMR.strings.miauboxd_monitor_stop))
+                            TextButton(
+                                onClick = {
+                                    if (confirmStop) {
+                                        stopMonitoring()
+                                    } else {
+                                        confirmStop = true
+                                    }
+                                },
+                                enabled = !saving,
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (confirmStop) {
+                                            KMR.strings.miauboxd_monitor_stop_confirm
+                                        } else {
+                                            KMR.strings.miauboxd_monitor_stop
+                                        },
+                                    ),
+                                )
                             }
                         } else if (!options.canConfirm) {
                             Text(stringResource(KMR.strings.miauboxd_monitor_relink_unavailable))
@@ -282,6 +300,9 @@ private fun MiauboxdReferenceDialogContent(
                                 stringResource(KMR.strings.miauboxd_reference_open_error),
                                 color = MaterialTheme.colorScheme.error,
                             )
+                        }
+                        if (saving) {
+                            CircularProgressIndicator()
                         }
                         if (failedSave) {
                             Text(stringResource(KMR.strings.miauboxd_reference_error), color = MaterialTheme.colorScheme.error)
@@ -517,7 +538,13 @@ internal fun rememberMiauboxdMonitorPresentation(
                                     ) ?: return@withCurrentMonitorSelection null
                                     MiauboxdMonitorPresentation(remote, localProgress)
                                 }
-                                if (publish(refreshedPresentation) && refreshedPresentation?.remote != null) {
+                                val localProgress = refreshedPresentation?.localProgress
+                                val hasPendingWork = localProgress != null && (
+                                    localProgress.hasPendingEvents ||
+                                        localProgress.catalogState == "pending" ||
+                                        localProgress.catalogState == "begun"
+                                    )
+                                if (publish(refreshedPresentation) && hasPendingWork) {
                                     runCatching { MiauboxdMonitorJob.schedule(context) }
                                 }
                             }

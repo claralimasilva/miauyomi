@@ -23,26 +23,31 @@ internal class MiauboxdLinkedTickets(
     private val now: () -> Long,
     private val random: () -> String,
 ) {
-    private data class Entry(val token: String, val expires: Long, val ticket: MiauboxdLinkedTicket)
-    private var pending: Entry? = null
+    private data class Entry(val expires: Long, val ticket: MiauboxdLinkedTicket)
+    private val pending = LinkedHashMap<String, Entry>()
 
     @Synchronized
     fun issue(ticket: MiauboxdLinkedTicket): String {
+        val currentTime = now()
+        pending.entries.removeAll { it.value.expires <= currentTime }
+        while (pending.size >= MAX_PENDING_TICKETS) {
+            val eldest = pending.entries.iterator().next().key
+            pending.remove(eldest)
+        }
         val token = random()
-        pending = Entry(token, now() + 15_000, ticket)
+        pending[token] = Entry(currentTime + 15_000, ticket)
         return token
     }
 
     @Synchronized
     fun consume(token: String): MiauboxdLinkedTicket? {
-        val entry = pending ?: return null
-        if (entry.expires <= now()) {
-            pending = null
-            return null
-        }
-        if (entry.token != token) return null
-        pending = null
+        val entry = pending.remove(token) ?: return null
+        if (entry.expires <= now()) return null
         return entry.ticket
+    }
+
+    companion object {
+        private const val MAX_PENDING_TICKETS = 8
     }
 }
 

@@ -132,7 +132,11 @@ class MiauboxdSearchActivity : BaseActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val next = MiauboxdSearchRequest.parse(intent.action, intent.dataString) ?: return
+        val next = MiauboxdSearchRequest.parse(intent.action, intent.dataString)
+        if (next == null) {
+            refuse()
+            return
+        }
         if (!MiauboxdSearchTaskRouter.matchesTask(this, intent) || !accessAllowed()) {
             refuse()
             return
