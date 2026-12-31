@@ -25,13 +25,14 @@ import java.security.MessageDigest
 /** Local-only, single-work capability. Never exposes an ID, title, row or account. */
 class MiauboxdPresenceProvider : ContentProvider() {
 
-    private var nextAllowedCall = 0L
+    private val nextAllowedCallByMethod = mutableMapOf<String, Long>()
 
     @Synchronized
-    private fun allowOneCall(): Boolean {
+    private fun allowOneCall(method: String): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (now < nextAllowedCall) return false
-        nextAllowedCall = now + 500
+        val nextAllowed = nextAllowedCallByMethod[method] ?: 0L
+        if (now < nextAllowed) return false
+        nextAllowedCallByMethod[method] = now + 500
         return true
     }
 
@@ -91,7 +92,7 @@ class MiauboxdPresenceProvider : ContentProvider() {
             } else {
                 null
             }
-            if (!allowOneCall()) return unavailable()
+            if (!allowOneCall(method)) return unavailable()
             val identity = Binder.clearCallingIdentity()
             try {
                 val result = runBlocking {

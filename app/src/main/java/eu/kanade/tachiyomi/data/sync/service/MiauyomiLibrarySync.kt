@@ -136,6 +136,7 @@ internal class MiauyomiLibrarySync(
                 .filter { !forBackup || it.id != 0L }
                 .map { it.name }
                 .filter { forBackup || (it.isNotBlank() && it.length <= 256) }
+            val categorySet = categories.toHashSet()
             // KMK <--
             // Only the large-backup export sees explicitly restored, untracked works.
             val restoredIds = if (forBackup) {
@@ -191,7 +192,7 @@ internal class MiauyomiLibrarySync(
                     favoriteChangedAt = manga.favoriteModifiedAt?.coerceAtLeast(0) ?: 0,
                     addedAt = manga.dateAdded.coerceAtLeast(0),
                     categories = categoriesQueries.getCategoriesByMangaId(manga.id).executeAsList()
-                        .map { it.name }.filter { it in categories }.distinct().sorted(),
+                        .map { it.name }.filter { it in categorySet }.distinct().sorted(),
                     chapters = chapters,
                 )
             }

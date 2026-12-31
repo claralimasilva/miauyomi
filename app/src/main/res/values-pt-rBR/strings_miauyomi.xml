@@ -5,10 +5,6 @@
     <string name="miauyomi_version_pending">Aguardando confirmação do servidor</string>
     <string name="miauyomi_version_unavailable">Não foi possível consultar</string>
     <string name="miauyomi_update">Atualizar Miauyomi</string>
-    <string name="miauyomi_update_connect_detail">As versões privadas precisam de autorização do GitHub. Talvez você precise entrar de novo ao fechar o app.</string>
-    <string name="miauyomi_update_connect">Conectar ao GitHub</string>
-    <string name="miauyomi_update_code">Use este código no GitHub: %1$s. Volte ao Miauyomi depois de autorizar.</string>
-    <string name="miauyomi_update_authorize">Copiar código e abrir GitHub</string>
     <string name="miauyomi_update_checking">Verificando…</string>
     <string name="miauyomi_update_no_access">O APK oficial ainda não está disponível para download interno. Tente novamente mais tarde.</string>
     <string name="miauyomi_update_error">Não consegui verificar ou instalar a atualização. Nenhum APK sem verificação foi instalado.</string>
@@ -19,7 +15,6 @@
     <string name="miauyomi_update_available">O Miauyomi %1$s está disponível.</string>
     <string name="miauyomi_update_current">Nenhuma versão mais recente disponível.</string>
     <string name="miauyomi_update_download">Baixar APK</string>
-    <string name="miauyomi_update_downloading">Baixando e verificando…</string>
     <string name="miauyomi_update_progress">Baixando APK… %1$d%% (%2$s / %3$s)</string>
     <string name="miauyomi_update_progress_bytes">Baixando APK… %1$s baixados</string>
     <string name="miauyomi_update_verifying">Verificando o APK…</string>
@@ -50,7 +45,7 @@
         <item quantity="other">Ocultar %d obras</item>
     </plurals>
     <string name="miauyomi_changelog_title">Novidades do Miauyomi</string>
-    <string name="miauyomi_changelog_unavailable">As notas desta versão ainda não estão disponíveis. Nenhuma nota do Komikku será exibida como se fosse do Miauyomi.</string>
+    <string name="miauyomi_changelog_unavailable">As notas desta versão ainda não estão disponíveis.</string>
     <string name="miauyomi_update_notice_settings">Notificações de atualização</string>
     <string name="miauyomi_update_notice_settings_detail">Gerencie os avisos de novas versões oficiais do Miauyomi.</string>
     <string name="miauyomi_missing_extension_label">Extensão não instalada: %1$s</string>

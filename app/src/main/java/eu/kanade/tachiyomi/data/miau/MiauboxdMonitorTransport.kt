@@ -22,6 +22,7 @@ import tachiyomi.data.chapter.MiauboxdLinkRetire
 import tachiyomi.data.chapter.MiauboxdMonitorStore
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.security.MessageDigest
@@ -231,21 +232,13 @@ internal object MiauboxdMonitorRpc {
                 conn.setFixedLengthStreamingMode(bytes.size)
                 conn.outputStream.use { it.write(bytes) }
                 val status = conn.responseCode
-                val body = if (status == 200) {
-                    conn.inputStream.use { input ->
-                        val output = ByteArrayOutputStream()
-                        val buffer = ByteArray(4096)
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            require(output.size() + n <= 32768)
-                            output.write(buffer, 0, n)
-                        }
-                        output.toByteArray().decodeToString(throwOnInvalidSequence = true)
-                    }
-                } else {
-                    ""
+                // KMK -->
+                val body = when {
+                    status == 200 -> readBoundedUtf8(conn.inputStream)
+                    name == RETIRE_RPC && status == 409 -> readBoundedUtf8(conn.errorStream)
+                    else -> ""
                 }
+                // KMK <--
                 val receiptClock = if (name == MiauboxdReceiptWire.MATCH_RPC && status == 200) {
                     val date = conn.headerFields.entries.filter { it.key?.equals("Date", ignoreCase = true) == true }
                         .flatMap { it.value }.singleOrNull()
@@ -260,6 +253,21 @@ internal object MiauboxdMonitorRpc {
                 conn.disconnect()
             }
         }
+
+    internal fun readBoundedUtf8(stream: InputStream?, maxBytes: Int = 32768): String {
+        if (stream == null) return ""
+        return stream.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                require(output.size() + n <= maxBytes)
+                output.write(buffer, 0, n)
+            }
+            output.toByteArray().decodeToString(throwOnInvalidSequence = true)
+        }
+    }
 }
 
 /** A stop is local first; the old remote UUID must be retired before a new

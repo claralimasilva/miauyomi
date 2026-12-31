@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -249,7 +250,11 @@ class MiauboxdMonitorJob(private val context: Context, params: WorkerParameters)
                     MiauboxdDrainStep.PROGRESS -> Unit
                 }
             }
-            return Result.retry()
+            val continuationCount = inputData.getInt(KEY_CONTINUATION_COUNT, 0)
+            if (continuationCount < MAX_CONTINUATIONS) {
+                scheduleContinuation(context, continuationCount + 1)
+            }
+            return Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (_: java.io.IOException) {
@@ -261,6 +266,8 @@ class MiauboxdMonitorJob(private val context: Context, params: WorkerParameters)
 
     companion object {
         private const val TAG = "MiauboxdMonitorDelivery"
+        private const val KEY_CONTINUATION_COUNT = "continuation_count"
+        private const val MAX_CONTINUATIONS = 64
         internal val projectionChanges = MutableStateFlow(0L)
 
         /**
@@ -296,10 +303,19 @@ class MiauboxdMonitorJob(private val context: Context, params: WorkerParameters)
         }
 
         internal fun schedule(context: Context) {
+            enqueue(context, continuationCount = 0)
+        }
+
+        private fun scheduleContinuation(context: Context, continuationCount: Int) {
+            enqueue(context, continuationCount = continuationCount)
+        }
+
+        private fun enqueue(context: Context, continuationCount: Int) {
             if (!MiauboxdMonitorGate.enabled) return
             val request = OneTimeWorkRequestBuilder<MiauboxdMonitorJob>()
                 .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+                .setInputData(workDataOf(KEY_CONTINUATION_COUNT to continuationCount))
                 .addTag(TAG)
                 .build()
             // A completion arriving as a worker finishes must not be lost.

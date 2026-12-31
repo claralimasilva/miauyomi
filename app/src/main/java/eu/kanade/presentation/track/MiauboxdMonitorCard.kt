@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -156,18 +157,20 @@ internal fun MiauboxdMonitorCard(
     val open = onOpenDirect ?: onManage
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.clickable(onClick = open)) {
-                MiauboxdLogoIcon()
-            }
-            Box(
+            Row(
                 modifier = Modifier
                     .height(48.dp)
                     .weight(1f)
-                    .clickable(onClick = open)
-                    .padding(start = 16.dp),
-                contentAlignment = Alignment.CenterStart,
+                    .clickable(onClick = open),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                MiauboxdLogoIcon()
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = remote?.title ?: title,
                         modifier = Modifier.weight(1f, fill = false),
@@ -183,6 +186,14 @@ internal fun MiauboxdMonitorCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
+                    if (refreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(14.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
                 }
             }
             VerticalDivider()

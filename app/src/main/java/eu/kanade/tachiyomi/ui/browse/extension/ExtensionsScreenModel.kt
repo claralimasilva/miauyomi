@@ -16,6 +16,7 @@ import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -285,6 +286,13 @@ class ExtensionsScreenModel(
                         context.resources.getQuantityString(R.plurals.miauyomi_extension_recheck_count, count, count)
                     }
                     context.toast(message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                withUIContext {
+                    val context = Injekt.get<Application>()
+                    context.toast(context.getString(R.string.miauyomi_extension_recheck_none))
                 }
             } finally {
                 mutableState.update { it.copy(isRefreshing = false) }

@@ -48,7 +48,7 @@ internal suspend fun restoreBackupSourceMetadata(
             stubSourceRepository.upsertStubSource(sourceId, source.lang, sourceName)
         }
         val extensionName = source.extensionName?.trim()?.takeIf { it.length in 1..256 && it != sourceId.toString() }
-        val extensionPackage = source.extensionPackage?.takeIf { it.length <= 255 && packagePattern.matches(it) }
+        val extensionPackage = source.extensionPackage?.takeIf { it.length <= 256 && packagePattern.matches(it) }
         if (extensionName != null && preferences.getString("$sourceId.name", null) == null) {
             editor.putString("$sourceId.name", extensionName)
         }

@@ -1,8 +1,10 @@
 package eu.kanade.presentation.more.settings.screen
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.format.DateUtils
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +75,7 @@ import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.toast
+import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CancellationException
@@ -98,6 +102,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.IOException
 import androidx.compose.ui.res.stringResource as androidStringResource
 
 object SettingsDataScreen : SearchableSettings {
@@ -650,6 +655,8 @@ object SettingsDataScreen : SearchableSettings {
     private fun getMiauAccountPreferences(): List<Preference> {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
+        val syncPreferences = remember { Injekt.get<SyncPreferences>() }
+        val lastSyncTimestamp by syncPreferences.lastSyncTimestamp().collectAsState()
         val account = remember(context) { MiauAccount.get(context) }
         if (!account.isConfigured) {
             return listOf(
@@ -659,51 +666,107 @@ object SettingsDataScreen : SearchableSettings {
                 ),
             )
         }
-        return listOf(
-            Preference.PreferenceItem.TextPreference(
-                title = stringResource(KMR.strings.miauyomi_cloud_sign_in),
-                subtitle = stringResource(KMR.strings.miauyomi_cloud_sign_in_subtitle),
-                onClick = {
+        val sessionEpoch by account.miauboxdSessionChanges.collectAsState()
+        var isSignedIn by remember(account) { mutableStateOf<Boolean?>(null) }
+        var isBusy by remember { mutableStateOf(false) }
+
+        LaunchedEffect(account, sessionEpoch) {
+            isSignedIn = try {
+                account.hasMiauboxdLocalAccount()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        val statusSubtitle = when {
+            isBusy || isSignedIn == null -> stringResource(KMR.strings.miauyomi_cloud_checking)
+            isSignedIn == true && lastSyncTimestamp > 0L -> {
+                "${stringResource(KMR.strings.miauyomi_cloud_signed_in_summary)} · ${
+                    DateUtils.getRelativeTimeSpanString(
+                        lastSyncTimestamp,
+                        System.currentTimeMillis(),
+                        DateUtils.MINUTE_IN_MILLIS,
+                    )
+                }"
+            }
+            isSignedIn == true -> stringResource(KMR.strings.miauyomi_cloud_signed_in_summary)
+            else -> stringResource(KMR.strings.miauyomi_cloud_sign_in_subtitle)
+        }
+
+        val signInPref = Preference.PreferenceItem.TextPreference(
+            title = stringResource(KMR.strings.miauyomi_cloud_sign_in),
+            subtitle = statusSubtitle,
+            enabled = !isBusy,
+            onClick = {
+                if (isBusy) return@TextPreference
+                isBusy = true
+                scope.launch {
+                    try {
+                        if (account.session() == null) {
+                            account.startSignIn(context)
+                        } else {
+                            isSignedIn = true
+                            context.toast(KMR.strings.miauyomi_cloud_already_signed_in)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: ActivityNotFoundException) {
+                        context.toast(KMR.strings.miauyomi_cloud_no_browser)
+                    } catch (_: IOException) {
+                        context.toast(KMR.strings.miauyomi_cloud_sign_in_offline)
+                    } catch (_: Exception) {
+                        context.toast(KMR.strings.miauyomi_cloud_sign_in_failed)
+                    } finally {
+                        isBusy = false
+                    }
+                }
+            },
+        )
+
+        val syncNowPref = Preference.PreferenceItem.TextPreference(
+            title = stringResource(SYMR.strings.pref_sync_now),
+            subtitle = "${stringResource(KMR.strings.miauyomi_cloud_sync_subtitle)}\n$statusSubtitle",
+            enabled = !isBusy,
+            onClick = {
+                if (isBusy) return@TextPreference
+                if (!SyncDataJob.isRunning(context)) {
+                    SyncDataJob.startNow(context, manual = true)
+                } else {
+                    context.toast(SYMR.strings.sync_in_progress)
+                }
+            },
+        )
+
+        val signOutPref = Preference.PreferenceItem.TextPreference(
+            title = stringResource(KMR.strings.miauyomi_cloud_sign_out),
+            enabled = !isBusy,
+            onClick = {
+                if (isBusy) return@TextPreference
+                if (SyncDataJob.isRunning(context)) {
+                    context.toast(SYMR.strings.sync_in_progress)
+                } else {
+                    isBusy = true
                     scope.launch {
                         try {
-                            if (account.session() == null) {
-                                account.startSignIn(context)
-                            } else {
-                                context.toast(KMR.strings.miauyomi_cloud_already_signed_in)
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            context.toast(KMR.strings.miauyomi_cloud_unavailable)
-                        }
-                    }
-                },
-            ),
-            Preference.PreferenceItem.TextPreference(
-                title = stringResource(SYMR.strings.pref_sync_now),
-                subtitle = stringResource(KMR.strings.miauyomi_cloud_sync_subtitle),
-                onClick = {
-                    if (!SyncDataJob.isRunning(context)) {
-                        SyncDataJob.startNow(context, manual = true)
-                    } else {
-                        context.toast(SYMR.strings.sync_in_progress)
-                    }
-                },
-            ),
-            Preference.PreferenceItem.TextPreference(
-                title = stringResource(KMR.strings.miauyomi_cloud_sign_out),
-                onClick = {
-                    if (SyncDataJob.isRunning(context)) {
-                        context.toast(SYMR.strings.sync_in_progress)
-                    } else {
-                        scope.launch {
+                            context.workManager.cancelUniqueWork(SyncDataJob.TAG_MANUAL)
                             account.signOut()
+                            isSignedIn = false
                             context.toast(KMR.strings.miauyomi_cloud_signed_out)
+                        } finally {
+                            isBusy = false
                         }
                     }
-                },
-            ),
+                }
+            },
         )
+
+        return if (isSignedIn == true) {
+            listOf(syncNowPref, signOutPref)
+        } else {
+            listOf(signInPref)
+        }
     }
 
     @Composable

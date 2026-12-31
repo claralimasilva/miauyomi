@@ -2,6 +2,7 @@ package eu.kanade.presentation.more.settings.screen.data
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -36,6 +38,8 @@ import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsScreen
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -74,33 +78,39 @@ class RestoreExtensionsScreen : Screen() {
                 failed = true
             }
         }
-        val groups = remember(works, active, available, initialized, context) {
-            if (!initialized) {
-                emptyList()
+        val groups by produceState<List<RestoreExtensionGroup>?>(
+            initialValue = null,
+            key1 = Triple(works, active, available),
+            key2 = initialized,
+        ) {
+            value = if (!initialized || works == null) {
+                null
             } else {
-                val entries = works.orEmpty()
-                val activeIds = active.map { it.id }.toSet()
-                val missing = entries.asSequence()
-                    .map { it.sourceId }
-                    .filter { it != 0L && it !in activeIds }
-                    .toSet()
-                val matches = mutableMapOf<Long, MutableList<Extension.Available>>()
-                for (extension in available) {
-                    for (source in extension.sources) {
-                        if (source.id in missing) {
-                            matches.getOrPut(source.id) { mutableListOf() }.add(extension)
+                withContext(Dispatchers.IO) {
+                    val entries = works.orEmpty()
+                    val activeIds = active.map { it.id }.toSet()
+                    val missing = entries.asSequence()
+                        .map { it.sourceId }
+                        .filter { it != 0L && it !in activeIds }
+                        .toSet()
+                    val matches = mutableMapOf<Long, MutableList<Extension.Available>>()
+                    for (extension in available) {
+                        for (source in extension.sources) {
+                            if (source.id in missing) {
+                                matches.getOrPut(source.id) { mutableListOf() }.add(extension)
+                            }
                         }
                     }
+                    val hints = missing.associateWith { id ->
+                        val saved = readBackupExtensionReference(context, id)
+                        val candidates = matches[id].orEmpty()
+                        RestoreSourceHint(
+                            label = missingExtensionLabel(id, candidates.map { it.name }, saved.name, sources.getOrStub(id).name),
+                            verifiedPackage = candidates.map { it.pkgName }.distinct().singleOrNull(),
+                        )
+                    }
+                    restoreExtensionGroups(entries, activeIds, hints)
                 }
-                val hints = missing.associateWith { id ->
-                    val saved = readBackupExtensionReference(context, id)
-                    val candidates = matches[id].orEmpty()
-                    RestoreSourceHint(
-                        label = missingExtensionLabel(id, candidates.map { it.name }, saved.name, sources.getOrStub(id).name),
-                        verifiedPackage = candidates.map { it.pkgName }.distinct().singleOrNull(),
-                    )
-                }
-                restoreExtensionGroups(entries, activeIds, hints)
             }
         }
 
@@ -133,12 +143,25 @@ class RestoreExtensionsScreen : Screen() {
                             }
                         }
                     }
-                    !initialized || works == null -> item { LinearProgressIndicator() }
-                    groups.isEmpty() -> item {
+                    !initialized || works == null || groups == null -> item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = tachiyomi.presentation.core.i18n.stringResource(tachiyomi.i18n.MR.strings.loading),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    groups.isNullOrEmpty() -> item {
                         ListItem(headlineContent = { Text(stringResource(R.string.miauyomi_restore_extensions_ready)) })
                     }
                     else -> {
-                        for (group in groups) {
+                        for (group in groups.orEmpty()) {
                             item(key = group.key) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

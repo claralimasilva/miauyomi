@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.miau
 
+import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,9 +15,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -166,8 +168,11 @@ internal object MiauboxdPublicCatalogCodec {
 }
 
 internal class MiauboxdPublicCatalog {
-    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .callTimeout(12, TimeUnit.SECONDS).build()
+    private val client = Injekt.get<NetworkHelper>().client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .build()
 
     suspend fun search(term: String): List<MiauboxdPublicCandidate> {
         var failed = false

@@ -10,10 +10,12 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +40,7 @@ import eu.kanade.tachiyomi.data.updater.MiauyomiChangelog
 import eu.kanade.tachiyomi.data.updater.MiauyomiDownloadProgress
 import eu.kanade.tachiyomi.data.updater.MiauyomiPrivateUpdates
 import eu.kanade.tachiyomi.data.updater.MiauyomiVersionFeed
+import eu.kanade.tachiyomi.util.system.copyToClipboard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,8 +62,9 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     var latestRelease by remember { mutableStateOf<MiauyomiVersionFeed.Release?>(null) }
     var loading by remember { mutableStateOf(true) }
     // A destroyed screen cancels its transfer. Restore only the interruption
-    // marker, never a stale percentage or an unverified temporary file.
+    // marker, or the path of an already verified APK, never a stale percentage.
     var transferInterrupted by rememberSaveable { mutableStateOf(false) }
+    var readyApkPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     suspend fun requireCurrent(token: Any) {
         currentCoroutineContext().ensureActive()
@@ -111,12 +115,19 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     }
 
     fun close() {
+        val currentDialog = dialog
         requestGate.invalidate()
         request?.cancel()
         request = null
         loading = false
         transferInterrupted = false
-        dialog = if (dialog is UpdateDialog.Downloading) {
+        readyApkPath = null
+        if (currentDialog is UpdateDialog.Ready) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { currentDialog.file.delete() }
+            }
+        }
+        dialog = if (currentDialog is UpdateDialog.Downloading) {
             UpdateDialog.Message(R.string.miauyomi_update_cancelled)
         } else {
             null
@@ -125,6 +136,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
 
     fun checkNow() {
         loading = true
+        dialog = UpdateDialog.Message(R.string.miauyomi_update_checking)
         runUpdate { token ->
             val release = try {
                 MiauyomiVersionFeed.latest(forceRefresh = true).also {
@@ -150,13 +162,21 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
     }
 
     LaunchedEffect(openUpdateDialog) {
-        if (transferInterrupted && request == null) {
+        val savedReady = readyApkPath?.let(::File)?.takeIf { it.isFile && it.exists() }
+        if (savedReady != null) {
+            loading = false
+            transferInterrupted = false
+            dialog = UpdateDialog.Ready(savedReady)
+        } else if (transferInterrupted && request == null) {
+            readyApkPath = null
             transferInterrupted = false
             loading = false
             dialog = UpdateDialog.Message(R.string.miauyomi_update_cancelled)
         } else if (openUpdateDialog) {
+            readyApkPath = null
             checkNow()
         } else {
+            readyApkPath = null
             loading = true
             runUpdate { token ->
                 try {
@@ -178,7 +198,11 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
             enabled = !loading,
             onClick = { if (!loading && dialog == null) checkNow() },
         ) {
-            Text(stringResource(R.string.miauyomi_update))
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                Text(stringResource(R.string.miauyomi_update))
+            }
         }
         Text(
             stringResource(R.string.miauyomi_version_installed, BuildConfig.VERSION_NAME),
@@ -215,7 +239,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
             ) {
                 Text(
                     when (state) {
-                        is UpdateDialog.Available -> stringResource(R.string.miauyomi_update_available, state.asset.tag)
+                        is UpdateDialog.Available -> stringResource(R.string.miauyomi_update_available, state.asset.tag.removePrefix("v"))
                         is UpdateDialog.Ready -> stringResource(R.string.miauyomi_update_ready)
                         is UpdateDialog.Downloading -> when (val progress = state.progress) {
                             is MiauyomiDownloadProgress.Transfer -> {
@@ -274,6 +298,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                             try {
                                 requireCurrent(token)
                                 transferInterrupted = false
+                                readyApkPath = file.absolutePath
                                 dialog = UpdateDialog.Ready(file)
                             } catch (e: CancellationException) {
                                 file.delete()
@@ -297,6 +322,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                                 )
                             }
                         } catch (_: Exception) {
+                            readyApkPath = null
                             dialog = UpdateDialog.Message(R.string.miauyomi_update_error)
                         }
                     },
@@ -308,7 +334,7 @@ internal fun MiauyomiUpdateButton(openUpdateDialog: Boolean = false) {
                             try {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MIAUYOMI_RELEASES_URL)))
                             } catch (_: Exception) {
-                                // Keep the message visible; no install/download fallback.
+                                context.copyToClipboard(MIAUYOMI_RELEASES_URL, MIAUYOMI_RELEASES_URL)
                             }
                         }) { Text(stringResource(R.string.miauyomi_update_open_official)) }
                     }

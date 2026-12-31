@@ -274,6 +274,8 @@
     <string name="miauboxd_reference_field_unavailable">—</string>
     <string name="miauboxd_reference_account_saved">Miau Account saved on this device · integration pending</string>
     <string name="miauboxd_reference_account_missing">Sign in to Miau Account · integration pending</string>
+    <string name="miauboxd_account_connected">Miau Account saved on this device</string>
+    <string name="miauboxd_account_not_connected">Sign in to Miau Account in Data and storage</string>
     <string name="miauboxd_reference_count">%1$d trackers (1 local)</string>
     <string name="miauboxd_reference_count_only_local">1 local reference</string>
     <string name="miauboxd_tracker_count_short_single">%1$d\ntracker</string>
@@ -286,6 +288,16 @@
     <string name="miauyomi_cloud_sync_subtitle">Merges favorites, categories and reading progress. Does not upload downloads or covers.</string>
     <string name="miauyomi_cloud_sign_out">Sign out of Miau Account</string>
     <string name="miauyomi_cloud_signed_out">Signed out. Your local library was kept.</string>
+    <string name="miauyomi_cloud_connecting">Connecting Miau Account…</string>
+    <string name="miauyomi_cloud_connected">Miau Account connected.</string>
+    <string name="miauyomi_cloud_sign_in_cancelled">Sign-in was cancelled. You can continue reading locally.</string>
+    <string name="miauyomi_cloud_sign_in_offline">No internet connection. Check your connection and try again.</string>
+    <string name="miauyomi_cloud_no_browser">No browser app found to open Miau Account sign-in.</string>
+    <string name="miauyomi_cloud_sign_in_failed">Could not connect Miau Account. Try signing in again from settings.</string>
+    <string name="miauyomi_cloud_sync_offline">No internet connection. Your local library was not changed.</string>
+    <string name="miauyomi_cloud_sync_failed">Sync failed. Your local library was preserved.</string>
+    <string name="miauyomi_cloud_checking">Checking account…</string>
+    <string name="miauyomi_cloud_signed_in_summary">Connected on this device</string>
     <string name="miauboxd_remote_search_open">Search my Miauboxd library</string>
     <string name="miauboxd_remote_search_query">Title or qualified manga ID</string>
     <string name="miauboxd_remote_search_hint">Search one work by its full title or an official AniList, MAL or Kitsu ID.</string>
@@ -307,6 +319,7 @@
     <string name="miauboxd_monitor_sync_unverified">Local progress · sync unverified</string>
     <string name="miauboxd_monitor_progress_local">Local progress</string>
     <string name="miauboxd_monitor_stop">Stop monitoring</string>
+    <string name="miauboxd_monitor_stop_confirm">Tap again to stop monitoring</string>
     <string name="miauboxd_monitor_stop_help">Stops chapter updates on this device. History and pending events are kept. This does not revoke consent in Miauboxd.</string>
     <string name="miauboxd_monitor_relink_unavailable">This work already has an enrollment; reconnecting is not yet supported.</string>
     <string name="miauboxd_public_catalog_results">Public catalogue</string>

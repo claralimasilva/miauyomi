@@ -38,11 +38,18 @@ internal class MiauAccountVault(private val context: Context) {
         } catch (_: FileNotFoundException) {
             return null
         }
-        require(bytes.size in 30..32768 && bytes[0] == 1.toByte())
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
-        cipher.updateAAD(name.encodeToByteArray())
-        return JSONObject(cipher.doFinal(bytes, 13, bytes.size - 13).decodeToString())
+        return try {
+            require(bytes.size in 30..32768 && bytes[0] == 1.toByte())
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
+            cipher.updateAAD(name.encodeToByteArray())
+            JSONObject(cipher.doFinal(bytes, 13, bytes.size - 13).decodeToString())
+        } catch (_: Exception) {
+            // KeyStore invalidation or corrupted ciphertext: discard the unreadable entry
+            // so the user can sign in again instead of hitting a permanent crash loop.
+            delete(name)
+            null
+        }
     }
 
     fun write(name: String, value: JSONObject) {
