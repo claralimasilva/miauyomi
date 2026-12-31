@@ -232,11 +232,14 @@ data class TrackInfoDialogHomeScreen(
                                     onSearch = { navigator.push(MiauboxdRemoteSearchScreen(mangaId)) },
                                     onOpenDirect = remoteProjection?.let { projection ->
                                         {
-                                            openMiauboxdHandoff(
+                                            val opened = openMiauboxdHandoff(
                                                 context,
                                                 projection.title,
                                                 MiauboxdLocalReference.LOOKUP_ID,
                                             )
+                                            if (!opened) {
+                                                context.toast(KMR.strings.miauboxd_reference_open_error)
+                                            }
                                         }
                                     },
                                 )

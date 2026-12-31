@@ -59,8 +59,9 @@ class SyncManager(
     enum class SyncService(val value: Int) {
         NONE(0),
         SYNCYOMI(1),
-        MIAU_ACCOUNT(2),
         // KMK -->
+        // Keep legacy value 2 (Google Drive) unmapped so old preferences safely fall back to NONE.
+        MIAU_ACCOUNT(4),
         WEB_DAV(3),
         // KMK <--
         ;

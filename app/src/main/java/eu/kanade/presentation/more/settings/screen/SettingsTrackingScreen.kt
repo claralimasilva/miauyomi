@@ -253,8 +253,8 @@ object SettingsTrackingScreen : SearchableSettings {
                 Text(
                     stringResource(
                         when (accountSaved) {
-                            true -> KMR.strings.miauboxd_reference_account_saved
-                            false -> KMR.strings.miauboxd_reference_account_missing
+                            true -> KMR.strings.miauboxd_account_connected
+                            false -> KMR.strings.miauboxd_account_not_connected
                             null -> MR.strings.loading
                         },
                     ),
@@ -266,7 +266,7 @@ object SettingsTrackingScreen : SearchableSettings {
                     imageVector = Icons.Outlined.Done,
                     modifier = Modifier.padding(4.dp).size(32.dp),
                     tint = Color(0xFF4CAF50),
-                    contentDescription = stringResource(KMR.strings.miauboxd_reference_account_saved),
+                    contentDescription = stringResource(KMR.strings.miauboxd_account_connected),
                 )
             }
         }

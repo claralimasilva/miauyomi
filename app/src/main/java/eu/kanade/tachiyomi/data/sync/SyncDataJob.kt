@@ -21,7 +21,9 @@ import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.runBlocking
 import logcat.LogPriority
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.kmk.KMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
@@ -49,6 +51,13 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         }
 
         // KMK -->
+        if (tags.contains(TAG_MANUAL) && isMiauAccountSelected() && !context.isOnline()) {
+            notifier.showSyncError(context.stringResource(KMR.strings.miauyomi_cloud_sync_offline))
+            return Result.success()
+        }
+        // KMK <--
+
+        // KMK -->
         syncStatus.start()
         // KMK <--
 
@@ -59,7 +68,11 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
             Result.success()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
-            notifier.showSyncError(e.message)
+            // KMK -->
+            notifier.showSyncError(
+                e.message ?: context.stringResource(KMR.strings.miauyomi_cloud_sync_failed),
+            )
+            // KMK <--
             Result.success() // try again next time
         } finally {
             // KMK -->

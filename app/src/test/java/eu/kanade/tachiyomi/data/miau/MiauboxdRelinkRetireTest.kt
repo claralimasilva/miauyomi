@@ -127,4 +127,17 @@ class MiauboxdRelinkRetireTest {
             acknowledge = { error("Wrong key must not acknowledge any link") },
         ) shouldBe MiauboxdRelinkReadiness.CHANGED
     }
+
+    @Test
+    fun `bounded utf8 reader decodes pt409 error body handles null and enforces limit`() {
+        MiauboxdMonitorRpc.readBoundedUtf8(null) shouldBe ""
+        val pt409 = """{"code":"PT409","message":"Monitor link unavailable","details":null,"hint":null}"""
+        val decoded = MiauboxdMonitorRpc.readBoundedUtf8(pt409.byteInputStream())
+        decoded shouldBe pt409
+        MiauboxdRpcReply(409, decoded).retireAcknowledged() shouldBe true
+        val oversize = runCatching {
+            MiauboxdMonitorRpc.readBoundedUtf8("a".repeat(33).byteInputStream(), maxBytes = 32)
+        }
+        oversize.isFailure shouldBe true
+    }
 }
