@@ -73,6 +73,29 @@ internal fun miauyomiPublicMetadataRequest(repo: String, tag: String): Request {
 }
 private const val MAX_APK_BYTES = 200L * 1024 * 1024
 
+internal fun miauyomiAssetFromVersionFeed(
+    candidate: MiauyomiVersionFeed.Release,
+    supportedAbis: List<String>,
+    repository: String = officialRepos.first(),
+): MiauyomiPrivateUpdates.Asset? {
+    if (candidate.assets.isEmpty()) return null
+    val name = runCatching {
+        miauyomiPreferredAssetName(candidate.tag, supportedAbis, candidate.assets.keys.toList())
+    }.getOrNull() ?: return null
+    val info = candidate.assets[name] ?: return null
+    if (info.size !in 1..MAX_APK_BYTES || !info.sha256.matches(Regex("[0-9a-f]{64}"))) return null
+    return MiauyomiPrivateUpdates.Asset(
+        id = 0L,
+        tag = candidate.tag,
+        digest = info.sha256,
+        length = info.size,
+        versionCode = candidate.versionCode,
+        repository = repository,
+        releaseNotes = null,
+        name = name,
+    )
+}
+
 internal class MiauyomiPrivateUpdates(
     private val context: Context,
 ) {
@@ -111,6 +134,11 @@ internal class MiauyomiPrivateUpdates(
             }
             try {
                 require(candidate.isNewerThan(BuildConfig.VERSION_CODE))
+                // Prefer signed-release metadata embedded in version.json so updates
+                // do not depend on api.github.com rate limits.
+                miauyomiAssetFromVersionFeed(candidate, Build.SUPPORTED_ABIS.toList())?.let {
+                    return@coroutineScope it
+                }
                 val tag = candidate.tag
                 val releaseTag = "miauyomi-$tag"
                 // The public APK-only mirror is the normal download channel. Try the
