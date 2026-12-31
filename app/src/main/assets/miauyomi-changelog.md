@@ -1,5 +1,10 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.17
+- O atualizador interno passa a ler tamanho, integridade e arquiteturas dos APKs direto do feed oficial, evitando bloqueios da API do GitHub e preservando o instalador verificado após rotação de tela.
+- Melhorias de estabilidade e experiência na Conta Miau e na sincronização: estado claro da sessão, proteção contra duplo clique, mensagens acionáveis offline e recuperação segura do cofre local.
+- Correções no monitorador Miauboxd [BETA]: revínculo após remoção no servidor, sincronização contínua de obras com muitos capítulos, confirmação em dois passos para parar monitoramento e feedback ao abrir o app.
+
 ## Miauyomi 2.0.16
 - O monitorador Miauboxd [BETA] atualiza automaticamente o catálogo das obras vinculadas após a atualização normal da biblioteca, incluindo os capítulos novos ainda não lidos.
 - O revínculo conclui a remoção pendente do vínculo anterior antes de confirmar um novo, preservando o histórico e o consentimento individual.
