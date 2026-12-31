@@ -5,10 +5,6 @@
     <string name="miauyomi_version_pending">Awaiting server confirmation</string>
     <string name="miauyomi_version_unavailable">Could not check</string>
     <string name="miauyomi_update">Update Miauyomi</string>
-    <string name="miauyomi_update_connect_detail">The private release needs GitHub approval. You may need to sign in again after closing the app.</string>
-    <string name="miauyomi_update_connect">Connect GitHub</string>
-    <string name="miauyomi_update_code">Use this code on GitHub: %1$s. Return to Miauyomi once you approve access.</string>
-    <string name="miauyomi_update_authorize">Copy code and open GitHub</string>
     <string name="miauyomi_update_checking">Checking…</string>
     <string name="miauyomi_update_no_access">The official APK is not available for in-app download yet. Please try again later.</string>
     <string name="miauyomi_update_error">Could not verify or install this update. No unverified APK was installed.</string>
@@ -19,7 +15,6 @@
     <string name="miauyomi_update_available">Miauyomi %1$s is available.</string>
     <string name="miauyomi_update_current">No newer version is available.</string>
     <string name="miauyomi_update_download">Download</string>
-    <string name="miauyomi_update_downloading">Downloading and verifying…</string>
     <string name="miauyomi_update_progress">Downloading APK… %1$d%% (%2$s / %3$s)</string>
     <string name="miauyomi_update_progress_bytes">Downloading APK… %1$s downloaded</string>
     <string name="miauyomi_update_verifying">Verifying the APK…</string>
