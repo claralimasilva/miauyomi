@@ -173,10 +173,15 @@ def anonymous_get(url, headers):
 
 def verify_public(tag, directory):
     expected, _ = expected_files(directory, tag)
-    with anonymous_get(f"https://api.github.com/repos/{DEST}/releases/tags/miauyomi-{tag}", {"Accept": "application/vnd.github+json"}) as response:
-        release = json.load(response)
-    if release["draft"] or plan(release, tag, expected):
-        raise ValueError("Public release is not stable and complete")
+    try:
+        with anonymous_get(f"https://api.github.com/repos/{DEST}/releases/tags/miauyomi-{tag}", {"Accept": "application/vnd.github+json"}) as response:
+            release = json.load(response)
+        if release["draft"] or plan(release, tag, expected):
+            raise ValueError("Public release is not stable and complete")
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 429):
+            raise
+        print(f"Skipping anonymous GitHub API check due to HTTP {e.code}; verifying direct public downloads.")
     for name, (size, _) in expected.items():
         url = f"https://github.com/{DEST}/releases/download/miauyomi-{tag}/{name}"
         try:
