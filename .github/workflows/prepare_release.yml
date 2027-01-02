@@ -82,25 +82,25 @@ jobs:
           git switch -c "$branch"
           if ! python3 scripts/qa/miauyomi_release_notes.py "v$next_version" app/src/main/assets/miauyomi-changelog.md >/dev/null 2>&1; then
             python3 - "$next_version" "$tag" <<'PY'
-import subprocess, sys
-from pathlib import Path
+          import subprocess, sys
+          from pathlib import Path
 
-ver, prev_tag = sys.argv[1], sys.argv[2]
-log = subprocess.check_output(
-    ["git", "log", "--no-merges", "--format=- %s", f"{prev_tag}..HEAD"],
-    text=True,
-).strip()
-bullets = [line for line in log.splitlines() if line.strip()][:8] or [f"- Atualização de manutenção Miauyomi {ver}."]
-changelog = Path("app/src/main/assets/miauyomi-changelog.md")
-text = changelog.read_text(encoding="utf-8")
-header = "# Novidades do Miauyomi\n\n"
-section = f"## Miauyomi {ver}\n" + "\n".join(bullets) + "\n\n"
-if text.startswith(header):
-    text = header + section + text[len(header):]
-else:
-    text = section + text
-changelog.write_text(text, encoding="utf-8")
-PY
+          ver, prev_tag = sys.argv[1], sys.argv[2]
+          log = subprocess.check_output(
+              ["git", "log", "--no-merges", "--format=- %s", f"{prev_tag}..HEAD"],
+              text=True,
+          ).strip()
+          bullets = [line for line in log.splitlines() if line.strip()][:8] or [f"- Atualização de manutenção Miauyomi {ver}."]
+          changelog = Path("app/src/main/assets/miauyomi-changelog.md")
+          text = changelog.read_text(encoding="utf-8")
+          header = "# Novidades do Miauyomi\n\n"
+          section = f"## Miauyomi {ver}\n" + "\n".join(bullets) + "\n\n"
+          if text.startswith(header):
+              text = header + section + text[len(header):]
+          else:
+              text = section + text
+          changelog.write_text(text, encoding="utf-8")
+          PY
           fi
           git add -- app/build.gradle.kts app/src/main/assets/miauyomi-changelog.md
           git commit -m "Prepara a versão $next_version"
