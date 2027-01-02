@@ -68,6 +68,20 @@ internal class MiauyomiLibrarySync(
     }
 
     // KMK -->
+    suspend fun syncManually() {
+        val v2 = MiauyomiBackupV2Client.forManualSync(account) ?: return sync()
+        syncLock.withLock {
+            val session = account.session() ?: error("Entre na Conta Miau para sincronizar.")
+            val local = readLibrary(forBackup = true)
+            val merged = v2.syncLibrary(session, local) {
+                fetch(session)?.payload ?: MiauyomiLibrarySnapshot()
+            }
+            account.withCurrentRestoreSession(session) {
+                apply(merged, largeSync = true)
+            }
+        }
+    }
+
     suspend fun backupLibrary(): BackupManifest = syncLock.withLock {
         val backup = MiauyomiLibraryBackup(checkNotNull(backupGateway) { "Backup S3 indisponível." })
         val session = checkNotNull(account.session())
@@ -217,7 +231,11 @@ internal class MiauyomiLibrarySync(
     }
 
     // KMK -->
-    private suspend fun apply(library: MiauyomiLibrarySnapshot, restoring: Boolean = false) {
+    private suspend fun apply(
+        library: MiauyomiLibrarySnapshot,
+        restoring: Boolean = false,
+        largeSync: Boolean = false,
+    ) {
         // The gzip reader has already validated the entire snapshot before taking the account lock.
         if (!restoring) library.validate()
         // KMK <--
@@ -236,7 +254,7 @@ internal class MiauyomiLibrarySync(
                 if (source == 0L || source == MERGED_SOURCE_ID) return@forEach
                 val old = mangasQueries.getMangaByUrlAndSource(work.locator, source).executeAsOneOrNull()
                 // KMK -->
-                if (!restoring && old == null && !work.favorite) return@forEach
+                if (!restoring && !largeSync && old == null && !work.favorite) return@forEach
                 // KMK <--
                 val mangaId = old?._id ?: run {
                     mangasQueries.insert(
@@ -251,7 +269,7 @@ internal class MiauyomiLibrarySync(
                     )
                     mangasQueries.selectLastInsertedRowId().executeAsOne().also {
                         // KMK -->
-                        if (!restoring || work.favoriteChangedAt != 0L) {
+                        if ((!restoring && !largeSync) || work.favoriteChangedAt != 0L) {
                             mangasQueries.setFavoriteModifiedAt(work.favoriteChangedAt, it)
                         }
                         // KMK <--
@@ -260,7 +278,7 @@ internal class MiauyomiLibrarySync(
                 // KMK -->
                 // Keep unknown favorite timestamps null. The backup-only marker is local and
                 // transactional; ordinary catalog rows and V1 sync selection stay unchanged.
-                if (restoring && !(old?.favorite ?: work.favorite) &&
+                if ((restoring || largeSync) && !(old?.favorite ?: work.favorite) &&
                     (if (old == null) work.favoriteChangedAt == 0L else old.favorite_modified_at == null)
                 ) {
                     miauyomi_backup_membershipQueries.markRestored(mangaId)
@@ -297,8 +315,9 @@ internal class MiauyomiLibrarySync(
                     val chapter = if (restoring) {
                         null
                     } else {
-                        chaptersQueries.getChapterByUrlAndMangaId(progress.locator, mangaId)
-                            .executeAsList().singleOrNull()
+                        val matches = chaptersQueries.getChapterByUrlAndMangaId(progress.locator, mangaId).executeAsList()
+                        check(!largeSync || matches.size <= 1) { "Capítulo duplicado durante a sincronização." }
+                        matches.singleOrNull()
                     }
                     if (chapter == null) {
                         // KMK <--

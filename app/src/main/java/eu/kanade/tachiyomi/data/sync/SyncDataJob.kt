@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.util.system.isOnline
 import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
@@ -64,8 +65,12 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         setForegroundSafely()
 
         return try {
-            SyncManager(context).syncData()
+            // KMK -->
+            SyncManager(context).syncData(manual = TAG_MANUAL in tags)
             Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+            // KMK <--
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
             // KMK -->

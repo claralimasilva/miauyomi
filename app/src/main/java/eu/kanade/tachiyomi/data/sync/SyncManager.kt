@@ -77,9 +77,12 @@ class SyncManager(
      * This function retrieves local data (favorites, manga, extensions, and categories)
      * from the database using the BackupManager, then synchronizes the data with a sync service.
      */
-    suspend fun syncData() {
+    // KMK -->
+    suspend fun syncData(manual: Boolean = false) {
         if (SyncService.fromInt(syncPreferences.syncService().get()) == SyncService.MIAU_ACCOUNT) {
-            MiauyomiLibrarySync(context).sync()
+            val library = MiauyomiLibrarySync(context)
+            if (manual) library.syncManually() else library.sync()
+            // KMK <--
             syncPreferences.lastSyncTimestamp().set(System.currentTimeMillis())
             notifier.showSyncSuccess("Conta Miau: biblioteca sincronizada.")
             return

@@ -37,6 +37,23 @@ val miauAccountBuildConfig = mapOf(
     }
 }
 
+// KMK -->
+// Private signed manual pilot only. The flag is absent from ordinary builds.
+val backupV2PrivatePilot = providers.environmentVariable("MIAUYOMI_BACKUP_V2_PRIVATE_PILOT")
+    .orElse("false").get()
+require(backupV2PrivatePilot == "true" || backupV2PrivatePilot == "false") {
+    "Invalid Miauyomi private backup pilot flag"
+}
+val backupV2ControlOrigin = providers.environmentVariable("MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN").orElse("").get()
+val backupV2StorageOrigin = providers.environmentVariable("MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN").orElse("").get()
+if (backupV2PrivatePilot == "true") {
+    require(
+        backupV2ControlOrigin == "https://miauyomi.vercel.app" &&
+            backupV2StorageOrigin == "https://miau-buckets-privados-miauboxdeebooks-deomuhbhconq.s3.us-east-2.amazonaws.com",
+    ) { "Private backup pilot requires both exact approved HTTPS origins" }
+}
+// KMK <--
+
 shortcutHelper.setFilePath("./shortcuts.xml")
 
 android {
@@ -69,6 +86,12 @@ android {
             buildConfigField("String", key, "\"$value\"")
         }
 
+        // KMK -->
+        buildConfigField("boolean", "MIAUYOMI_BACKUP_V2_PRIVATE_PILOT", "false")
+        buildConfigField("String", "MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN", "\"\"")
+        buildConfigField("String", "MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN", "\"\"")
+        // KMK <--
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -85,12 +108,26 @@ android {
             proguardFiles("proguard-android-optimize.txt", "proguard-rules.pro")
 
             buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = true)}\"")
+            // KMK -->
+            if (backupV2PrivatePilot == "true") {
+                buildConfigField("boolean", "MIAUYOMI_BACKUP_V2_PRIVATE_PILOT", "true")
+                buildConfigField("String", "MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN", "\"$backupV2ControlOrigin\"")
+                buildConfigField("String", "MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN", "\"$backupV2StorageOrigin\"")
+            }
+            // KMK <--
         }
 
         val commonMatchingFallbacks = listOf(release.name)
 
         create("releaseTest") {
             initWith(release)
+
+            // KMK -->
+            // Cloned release variants must never inherit the private network pilot.
+            buildConfigField("boolean", "MIAUYOMI_BACKUP_V2_PRIVATE_PILOT", "false")
+            buildConfigField("String", "MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN", "\"\"")
+            buildConfigField("String", "MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN", "\"\"")
+            // KMK <--
 
             applicationIdSuffix = ".rt"
             isMinifyEnabled = false
@@ -101,12 +138,26 @@ android {
         create("foss") {
             initWith(release)
 
+            // KMK -->
+            // Cloned release variants must never inherit the private network pilot.
+            buildConfigField("boolean", "MIAUYOMI_BACKUP_V2_PRIVATE_PILOT", "false")
+            buildConfigField("String", "MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN", "\"\"")
+            buildConfigField("String", "MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN", "\"\"")
+            // KMK <--
+
             applicationIdSuffix = ".foss"
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
         create("preview") {
             initWith(release)
+
+            // KMK -->
+            // Cloned release variants must never inherit the private network pilot.
+            buildConfigField("boolean", "MIAUYOMI_BACKUP_V2_PRIVATE_PILOT", "false")
+            buildConfigField("String", "MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN", "\"\"")
+            buildConfigField("String", "MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN", "\"\"")
+            // KMK <--
 
             applicationIdSuffix = ".beta"
 
@@ -119,6 +170,13 @@ android {
         }
         create("benchmark") {
             initWith(release)
+
+            // KMK -->
+            // Cloned release variants must never inherit the private network pilot.
+            buildConfigField("boolean", "MIAUYOMI_BACKUP_V2_PRIVATE_PILOT", "false")
+            buildConfigField("String", "MIAUYOMI_BACKUP_V2_CONTROL_ORIGIN", "\"\"")
+            buildConfigField("String", "MIAUYOMI_BACKUP_V2_STORAGE_ORIGIN", "\"\"")
+            // KMK <--
 
             isDebuggable = false
             isProfileable = true
