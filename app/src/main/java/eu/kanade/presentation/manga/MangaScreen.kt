@@ -66,6 +66,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.domain.ui.model.MangaInfoLayout
 import eu.kanade.presentation.browse.RelatedMangaTitle
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
@@ -215,6 +216,8 @@ fun MangaScreen(
     hazeState: HazeState,
     onDownloadRangeChapterClicked: ((ChapterList.Item) -> Unit)?,
     miauboxdMonitorLinked: Boolean = false,
+    onMarkNextChapterRead: () -> Unit = {},
+    onMarkLastReadChapterUnread: () -> Unit = {},
     // KMK <--
 ) {
     val context = LocalContext.current
@@ -223,6 +226,142 @@ fun MangaScreen(
             context.copyToClipboard(it, it)
         }
     }
+
+    // KMK -->
+    val mangaInfoLayout by Injekt.get<UiPreferences>().mangaInfoLayout().collectAsState()
+    if (mangaInfoLayout == MangaInfoLayout.HERO) {
+        if (!isTabletUi) {
+            MangaHeroScreenSmallImpl(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                nextUpdate = nextUpdate,
+                chapterSwipeStartAction = chapterSwipeStartAction,
+                chapterSwipeEndAction = chapterSwipeEndAction,
+                navigateUp = navigateUp,
+                onChapterClicked = onChapterClicked,
+                onDownloadChapter = onDownloadChapter,
+                onAddToLibraryClicked = onAddToLibraryClicked,
+                onWebViewClicked = onWebViewClicked,
+                onWebViewLongClicked = onWebViewLongClicked,
+                onTrackingClicked = onTrackingClicked,
+                miauboxdMonitorLinked = miauboxdMonitorLinked,
+                onTagSearch = onTagSearch,
+                onCopyTagToClipboard = onCopyTagToClipboard,
+                onFilterClicked = onFilterButtonClicked,
+                onRefresh = onRefresh,
+                onContinueReading = onContinueReading,
+                onSearch = onSearch,
+                onCoverClicked = onCoverClicked,
+                onShareClicked = onShareClicked,
+                onDownloadActionClicked = onDownloadActionClicked,
+                onEditCategoryClicked = onEditCategoryClicked,
+                onEditIntervalClicked = onEditFetchIntervalClicked,
+                onMigrateClicked = onMigrateClicked,
+                onEditNotesClicked = onEditNotesClicked,
+                onMetadataViewerClicked = onMetadataViewerClicked,
+                onEditInfoClicked = onEditInfoClicked,
+                onRecommendClicked = onRecommendClicked,
+                onMergedSettingsClicked = onMergedSettingsClicked,
+                onMergeClicked = onMergeClicked,
+                onMergeWithAnotherClicked = onMergeWithAnotherClicked,
+                onOpenPagePreview = onOpenPagePreview,
+                onMorePreviewsClicked = onMorePreviewsClicked,
+                previewsRowCount = previewsRowCount,
+                onMultiBookmarkClicked = onMultiBookmarkClicked,
+                onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
+                onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
+                onMultiDeleteClicked = onMultiDeleteClicked,
+                onChapterSwipe = onChapterSwipe,
+                onChapterMoved = onChapterMoved,
+                onChapterSelected = onChapterSelected,
+                onAllChapterSelected = onAllChapterSelected,
+                onInvertSelection = onInvertSelection,
+                getMangaState = getMangaState,
+                onClickSourceSettingsClicked = onClickSourceSettingsClicked,
+                onClearManga = onClearManga,
+                onOpenMangaFolder = onOpenMangaFolder,
+                onRelatedMangasScreenClick = onRelatedMangasScreenClick,
+                onRelatedMangaClick = onRelatedMangaClick,
+                onRelatedMangaLongClick = onRelatedMangaLongClick,
+                librarySearch = librarySearch,
+                missingExtensionName = missingExtensionName,
+                onSourceClick = onSourceClick,
+                onCoverLoaded = onCoverLoaded,
+                coverRatio = coverRatio,
+                onPaletteScreenClick = onPaletteScreenClick,
+                hazeState = hazeState,
+                onDownloadRangeChapterClicked = onDownloadRangeChapterClicked,
+                onMarkNextChapterRead = onMarkNextChapterRead,
+                onMarkLastReadChapterUnread = onMarkLastReadChapterUnread,
+            )
+        } else {
+            MangaHeroScreenLargeImpl(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                chapterSwipeStartAction = chapterSwipeStartAction,
+                chapterSwipeEndAction = chapterSwipeEndAction,
+                nextUpdate = nextUpdate,
+                navigateUp = navigateUp,
+                onChapterClicked = onChapterClicked,
+                onDownloadChapter = onDownloadChapter,
+                onAddToLibraryClicked = onAddToLibraryClicked,
+                onWebViewClicked = onWebViewClicked,
+                onWebViewLongClicked = onWebViewLongClicked,
+                onTrackingClicked = onTrackingClicked,
+                miauboxdMonitorLinked = miauboxdMonitorLinked,
+                onTagSearch = onTagSearch,
+                onCopyTagToClipboard = onCopyTagToClipboard,
+                onFilterButtonClicked = onFilterButtonClicked,
+                onRefresh = onRefresh,
+                onContinueReading = onContinueReading,
+                onSearch = onSearch,
+                onCoverClicked = onCoverClicked,
+                onShareClicked = onShareClicked,
+                onDownloadActionClicked = onDownloadActionClicked,
+                onEditCategoryClicked = onEditCategoryClicked,
+                onEditIntervalClicked = onEditFetchIntervalClicked,
+                onMigrateClicked = onMigrateClicked,
+                onEditNotesClicked = onEditNotesClicked,
+                onMetadataViewerClicked = onMetadataViewerClicked,
+                onEditInfoClicked = onEditInfoClicked,
+                onRecommendClicked = onRecommendClicked,
+                onMergedSettingsClicked = onMergedSettingsClicked,
+                onMergeClicked = onMergeClicked,
+                onMergeWithAnotherClicked = onMergeWithAnotherClicked,
+                onOpenPagePreview = onOpenPagePreview,
+                onMorePreviewsClicked = onMorePreviewsClicked,
+                previewsRowCount = previewsRowCount,
+                onMultiBookmarkClicked = onMultiBookmarkClicked,
+                onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
+                onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
+                onMultiDeleteClicked = onMultiDeleteClicked,
+                onChapterSwipe = onChapterSwipe,
+                onChapterMoved = onChapterMoved,
+                onChapterSelected = onChapterSelected,
+                onAllChapterSelected = onAllChapterSelected,
+                onInvertSelection = onInvertSelection,
+                getMangaState = getMangaState,
+                onClickSourceSettingsClicked = onClickSourceSettingsClicked,
+                onClearManga = onClearManga,
+                onOpenMangaFolder = onOpenMangaFolder,
+                onRelatedMangasScreenClick = onRelatedMangasScreenClick,
+                onRelatedMangaClick = onRelatedMangaClick,
+                onRelatedMangaLongClick = onRelatedMangaLongClick,
+                librarySearch = librarySearch,
+                missingExtensionName = missingExtensionName,
+                onSourceClick = onSourceClick,
+                onCoverLoaded = onCoverLoaded,
+                coverRatio = coverRatio,
+                onPaletteScreenClick = onPaletteScreenClick,
+                hazeState = hazeState,
+                onDownloadRangeChapterClicked = onDownloadRangeChapterClicked,
+                onMarkNextChapterRead = onMarkNextChapterRead,
+                onMarkLastReadChapterUnread = onMarkLastReadChapterUnread,
+            )
+        }
+        return
+    }
+    // KMK <--
 
     if (!isTabletUi) {
         MangaScreenSmallImpl(
@@ -1325,7 +1464,9 @@ private fun MangaScreenLargeImpl(
 }
 
 @Composable
-private fun SharedMangaBottomActionMenu(
+/* KMK --> */
+internal fun SharedMangaBottomActionMenu(
+    /* KMK <-- */
     selected: List<ChapterList.Item>,
     onMultiBookmarkClicked: (List<Chapter>, bookmarked: Boolean) -> Unit,
     onMultiMarkAsReadClicked: (List<Chapter>, markAsRead: Boolean) -> Unit,
@@ -1366,7 +1507,9 @@ private fun SharedMangaBottomActionMenu(
     )
 }
 
-private fun LazyListScope.sharedChapterItems(
+/* KMK --> */
+internal fun LazyListScope.sharedChapterItems(
+    /* KMK <-- */
     manga: Manga,
     mergedData: MergedMangaData?,
     chapters: List<ChapterList>,

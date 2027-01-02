@@ -532,6 +532,8 @@ class MangaScreen(
             coverRatio = coverRatio,
             onPaletteScreenClick = { navigator.push(PaletteScreen(successState.seedColor?.toArgb())) },
             hazeState = hazeState,
+            onMarkNextChapterRead = screenModel::markNextChapterRead,
+            onMarkLastReadChapterUnread = screenModel::markLastReadChapterUnread,
             // KMK <--
         )
 

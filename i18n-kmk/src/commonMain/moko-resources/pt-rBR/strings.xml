@@ -339,4 +339,27 @@
     <string name="miauboxd_existing_heading">Sua biblioteca do Miauboxd</string>
     <string name="miauboxd_public_heading">Catálogos públicos</string>
     <string name="miauboxd_existing_not_found">Nenhuma obra existente elegível foi encontrada. Confira o título, a conta e a sincronização no Miauboxd. Nenhuma ficha foi criada.</string>
+    <string name="pref_manga_info_layout">Disposição da tela do mangá</string>
+    <string name="manga_info_layout_default">Padrão</string>
+    <string name="manga_info_layout_hero">Capa em destaque</string>
+    <string name="manga_hero_by_author">Por %1$s</string>
+    <string name="manga_hero_your_rating">Sua nota</string>
+    <string name="manga_hero_tracking">Monitoramento</string>
+    <string name="manga_hero_track_add">Monitorar</string>
+    <string name="manga_hero_track_active">%1$d ativos</string>
+    <string name="manga_hero_track_active_single">1 ativo</string>
+    <string name="manga_hero_private_note">Nota privada</string>
+    <string name="manga_hero_note_add">Adicionar</string>
+    <string name="manga_hero_note_saved">Salva</string>
+    <string name="manga_hero_tab_chapters">Capítulos</string>
+    <string name="manga_hero_tab_about">Sobre</string>
+    <string name="manga_hero_tab_similar">Similares</string>
+    <string name="manga_hero_story_header">HISTÓRIA</string>
+    <string name="manga_hero_genres_header">GÊNEROS</string>
+    <string name="manga_hero_chapter_progress">Cap. %1$d de %2$d</string>
+    <string name="manga_hero_chapter_zero">Cap. 0</string>
+    <string name="manga_hero_mark_prev_unread">Marcar último capítulo lido como não lido</string>
+    <string name="manga_hero_mark_next_read">Marcar próximo capítulo como lido</string>
+    <string name="manga_hero_webview_open">Abrir</string>
+    <string name="manga_hero_update_interval">Atualizações</string>
 </resources>
