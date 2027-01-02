@@ -1,5 +1,9 @@
 # Novidades do Miauyomi
 
+## Miauyomi 2.0.18
+- feat: add optional featured cover manga screen layout
+- fix: tolerate anonymous GitHub API rate limit in verify_public
+
 ## Miauyomi 2.0.17
 - O atualizador interno passa a ler tamanho, integridade e arquiteturas dos APKs direto do feed oficial, evitando bloqueios da API do GitHub e preservando o instalador verificado após rotação de tela.
 - Melhorias de estabilidade e experiência na Conta Miau e na sincronização: estado claro da sessão, proteção contra duplo clique, mensagens acionáveis offline e recuperação segura do cofre local.
