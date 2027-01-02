@@ -16,6 +16,7 @@ import com.materialkolor.PaletteStyle
 import eu.kanade.core.preference.asState
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.AppTheme
+import eu.kanade.domain.ui.model.MangaInfoLayout
 import eu.kanade.domain.ui.model.TabletUiMode
 import eu.kanade.domain.ui.model.ThemeMode
 import eu.kanade.domain.ui.model.setAppCompatDelegateThemeMode
@@ -163,9 +164,18 @@ object SettingsAppearanceScreen : SearchableSettings {
         val mangaInfoThemeCoverBased by remember {
             Injekt.get<UiPreferences>().themeCoverBased().asState(scope)
         }
+        val mangaInfoLayout by uiPreferences.mangaInfoLayout().collectAsState()
+        val isDefaultLayout = mangaInfoLayout == MangaInfoLayout.DEFAULT
         return Preference.PreferenceGroup(
             title = stringResource(KMR.strings.pref_manga_info),
             preferenceItems = persistentListOf(
+                Preference.PreferenceItem.ListPreference(
+                    preference = uiPreferences.mangaInfoLayout(),
+                    entries = MangaInfoLayout.entries
+                        .associateWith { stringResource(it.titleRes) }
+                        .toImmutableMap(),
+                    title = stringResource(KMR.strings.pref_manga_info_layout),
+                ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = uiPreferences.themeCoverBased(),
                     title = stringResource(KMR.strings.pref_theme_cover_based),
@@ -203,11 +213,13 @@ object SettingsAppearanceScreen : SearchableSettings {
                     preference = uiPreferences.usePanoramaCoverMangaInfo(),
                     title = stringResource(KMR.strings.pref_panorama_cover),
                     subtitle = stringResource(KMR.strings.pref_panorama_cover_summary),
+                    enabled = isDefaultLayout,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = uiPreferences.topAlignCover(),
                     title = stringResource(KMR.strings.pref_top_align_cover),
                     subtitle = stringResource(KMR.strings.pref_top_align_cover_summary),
+                    enabled = isDefaultLayout,
                 ),
             ),
         )

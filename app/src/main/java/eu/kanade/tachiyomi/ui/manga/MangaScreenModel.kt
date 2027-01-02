@@ -1260,6 +1260,32 @@ class MangaScreenModel(
         return successState.chapters.getNextUnread(successState.manga)
     }
 
+    // KMK -->
+    fun markNextChapterRead() {
+        val nextUnread = getNextUnreadChapter() ?: return
+        markChaptersRead(listOf(nextUnread), read = true)
+    }
+
+    fun markLastReadChapterUnread() {
+        val state = successState ?: return
+        val chapters = state.processedChapters
+        val lastRead = if (state.manga.isEhBasedManga()) {
+            if (state.manga.sortDescending()) {
+                chapters.findLast { it.chapter.read }
+            } else {
+                chapters.find { it.chapter.read }
+            }
+        } else {
+            if (state.manga.sortDescending()) {
+                chapters.find { it.chapter.read }
+            } else {
+                chapters.findLast { it.chapter.read }
+            }
+        }?.chapter ?: return
+        markChaptersRead(listOf(lastRead), read = false)
+    }
+    // KMK <--
+
     private fun getUnreadChapters(): List<Chapter> {
         val chapterItems = if (skipFiltered) filteredChapters.orEmpty() else allChapters.orEmpty()
         return chapterItems
@@ -1938,21 +1964,37 @@ class MangaScreenModel(
                     } else {
                         tracks
                     }
-                    supportedTrackerTracks
+                    val activeTracks = supportedTrackerTracks
                         .filter {
                             it.trackerId != trackerManager.mdList.id ||
                                 it.status != FollowStatus.UNFOLLOWED.long
                         }
-                        .size to supportedTrackers.isNotEmpty()
+                    // KMK -->
+                    val trackersById = supportedTrackers.associateBy { it.id }
+                    val primaryTrackScore = activeTracks
+                        .asSequence()
+                        .filter { it.score > 0.0 }
+                        .mapNotNull { track ->
+                            trackersById[track.trackerId]
+                                ?.displayScore(track)
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() && it != "0" && it != "0.0" && it != "-" }
+                        }
+                        .firstOrNull()
+                    Triple(activeTracks.size, supportedTrackers.isNotEmpty(), primaryTrackScore)
+                    // KMK <--
                 }
                 // SY <--
                 .flowWithLifecycle(lifecycle)
                 .distinctUntilChanged()
-                .collectLatest { (trackingCount, hasLoggedInTrackers) ->
+                .collectLatest { (trackingCount, hasLoggedInTrackers, primaryTrackScore) ->
                     updateSuccessState {
                         it.copy(
                             trackingCount = trackingCount,
                             hasLoggedInTrackers = hasLoggedInTrackers,
+                            // KMK -->
+                            primaryTrackScore = primaryTrackScore,
+                            // KMK <--
                         )
                     }
                 }
@@ -2116,6 +2158,7 @@ class MangaScreenModel(
             val isSelectingDownloadRange: Boolean = false,
             val downloadRangeStartId: Long? = null,
             val seedColor: Color? = manga.asMangaCover().vibrantCoverColor?.let { Color(it) },
+            val primaryTrackScore: String? = null,
             // KMK <--
         ) : State {
             // KMK -->
